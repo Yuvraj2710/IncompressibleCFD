@@ -7,13 +7,14 @@ function centerlines(U, V, g::Grid)
               v_cl = V[2:N+1, m+1])              # v along y = 0.5
 end
 
-function solve_cavity(; N = 64, Re = 100.0, ulid = 1.0, tol = 1e-7, maxit = 400_000, scheme::ConvectionScheme = Central(), tscheme::TimeScheme = AB2(), dt = nothing, tend = nothing, tramp = 0.0, verbose = false)
+function solve_cavity(; N = 64, Re = 100.0, ulid = 1.0, tol = 1e-7, maxit = 400_000, scheme::ConvectionScheme = Central(), tscheme::TimeScheme = AB2(), dt = nothing, tend = nothing, tramp = 0.0, psolver::Symbol = :fft, verbose = false)
+    psolver in (:fft, :cg) || throw(ArgumentError("psolver must be :fft (DCT direct) or :cg (conjugate gradient)"))
     g = Grid(N)
     p = Params(Re = Re, ulid = ulid)
     nu = p.nu
     f = Fields(g)
     U, V, P = f.U, f.V, f.P
-    ws = PressureWS(g)
+    solver = psolver === :fft ? FFTSolver(g) : PressureWS(g)
     Φ = zero(P)
     Cu = zero(U); Cv = zero(V); Lu = zero(U); Lv = zero(V)
     Fu = zero(U); Fv = zero(V); Fu_prev = zero(U); Fv_prev = zero(V)
@@ -42,12 +43,13 @@ function solve_cavity(; N = 64, Re = 100.0, ulid = 1.0, tol = 1e-7, maxit = 400_
         add_pressure_gradient!(U, V, P, g, -dt_)       # incremental: old pressure gradient
         t += dt_
         apply_bc!(U, V, g, lid(t))
-        project!(U, V, Φ, ws, g, dt_, lid(t))
+        project!(U, V, Φ, solver, g, dt_, lid(t))
         P .+= Φ
         res = maximum(abs, U .- Uold) / dt_
         verbose && it % 1000 == 0 && println("it=$it  t=$t  residual=$res")
     end
 
-    divergence!(ws.D, U, V, g)
-    return (; centerlines(U, V, g)..., iters = it, residual = res, dt = dt_, t = t, divmax = maximum(abs, ws.D), grid = g, fields = f)
+    Dout = zeros(g.N, g.N)
+    divergence!(Dout, U, V, g)
+    return (; centerlines(U, V, g)..., iters = it, residual = res, dt = dt_, t = t, divmax = maximum(abs, Dout), grid = g, fields = f)
 end
