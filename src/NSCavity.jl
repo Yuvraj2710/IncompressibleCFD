@@ -15,6 +15,7 @@ include("solver.jl")
 
 export Grid, Params, Fields
 export ConvectionScheme, Central, Blend
+export Limiter, VanLeer, Koren, Minmod, Superbee, MC
 export solve_cavity
 
 end
