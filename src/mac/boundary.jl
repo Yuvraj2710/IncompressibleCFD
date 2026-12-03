@@ -1,5 +1,5 @@
 # Wall BCs: normal velocity is zero on the wall, tangential velocity via ghost cells.
-function apply_bc!(U, V, g::Grid, ulid)
+function apply_bc!(U::AbstractMatrix, V::AbstractMatrix, g::Grid, ulid)
     N = g.N
     U[1, :] .= 0.0;  U[N+1, :] .= 0.0
     V[:, 1] .= 0.0;  V[:, N+1] .= 0.0

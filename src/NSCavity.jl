@@ -1,22 +1,30 @@
 module NSCavity
-export ConvectionScheme, Central, Blend
-export TimeScheme, Euler, AB2, RK3, RK3CN
 using LinearAlgebra
 using FFTW
 
-include("grid.jl")
-include("boundary.jl")
-include("convection.jl")
-include("diffusion.jl")
-include("pressure.jl")
-include("poisson_fft.jl")
-include("helmholtz.jl")
-include("timestepping.jl")
-include("solver.jl")
+include("interface.jl")          # Problem / Discretization / TimeScheme and the interface contract
+include("problems.jl")           # LidDrivenCavity, ManufacturedSolution
+include("timestepping.jl")       # Euler, AB2, RK3, RK3CN, written against the interface
 
-export Grid, Params, Fields
+include("mac/grid.jl")           # MAC2: second-order staggered finite volumes
+include("mac/boundary.jl")
+include("mac/convection.jl")
+include("mac/diffusion.jl")
+include("mac/pressure.jl")
+include("mac/poisson_fft.jl")
+include("mac/helmholtz.jl")
+include("mac/stepsize.jl")
+include("mac/mac2.jl")
+
+include("driver.jl")             # simulate, solve_cavity
+include("verification.jl")       # manufactured-solution checks for any discretization
+
+export Problem, LidDrivenCavity, ManufacturedSolution
+export Discretization, MAC2
+export TimeScheme, Euler, AB2, RK3, RK3CN
 export ConvectionScheme, Central, Blend
 export Limiter, VanLeer, Koren, Minmod, Superbee, MC
-export solve_cavity
+export Grid, Params, Fields
+export simulate, solve_cavity, mms_convergence, mms_temporal_order
 
 end

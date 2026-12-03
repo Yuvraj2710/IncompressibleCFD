@@ -1,0 +1,54 @@
+# The three roles of a simulation and the contract between them:
+#   Problem         (problems.jl)     what is solved: viscosity, lid speed, forcing, initial and exact solution
+#   Discretization  (this file)       how space is discretized: state, operators, projection, solvers
+#   TimeScheme      (timestepping.jl) how time advances, written only against the methods below
+# A new discretization (a DGSEM, say) subtypes Discretization and implements these methods; the time
+# schemes, `simulate` and the verification helpers then work unchanged. The README section "Adding a
+# discretization" gives each method's contract in full. Only `d` is typed in the fallbacks below, so
+# an implementation may type its other arguments as it likes without creating method ambiguities.
+abstract type Problem end
+abstract type Discretization end
+abstract type TimeScheme end
+
+missing_method(f, x) = error("$(nameof(typeof(x))) does not implement `$f`; ",
+                             "see the README section \"Adding a discretization\"")
+
+# The state is whatever initial_state returns; the time schemes reach into it only through these.
+# velocity must return the state's own arrays (or views of them), never copies: the time schemes
+# update them in place.
+velocity(st) = missing_method(:velocity, st)     # Tuple of velocity component arrays, e.g. (U, V)
+pressure(st) = missing_method(:pressure, st)
+
+# Buffers and solvers for one run, created once (the time loop must not allocate).
+workspace(d::Discretization, pb, ts) = missing_method(:workspace, d)
+# Velocity from initial_velocity(pb, x, y), pressure zero.
+initial_state(d::Discretization, pb) = missing_method(:initial_state, d)
+# Impose the velocity boundary conditions at time t (a no-op for weakly imposed conditions).
+apply_bc!(d::Discretization, st, pb, t) = missing_method(:apply_bc!, d)
+# C (a Tuple like velocity(st)) = discrete div(u u), as a time derivative (mass matrix applied).
+convection!(C, d::Discretization, ws, st, pb, t) = missing_method(:convection!, d)
+# L = discrete Laplacian of each velocity component, boundary data taken at time t.
+laplacian!(L, d::Discretization, ws, st, pb, t) = missing_method(:laplacian!, d)
+# F .+= body force at time t; called only when has_forcing(pb).
+add_forcing!(F, d::Discretization, ws, pb, t) = missing_method(:add_forcing!, d)
+# u += c * grad(p).
+add_pressure_gradient!(d::Discretization, st, c) = missing_method(:add_pressure_gradient!, d)
+# Make u discretely divergence-free over a (sub)step dt: solve for the pressure increment φ, set
+# u -= dt grad(φ), impose the boundary conditions at t; keep φ and div(u*) for update_pressure!.
+project!(d::Discretization, ws, st, dt, pb, t) = missing_method(:project!, d)
+# p += φ - (nu_cn / 2) div(u*); nu_cn is ν for Crank–Nicolson viscosity and 0 otherwise.
+update_pressure!(d::Discretization, ws, st, nu_cn) = missing_method(:update_pressure!, d)
+# Replace u by the solution of (I - c L) u = u, boundary data at t (schemes with implicit viscosity).
+# RK3CN calls it with three different c per step (α_k dt ν), so cache one factorization per c.
+implicit_viscous!(d::Discretization, ws, st, c, pb, t) = missing_method(:implicit_viscous!, d)
+# Default time step of the time scheme on this discretization.
+stable_dt(d::Discretization, pb, ts) = missing_method(:stable_dt, d)
+
+# Diagnostics. centerlines -> (; yu, u_cl, xv, v_cl): u along x = 0.5 at heights yu and v along
+# y = 0.5 at abscissae xv, both strictly inside (0, 1) and increasing (consumers add the wall
+# values themselves). The errors are maxima against exact_solution(pb, x, y, t), the pressure
+# one with the mean removed from both.
+centerlines(d::Discretization, st) = missing_method(:centerlines, d)
+max_divergence(d::Discretization, ws, st) = missing_method(:max_divergence, d)
+velocity_error(d::Discretization, st, pb, t) = missing_method(:velocity_error, d)
+pressure_error(d::Discretization, st, pb, t) = missing_method(:pressure_error, d)

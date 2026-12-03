@@ -7,4 +7,5 @@ using NSCavity
     include("test_timestepping.jl")
     include("test_cavity.jl")
     include("test_botella.jl")
+    include("test_interface.jl")
 end

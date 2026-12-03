@@ -17,7 +17,7 @@ end
 @inline face(s::Blend, a, b, vel) = 0.5 * (a + b) - 0.5 * s.γ * sign(vel) * (b - a)
 
 # Conservative convective terms  d(uu)/dx + d(vu)/dy  and  d(uv)/dx + d(vv)/dy.
-function convection!(Cu, Cv, U, V, g::Grid, s::ConvectionScheme)
+function convection!(Cu::AbstractMatrix, Cv::AbstractMatrix, U, V, g::Grid, s::ConvectionScheme)
     N, h = g.N, g.h
     @inbounds for j in 2:N+1, i in 2:N
         ue = 0.5 * (U[i, j] + U[i+1, j]);   uw = 0.5 * (U[i-1, j] + U[i, j])
@@ -79,7 +79,7 @@ struct MC       <: Limiter end   # monotonized central
     return uU + 0.5 * limiter(s, r) * d
 end
 
-function convection!(Cu, Cv, U, V, g::Grid, s::Limiter)
+function convection!(Cu::AbstractMatrix, Cv::AbstractMatrix, U, V, g::Grid, s::Limiter)
     N, h = g.N, g.h
     @inbounds for j in 2:N+1, i in 2:N
         ue = 0.5 * (U[i, j] + U[i+1, j]);   uw = 0.5 * (U[i-1, j] + U[i, j])

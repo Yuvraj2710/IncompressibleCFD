@@ -1,8 +1,13 @@
-abstract type TimeScheme end
+# Time schemes, written only against the Discretization interface (interface.jl), so they drive any
+# discretization. Each step ends in an incremental projection: the predictor uses the old pressure
+# gradient, project! removes the divergence and update_pressure! accumulates the increment.
 struct Euler <: TimeScheme end
 struct AB2   <: TimeScheme end
 struct RK3   <: TimeScheme end      # low-storage RK3, convection and diffusion explicit
 struct RK3CN <: TimeScheme end      # low-storage RK3 convection, Crank–Nicolson diffusion
+
+uses_implicit_viscous(::TimeScheme) = false
+uses_implicit_viscous(::RK3CN) = true
 
 # Adams-Bashforth weights for F^n and F^(n-1); the first step falls back to Euler.
 ab_coeffs(::Euler, it) = (1.0, 0.0)
@@ -15,30 +20,79 @@ const RK3_γ = (8/15, 5/12, 3/4)
 const RK3_ρ = (0.0, -17/60, -5/12)
 const RK3_α = (4/15, 1/15, 1/6)
 
-# Conservative dt estimates. The AB2 limits are my estimate, so tune them if it blows up.
-# Measured at Re = 1000 with van Leer they sit at least 48x (N = 32) to 6x (N = 128) below the
-# true AB2 limit (central: at least 64x to 12x), and that limit shrinks like h^1.5, so no fixed
-# CFL number is safe for AB2 on fine grids.
-stable_dt(g::Grid, p::Params, ::Euler; safety = 0.5) = safety * min(g.h / p.ulid, g.h^2 / (4p.nu), 2p.nu / p.ulid^2)
-stable_dt(g::Grid, p::Params, ::AB2; safety = 0.5) = safety * min(g.h / p.ulid, g.h^2 / (8p.nu), p.nu / p.ulid^2)
+# Buffers of the time schemes, one array per velocity component, shaped like the state's.
+struct TimeWorkspace{T<:Tuple, A<:AbstractArray}
+    C::T                        # convection
+    L::T                        # Laplacian
+    F::T                        # explicit right-hand side of this (sub)step
+    Fprev::T                    # and of the previous one
+    old::A                      # first velocity component before the step, for the residual
+end
+TimeWorkspace(u::Tuple) = TimeWorkspace(map(zero, u), map(zero, u), map(zero, u), map(zero, u), similar(first(u)))
 
-# Schemes whose step does not depend on the convection scheme ignore it.
-stable_dt(g::Grid, p::Params, ts::TimeScheme, ::ConvectionScheme; kw...) = stable_dt(g, p, ts; kw...)
+# One Adams–Bashforth step (Euler, AB2, or any scheme defining ab_coeffs); returns the new time.
+function advance!(st, tw::TimeWorkspace, ws, d::Discretization, pb::Problem, ts::TimeScheme, it, t, dt)
+    uses_implicit_viscous(ts) &&
+        error("$(nameof(typeof(ts))) treats viscosity implicitly, but the Adams–Bashforth step is explicit; ",
+              "define advance! for it")
+    u, nu = velocity(st), viscosity(pb)
+    convection!(tw.C, d, ws, st, pb, t)
+    laplacian!(tw.L, d, ws, st, pb, t)
+    a, b = ab_coeffs(ts, it)
+    for (F, C, L) in zip(tw.F, tw.C, tw.L)
+        @. F = -C + nu * L
+    end
+    has_forcing(pb) && add_forcing!(tw.F, d, ws, pb, t)
+    for (X, F, Fp) in zip(u, tw.F, tw.Fprev)
+        X .+= dt .* (a .* F .+ b .* Fp)
+    end
+    for (Fp, F) in zip(tw.Fprev, tw.F)
+        Fp .= F
+    end
+    add_pressure_gradient!(d, st, -dt)        # incremental: old pressure gradient
+    t += dt
+    apply_bc!(d, st, pb, t)
+    project!(d, ws, st, dt, pb, t)
+    update_pressure!(d, ws, st, 0.0)
+    return t
+end
 
-# RK3 is stable to |λ dt| = √3 on the imaginary axis and 2.51 on the negative real axis.
-# Central convection has |λ| <= (|u| + |v|) / h <= 2U / h and the Laplacian 8ν / h². Upwind-biased
-# convection (Blend and the TVD limiters) spreads the eigenvalues over a disc reaching
-# -2(|u| + |v|) / h, which lowers RK3's linear limit to (|u| + |v|) dt / h <= 1.26, about 0.73 of
-# the central one. The safety factors were measured on the cavity (impulsive start, N = 32-256,
-# Re = 100-1000, cell Reynolds number 0.4-31; validation/rk3_stability.jl reruns the worst
-# cases) and keep a margin of at least 1.4x (1.3x for Minmod). RK3CN ignores the viscous limit,
-# so at Re << 1, where Crank–Nicolson barely damps the stiffest modes, AB2 converges faster.
-rk_safety(::RK3,   ::Central)          = 0.7
-rk_safety(::RK3,   ::ConvectionScheme) = 0.4
-rk_safety(::RK3CN, ::Central)          = 1.5
-rk_safety(::RK3CN, ::ConvectionScheme) = 0.8
-
-stable_dt(g::Grid, p::Params, ts::RK3, cs::ConvectionScheme; safety = rk_safety(ts, cs)) =
-    safety * min(sqrt(3) * g.h / (2p.ulid), 2.51 * g.h^2 / (8p.nu))
-stable_dt(g::Grid, p::Params, ts::RK3CN, cs::ConvectionScheme; safety = rk_safety(ts, cs)) =
-    safety * sqrt(3) * g.h / (2p.ulid)
+# One RK3 / RK3CN step: three substeps, each ending in an incremental projection over 2α_k dt.
+# The explicit terms use the substep's starting state and time (boundary data and forcing at that
+# time); RK3CN takes half the viscous term there and half implicitly at the substep's end time,
+# and corrects the pressure update for it (Brown, Cortez & Minion 2001).
+function advance!(st, tw::TimeWorkspace, ws, d::Discretization, pb::Problem, ts::Union{RK3, RK3CN}, _, t, dt)
+    u, nu = velocity(st), viscosity(pb)
+    for k in 1:3
+        γ, ρ, α = RK3_γ[k], RK3_ρ[k], RK3_α[k]
+        convection!(tw.C, d, ws, st, pb, t)
+        laplacian!(tw.L, d, ws, st, pb, t)
+        if uses_implicit_viscous(ts)              # F holds the explicit terms only
+            for (F, C) in zip(tw.F, tw.C)
+                @. F = -C
+            end
+            has_forcing(pb) && add_forcing!(tw.F, d, ws, pb, t)
+            for (X, F, Fp, L) in zip(u, tw.F, tw.Fprev, tw.L)
+                @. X += dt * (γ * F + ρ * Fp + α * nu * L)
+            end
+        else
+            for (F, C, L) in zip(tw.F, tw.C, tw.L)
+                @. F = -C + nu * L
+            end
+            has_forcing(pb) && add_forcing!(tw.F, d, ws, pb, t)
+            for (X, F, Fp) in zip(u, tw.F, tw.Fprev)
+                @. X += dt * (γ * F + ρ * Fp)
+            end
+        end
+        for (Fp, F) in zip(tw.Fprev, tw.F)
+            Fp .= F
+        end
+        add_pressure_gradient!(d, st, -2α * dt)
+        t += 2α * dt
+        uses_implicit_viscous(ts) && implicit_viscous!(d, ws, st, α * dt * nu, pb, t)
+        apply_bc!(d, st, pb, t)
+        project!(d, ws, st, 2α * dt, pb, t)
+        update_pressure!(d, ws, st, uses_implicit_viscous(ts) ? nu : 0.0)
+    end
+    return t
+end
