@@ -2,7 +2,10 @@
 
 A 2D incompressible Navier–Stokes solver in Julia for the **lid-driven cavity**, validated
 against Ghia, Ghia & Shin (1982) at Re = 100 and the spectral benchmark of Botella & Peyret
-(1998) at Re = 1000.
+(1998) at Re = 1000, and verified against a manufactured solution. Problems, spatial
+discretizations and time schemes are separate modules behind a small interface, so a new
+discretization (a DGSEM, say) plugs into the existing time schemes and verification
+([Architecture](#architecture)).
 
 The scheme is a **projection (fractional-step) method** on a **staggered MAC grid**:
 
@@ -26,7 +29,13 @@ s.divmax      # max |div u| — a projection sanity check
 ```
 
 `solve_cavity` returns a NamedTuple with the centreline profiles, iteration count, residual,
-`dt`, final time, max divergence, and the raw `grid` / `fields`.
+`dt`, final time, max divergence, and the raw `grid` / `fields`. It is shorthand for the
+general entry point, which takes a problem, a discretization and a time scheme:
+
+```julia
+s = simulate(LidDrivenCavity(Re = 1000.0), MAC2(128; scheme = VanLeer()), RK3CN(); tol = 1e-5)
+r = mms_convergence(n -> MAC2(n), (16, 32, 64))   # errors and observed orders against the exact solution
+```
 
 ## Validation
 
@@ -54,6 +63,20 @@ smaller than AB2's:
 
 ![Temporal order](results/temporal_order.png)
 
+Against the manufactured solution in [src/problems.jl](src/problems.jl) (no-slip on every wall,
+exact velocity and pressure known), the MAC discretization with central convection converges at
+second order in velocity and pressure:
+
+| N | 16 | 32 | 64 | 128 |
+|---|---|---|---|---|
+| max velocity error | 3.49e-2 | 8.86e-3 | 2.23e-3 | 5.58e-4 |
+| order | – | 1.98 | 1.99 | 2.00 |
+| max pressure error | 2.27e-1 | 5.26e-2 | 1.28e-2 | 3.18e-3 |
+| order | – | 2.11 | 2.04 | 2.01 |
+
+With its forcing varying in time, the time schemes keep their orders (N = 16, steps up to each
+scheme's default): Euler 1.05, AB2 2.00, RK3 3.04, RK3-CN 2.01.
+
 Reproduce the figures from the `validation/` environment:
 
 ```bash
@@ -63,6 +86,7 @@ julia --project=validation validation/temporal_order.jl   # temporal order (Eule
 julia --project=validation validation/botella_peyret.jl   # Re = 1000 vs Botella & Peyret (~7 min)
 julia --project=validation validation/time_schemes.jl     # wall time to steady state per time scheme
 julia --project=validation validation/rk3_stability.jl    # stability margin of the RK3 / RK3-CN steps
+julia --project=validation validation/mms.jl              # manufactured-solution orders in space and time
 ```
 
 ## Performance
@@ -89,19 +113,136 @@ AB2 reaches the steady state two to three times faster than RK3-CN on these grid
 shrinks like h^1.5 and has no safe closed form, so at high Re RK3-CN's advantage is a safe step
 that needs no tuning, plus its accuracy in time.
 
+## Architecture
+
+The code separates what is solved, how space is discretized, and how time advances:
+
+| Role | Abstract type | Available | Where |
+|---|---|---|---|
+| Problem | `Problem` | `LidDrivenCavity`, `ManufacturedSolution` | [src/problems.jl](src/problems.jl) |
+| Spatial discretization | `Discretization` | `MAC2`: second-order staggered finite volumes | [src/mac/](src/mac/) |
+| Time scheme | `TimeScheme` | `Euler`, `AB2`, `RK3`, `RK3CN` | [src/timestepping.jl](src/timestepping.jl) |
+
+`simulate(problem, discretization, timescheme; tol, maxit, dt, tend)` runs any combination. The
+time schemes, the driver and the verification helpers call only the methods declared in
+[src/interface.jl](src/interface.jl), so a discretization that implements them works with every
+problem and time scheme without touching either.
+
+Every step, or every Runge–Kutta substep, follows the same incremental-projection pattern:
+
+```
+explicit terms     convection!, laplacian!, add_forcing!         at the (sub)step's start time
+predictor          u += dt·(explicit terms), add_pressure_gradient!(-dt) with the old pressure
+implicit viscosity implicit_viscous!                             RK3CN only, at the end time
+projection         apply_bc!, project!, update_pressure!         at the end time
+```
+
+Conventions a discretization must respect:
+
+- The velocity is a `Tuple` of component arrays (`velocity(state)`), updated by broadcasting, so
+  any array layout works: faces with ghost cells for MAC2, nodes per element for a DGSEM.
+- Operators return time derivatives (any mass matrix already inverted) and take boundary data at
+  the time `t` they receive. Boundary conditions may be imposed strongly in `apply_bc!` (MAC2) or
+  weakly inside the operators, with `apply_bc!` a no-op.
+- `velocity(state)` returns the state's own arrays (or views), never copies, because the time
+  schemes update them in place; `simulate` checks this.
+- `workspace` allocates everything up front; the time loop itself allocates nothing.
+- A prescribed initial velocity is projected once before the first step.
+- A steady run stops when the change of the first velocity component per unit time falls below
+  `tol`, and never before the problem's `ramp_time`.
+- A new problem subtypes `Problem` and defines `viscosity(pb)`, `velocity_scale(pb)` (used for the
+  default step) and `lid_speed(pb, t)`, plus, if it has them, `forcing` / `has_forcing`,
+  `initial_velocity` / `has_initial_velocity` and `exact_solution` / `has_exact_solution`.
+
+## Adding a discretization (e.g. DGSEM)
+
+1. Put the new code in its own folder, say `src/dgsem/`, include its files in
+   [src/NSCavity.jl](src/NSCavity.jl) after the `mac/` block, and export the new type.
+2. Define a discretization type, a state type and a workspace type:
+
+   ```julia
+   struct DGSEM <: Discretization            # mesh, polynomial degree, operators, solver settings
+       K::Int                                # elements per side
+       p::Int                                # polynomial degree
+   end
+   struct DGState{A}                         # anything; the time schemes use only velocity/pressure
+       U::A; V::A; P::A
+   end
+   NSCavity.velocity(s::DGState) = (s.U, s.V)
+   NSCavity.pressure(s::DGState) = s.P
+   ```
+
+3. Implement the interface. A missing method fails with an error naming it. Only `d` needs a
+   type (as in `NSCavity.convection!(C, d::DGSEM, ws, st, pb, t)`); the other arguments may be
+   left untyped. The problem data comes from `lid_speed(pb, t)`, `viscosity(pb)`,
+   `velocity_scale(pb)`, `forcing(pb, x, y, t)`, `initial_velocity(pb, x, y)` and
+   `exact_solution(pb, x, y, t)`. Code included from `src/NSCavity.jl` sees all these names
+   directly; code outside the package (a prototype script, say) writes them as `NSCavity.name`,
+   which is also how the snippet above extends `velocity` and `pressure`.
+
+   | Method | Must | MAC2 | DGSEM would |
+   |---|---|---|---|
+   | `workspace(d, pb, ts)` | allocate buffers and solvers once | pressure solver, Helmholtz solver for RK3CN, increment φ | mass and differentiation matrices, SIPG operators and preconditioners, φ and div buffers |
+   | `initial_state(d, pb)` | velocity from `initial_velocity(pb, x, y)`, pressure 0 | values on faces | values at LGL nodes |
+   | `apply_bc!(d, st, pb, t)` | impose the wall velocity at `t` (lid: `lid_speed(pb, t)`) | wall faces and ghost cells | nothing (weak conditions in the fluxes) |
+   | `convection!(C, d, ws, st, pb, t)` | C = ∇·(u⊗u) | flux form, central / blend / TVD face values | split form with a Lax–Friedrichs flux, lid speed in the boundary flux |
+   | `laplacian!(L, d, ws, st, pb, t)` | L = ∇²u | five-point stencil | SIPG, penalty ∝ (p+1)²/h |
+   | `add_forcing!(F, d, ws, pb, t)` | F += body force at `t` | at face centres | at nodes |
+   | `add_pressure_gradient!(d, st, c)` | u += c∇p | differences across faces | DG gradient with a central flux |
+   | `project!(d, ws, st, dt, pb, t)` | make u divergence-free, keep φ and ∇·u* | DCT (or CG) Neumann Poisson solve | SIPG Poisson solve with preconditioned CG and the mean removed, then the divergence and continuity penalty step |
+   | `update_pressure!(d, ws, st, nu_cn)` | p += φ − (nu_cn/2)∇·u* | pointwise | ∇·u* projected onto the pressure space |
+   | `implicit_viscous!(d, ws, st, c, pb, t)` | u ← (I − cL)⁻¹u, boundary data at `t`; RK3CN uses three values of c per step | direct sine-transform solve | SIPG Helmholtz solve with preconditioned CG, one preconditioner per c |
+   | `stable_dt(d, pb, ts)` | default step for the time scheme | CFL and viscous limits, measured safety factors | C·h/((p+1)²U), and h²/((p+1)⁴ν) when viscosity is explicit |
+   | `centerlines(d, st)` | u along x = 0.5 and v along y = 0.5, at increasing points strictly inside (0, 1) | face values | Lagrange interpolation, leaving out the wall nodes |
+   | `max_divergence(d, ws, st)` | largest discrete divergence | per cell | per element, including normal-velocity jumps |
+   | `velocity_error`, `pressure_error` | max error against `exact_solution` | faces and cell centres | nodes |
+
+4. Verify it with the same calls used for MAC2, and add them to `test/` the way
+   [test/test_interface.jl](test/test_interface.jl) does:
+
+   ```julia
+   mms_convergence(K -> DGSEM(K, 3), (4, 8, 16))             # observed orders against the exact solution
+   mms_temporal_order(DGSEM(8, 3), RK3())                    # each scheme's temporal order
+   simulate(LidDrivenCavity(Re = 1000.0), DGSEM(16, 4), RK3CN(); tol = 1e-6)
+   ```
+
+   The last run can be scored against Botella & Peyret with the data in `validation/data/`.
+
+Points specific to DG:
+
+- Incremental pressure correction with DG needs the divergence and continuity penalty terms of
+  Fehn, Wall & Kronbichler (2017, 2018); without them the splitting becomes unstable at small time
+  steps. They belong inside `project!`.
+- The pressure problem has pure Neumann conditions, so remove the mean or pin one value.
+- The Crank–Nicolson pressure correction changes the MAC2 velocity only in the fifth digit, so an
+  approximate projection of ∇·u* is acceptable.
+- At fixed degree p, expect manufactured-solution orders of about p + 1 for the velocity and p to
+  p + 1 for the pressure.
+- The lid corners are singular. The manufactured solution is the clean order test; cavity runs
+  need refinement toward the top corners to show high-order rates.
+
+Useful references: Kopriva, *Implementing Spectral Methods for Partial Differential Equations*
+(2009); Hesthaven & Warburton, *Nodal Discontinuous Galerkin Methods* (2008).
+
 ## Layout
 
 | Path | Role |
 |------|------|
-| [src/grid.jl](src/grid.jl) | MAC grid, `Grid` / `Params` / `Fields` |
-| [src/boundary.jl](src/boundary.jl) | no-slip walls + moving lid via ghost cells |
-| [src/convection.jl](src/convection.jl) | convective fluxes (central / blend / TVD limiters) |
-| [src/diffusion.jl](src/diffusion.jl) | viscous Laplacian |
-| [src/pressure.jl](src/pressure.jl) | divergence, Poisson operator, CG, projection |
-| [src/poisson_fft.jl](src/poisson_fft.jl) | DCT fast Poisson solver (default pressure solve) |
-| [src/helmholtz.jl](src/helmholtz.jl) | sine-transform Helmholtz solver for the implicit viscous step |
-| [src/timestepping.jl](src/timestepping.jl) | time-scheme types, AB2 / RK3 coefficients, stable `dt` |
-| [src/solver.jl](src/solver.jl) | per-scheme time step (`advance!`) and the `solve_cavity` driver |
+| [src/NSCavity.jl](src/NSCavity.jl) | module: includes and exports |
+| [src/interface.jl](src/interface.jl) | `Problem` / `Discretization` / `TimeScheme` and the interface contract |
+| [src/problems.jl](src/problems.jl) | `LidDrivenCavity`, `ManufacturedSolution` |
+| [src/timestepping.jl](src/timestepping.jl) | `Euler` / `AB2` / `RK3` / `RK3CN`, written against the interface |
+| [src/driver.jl](src/driver.jl) | `simulate`, `solve_cavity` |
+| [src/verification.jl](src/verification.jl) | `mms_convergence`, `mms_temporal_order` |
+| [src/mac/mac2.jl](src/mac/mac2.jl) | `MAC2`: the interface on the staggered grid |
+| [src/mac/grid.jl](src/mac/grid.jl) | MAC grid, `Grid` / `Params` / `Fields` |
+| [src/mac/boundary.jl](src/mac/boundary.jl) | no-slip walls and moving lid via ghost cells |
+| [src/mac/convection.jl](src/mac/convection.jl) | convective fluxes (central / blend / TVD limiters) |
+| [src/mac/diffusion.jl](src/mac/diffusion.jl) | viscous Laplacian |
+| [src/mac/pressure.jl](src/mac/pressure.jl) | divergence, Poisson operator, CG, projection |
+| [src/mac/poisson_fft.jl](src/mac/poisson_fft.jl) | DCT fast Poisson solver (default pressure solve) |
+| [src/mac/helmholtz.jl](src/mac/helmholtz.jl) | sine-transform Helmholtz solver for the implicit viscous step |
+| [src/mac/stepsize.jl](src/mac/stepsize.jl) | default time steps on the MAC grid |
 
 ## Tests
 
@@ -110,5 +251,6 @@ julia --project=test test/runtests.jl
 ```
 
 Unit tests cover the pressure solves (CG and DCT), the Helmholtz solve, convection schemes and
-limiters, time-stepping coefficients and temporal order, full cavity solves, and an accuracy and
-convergence-order gate against Botella & Peyret at Re = 1000. CI runs them on Julia LTS and stable across Linux and macOS.
+limiters, time-stepping coefficients and temporal order, full cavity solves, an accuracy and
+convergence-order gate against Botella & Peyret at Re = 1000, and the interface: `simulate`
+against `solve_cavity`, method ambiguities, and manufactured-solution orders in space and time. CI runs them on Julia LTS and stable across Linux and macOS.
