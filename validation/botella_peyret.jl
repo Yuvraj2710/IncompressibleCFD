@@ -32,14 +32,15 @@ function extremum(xs, fs, pick)
     return (b - (a - c) * s / 4, xs[k] + s * (xs[k+1] - xs[k]))
 end
 
-# tol = 1e-6 keeps the iteration error well below the N = 256 discretisation error; at
-# Re = 1000 the AB2 limit dt <= nu/U^2 binds on every grid, so each run takes ~2e5 steps.
-function botella(Ns = [64, 128, 256]; scheme = VanLeer(), tol = 1e-6)
+# tol = 1e-6 keeps the iteration error well below the N = 256 discretisation error. The
+# steady state does not depend on the time scheme; RK3CN's default step is CFL-limited and
+# reaches it sooner than AB2's conservative default of 5e-4.
+function botella(Ns = [64, 128, 256]; scheme = VanLeer(), tscheme = RK3CN(), tol = 1e-6)
     bu = CSV.read(joinpath(DATA, "botella_re1000_u.csv"), DataFrame)   # columns: y,u
     bv = CSV.read(joinpath(DATA, "botella_re1000_v.csv"), DataFrame)   # columns: x,v
     sols = map(Ns) do N
         @info "Solving Re = 1000" N
-        solve_cavity(N = N, Re = 1000.0, scheme = scheme, tol = tol)
+        solve_cavity(N = N, Re = 1000.0, scheme = scheme, tscheme = tscheme, tol = tol)
     end
     eu = map(sols) do s
         p = profiles(s)

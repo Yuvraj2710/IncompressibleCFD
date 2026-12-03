@@ -22,8 +22,9 @@
                 v = maximum(abs(interp1(xs, vs, x) - v) for (x, v) in zip(xb, vb)))
     end
 
-    c = solve_cavity(N = 32, Re = 1000.0, scheme = VanLeer(), tol = 1e-4)
-    f = solve_cavity(N = 64, Re = 1000.0, scheme = VanLeer(), tol = 1e-4)
+    # The steady state does not depend on the time scheme; RK3CN just reaches it sooner.
+    c = solve_cavity(N = 32, Re = 1000.0, scheme = VanLeer(), tscheme = RK3CN(), tol = 1e-4)
+    f = solve_cavity(N = 64, Re = 1000.0, scheme = VanLeer(), tscheme = RK3CN(), tol = 1e-4)
     ec, ef = errors(c), errors(f)
     @test c.residual <= 1e-4                         # both reached steady state
     @test f.residual <= 1e-4
