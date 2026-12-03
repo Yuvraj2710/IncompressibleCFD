@@ -1,7 +1,42 @@
+using Random
+
+@testset "Helmholtz solve inverts I - cL under the wall conditions" begin
+    for (N, c, ulid) in ((8, 0.013, 1.0), (16, 5.0, -0.4))   # moderate and very stiff c
+        g = Grid(N); rng = MersenneTwister(N)
+        U = zeros(N + 1, N + 2); V = zeros(N + 2, N + 1)
+        U[2:N, 2:N+1] .= randn(rng, N - 1, N); V[2:N+1, 2:N] .= randn(rng, N, N - 1)
+        NSCavity.apply_bc!(U, V, g, ulid)
+        Lu = zero(U); Lv = zero(V); NSCavity.laplacian!(Lu, Lv, U, V, g)
+        W = U .- c .* Lu; X = V .- c .* Lv                    # (I - cL)u, lid ghost included
+        NSCavity.helmholtz!(W, X, NSCavity.Helmholtz(g), g, c, ulid)
+        @test maximum(abs, W[2:N, 2:N+1] .- U[2:N, 2:N+1]) < 1e-12
+        @test maximum(abs, X[2:N+1, 2:N] .- V[2:N+1, 2:N]) < 1e-12
+    end
+end
+
 @testset "Adams-Bashforth weights" begin
     @test NSCavity.ab_coeffs(Euler(), 5) == (1.0, 0.0)
     @test NSCavity.ab_coeffs(AB2(), 1)   == (1.0, 0.0)
     @test NSCavity.ab_coeffs(AB2(), 2)   == (1.5, -0.5)
+end
+
+@testset "RK3 coefficients and default steps" begin
+    @test all(NSCavity.RK3_α .≈ (NSCavity.RK3_γ .+ NSCavity.RK3_ρ) ./ 2)
+    @test sum(2 .* NSCavity.RK3_α) ≈ 1
+    g, p = Grid(64), NSCavity.Params(Re = 100.0)      # RK3's viscous limit binds here
+    @test NSCavity.stable_dt(g, p, RK3(), Central()) ≈ 0.7 * 2.51 * g.h^2 / (8p.nu)
+    @test NSCavity.stable_dt(g, p, RK3(), VanLeer()) ≈ 0.4 * 2.51 * g.h^2 / (8p.nu)
+    @test NSCavity.stable_dt(g, p, RK3CN(), Central()) ≈ 1.5 * sqrt(3) * g.h / 2
+    @test NSCavity.stable_dt(g, p, RK3CN(), VanLeer()) ≈ 0.8 * sqrt(3) * g.h / 2
+    @test NSCavity.stable_dt(g, p, AB2(), VanLeer(); safety = 0.3) == NSCavity.stable_dt(g, p, AB2(); safety = 0.3)
+end
+
+@testset "RK3 runs stably at its default step" begin
+    # Where the safety factors bind: RK3 with a limiter, and RK3's viscous limit (N = 64).
+    for kw in ((N = 32, scheme = VanLeer()), (N = 64, scheme = Central()))
+        s = solve_cavity(; Re = 100.0, tscheme = RK3(), tol = 1e-5, kw...)
+        @test s.residual <= 1e-5
+    end
 end
 
 @testset "steady state does not depend on the time scheme" begin
@@ -9,4 +44,31 @@ end
     b = solve_cavity(N = 24, Re = 100.0, tol = 1e-7, tscheme = AB2())
     @test maximum(abs, a.u_cl .- b.u_cl) < 2e-3      # loose; tighten once you see the real gap
     @test a.divmax < 1e-6 && b.divmax < 1e-6
+    zm(P) = P .- sum(P) / length(P)
+    for ts in (RK3(), RK3CN())                        # same discrete steady equations
+        c = solve_cavity(N = 24, Re = 100.0, tol = 1e-7, tscheme = ts)
+        @test maximum(abs, c.u_cl .- b.u_cl) < 1e-6
+        @test maximum(abs, zm(c.fields.P) .- zm(b.fields.P)) < 1e-7   # ~1e-9 observed
+        @test c.divmax < 1e-8
+    end
+    # Re = 1000 with van Leer: the only test running the default AB2 to a high-Re steady state.
+    hi = solve_cavity(N = 32, Re = 1000.0, scheme = VanLeer(), tol = 1e-4)
+    cn = solve_cavity(N = 32, Re = 1000.0, scheme = VanLeer(), tscheme = RK3CN(), tol = 1e-4)
+    @test maximum(abs, hi.u_cl .- cn.u_cl) < 1e-4    # 1.7e-6 observed
+end
+
+@testset "temporal order: RK3 third, RK3CN second order in u" begin
+    # Lid ramped up smoothly, so a lid value taken at the wrong substep time drops the order to 1.
+    sol(ts, n) = solve_cavity(N = 16, Re = 100.0, tend = 0.4, dt = 0.4 / n, tramp = 0.2, tscheme = ts)
+    run(ts, n) = sol(ts, n).fields.U
+    order(ts) = (ref = run(ts, 1600); log2(maximum(abs, run(ts, 100) .- ref) / maximum(abs, run(ts, 200) .- ref)))
+    @test order(RK3()) > 2.8                          # 3.01 observed
+    @test 1.8 < order(RK3CN()) < 2.3                  # 2.02 observed
+    # Same physical solution as AB2 at the same time; catches a substep clock off by a factor.
+    ab = run(AB2(), 1600)
+    for (ts, tol) in ((RK3(), 1e-6), (RK3CN(), 2e-6)) # 7.9e-8 and 3.0e-7 observed
+        s = sol(ts, 200)
+        @test s.t ≈ 0.4
+        @test maximum(abs, s.fields.U .- ab) < tol
+    end
 end
