@@ -102,8 +102,6 @@ function max_divergence(d::MAC2, ws, st::Fields)
     return maximum(abs, D)
 end
 
-check_exact(pb) = has_exact_solution(pb) || error("$(nameof(typeof(pb))) has no exact solution")
-
 function velocity_error(d::MAC2, st::Fields, pb::Problem, t)
     check_exact(pb)
     g = d.grid

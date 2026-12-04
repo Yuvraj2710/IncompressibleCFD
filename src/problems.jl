@@ -8,6 +8,7 @@ has_initial_velocity(::Problem) = false
 initial_velocity(::Problem, x, y) = (0.0, 0.0)
 has_exact_solution(::Problem) = false
 exact_solution(::Problem, x, y, t) = nothing
+check_exact(pb) = has_exact_solution(pb) || error("$(nameof(typeof(pb))) has no exact solution")
 ramp_time(::Problem) = 0.0                      # a steady run does not stop before this time
 
 # Lid-driven cavity of unit size: the lid moves at ulid, ramped up smoothly over tramp if tramp > 0.
