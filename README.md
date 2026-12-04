@@ -156,49 +156,61 @@ Conventions a discretization must respect:
 
 ## Adding a discretization (e.g. DGSEM)
 
-1. Put the new code in its own folder, say `src/dgsem/`, include its files in
-   [src/NSCavity.jl](src/NSCavity.jl) after the `mac/` block, and export the new type.
+A DGSEM skeleton is already in place, so what is left is its numerics:
+
+| File | Status |
+|---|---|
+| [src/dgsem/basis.jl](src/dgsem/basis.jl) | done and tested: LGL nodes and weights, differentiation matrix, barycentric interpolation |
+| [src/dgsem/dgsem.jl](src/dgsem/dgsem.jl) | done: `DGSEM(K, p)` (K × K elements of degree p), node positions, state arrays of size (p+1, p+1, K, K), workspace, initial state, forcing, errors, centrelines, default step, pressure update |
+| [src/dgsem/operators.jl](src/dgsem/operators.jl) | to write: `convection!`, `laplacian!`, `add_pressure_gradient!`, `project!`, `implicit_viscous!`, `max_divergence`, each a stub with notes that throws `DGSEMTodo` |
+| [test/test_dgsem.jl](test/test_dgsem.jl) | tests the basis and plumbing now; the manufactured-solution order checks switch on by themselves once no stub throws |
+
+The steps below are what any new discretization goes through; for the DGSEM, steps 1 and 2 and the
+rows marked "done" are finished.
+
+1. Put the new code in its own folder, include its files in [src/NSCavity.jl](src/NSCavity.jl)
+   after the `mac/` block, and export the new type.
 2. Define a discretization type, a state type and a workspace type:
 
    ```julia
-   struct DGSEM <: Discretization            # mesh, polynomial degree, operators, solver settings
-       K::Int                                # elements per side
-       p::Int                                # polynomial degree
+   struct MyScheme <: Discretization         # mesh, resolution, operators, solver settings
+       n::Int
    end
-   struct DGState{A}                         # anything; the time schemes use only velocity/pressure
+   struct MyState{A}                         # anything; the time schemes use only velocity/pressure
        U::A; V::A; P::A
    end
-   NSCavity.velocity(s::DGState) = (s.U, s.V)
-   NSCavity.pressure(s::DGState) = s.P
+   NSCavity.velocity(s::MyState) = (s.U, s.V)
+   NSCavity.pressure(s::MyState) = s.P
    ```
 
 3. Implement the interface. A missing method fails with an error naming it. Only `d` needs a
-   type (as in `NSCavity.convection!(C, d::DGSEM, ws, st, pb, t)`); the other arguments may be
+   type (as in `NSCavity.convection!(C, d::MyScheme, ws, st, pb, t)`); the other arguments may be
    left untyped. The problem data comes from `lid_speed(pb, t)`, `viscosity(pb)`,
    `velocity_scale(pb)`, `forcing(pb, x, y, t)`, `initial_velocity(pb, x, y)` and
    `exact_solution(pb, x, y, t)`. Code included from `src/NSCavity.jl` sees all these names
    directly; code outside the package (a prototype script, say) writes them as `NSCavity.name`,
    which is also how the snippet above extends `velocity` and `pressure`.
 
-   | Method | Must | MAC2 | DGSEM would |
+   | Method | Must | MAC2 | DGSEM ([src/dgsem/](src/dgsem/)) |
    |---|---|---|---|
-   | `workspace(d, pb, ts)` | allocate buffers and solvers once | pressure solver, Helmholtz solver for RK3CN, increment φ | mass and differentiation matrices, SIPG operators and preconditioners, φ and div buffers |
-   | `initial_state(d, pb)` | velocity from `initial_velocity(pb, x, y)`, pressure 0 | values on faces | values at LGL nodes |
-   | `apply_bc!(d, st, pb, t)` | impose the wall velocity at `t` (lid: `lid_speed(pb, t)`) | wall faces and ghost cells | nothing (weak conditions in the fluxes) |
-   | `convection!(C, d, ws, st, pb, t)` | C = ∇·(u⊗u) | flux form, central / blend / TVD face values | split form with a Lax–Friedrichs flux, lid speed in the boundary flux |
-   | `laplacian!(L, d, ws, st, pb, t)` | L = ∇²u | five-point stencil | SIPG, penalty ∝ (p+1)²/h |
-   | `add_forcing!(F, d, ws, pb, t)` | F += body force at `t` | at face centres | at nodes |
-   | `add_pressure_gradient!(d, st, c)` | u += c∇p | differences across faces | DG gradient with a central flux |
-   | `project!(d, ws, st, dt, pb, t)` | make u divergence-free, keep φ and ∇·u* | DCT (or CG) Neumann Poisson solve | SIPG Poisson solve with preconditioned CG and the mean removed, then the divergence and continuity penalty step |
-   | `update_pressure!(d, ws, st, nu_cn)` | p += φ − (nu_cn/2)∇·u* | pointwise | ∇·u* projected onto the pressure space |
-   | `implicit_viscous!(d, ws, st, c, pb, t)` | u ← (I − cL)⁻¹u, boundary data at `t`; RK3CN uses three values of c per step | direct sine-transform solve | SIPG Helmholtz solve with preconditioned CG, one preconditioner per c |
-   | `stable_dt(d, pb, ts)` | default step for the time scheme | CFL and viscous limits, measured safety factors | C·h/((p+1)²U), and h²/((p+1)⁴ν) when viscosity is explicit |
-   | `centerlines(d, st)` | u along x = 0.5 and v along y = 0.5, at increasing points strictly inside (0, 1) | face values | Lagrange interpolation, leaving out the wall nodes |
-   | `max_divergence(d, ws, st)` | largest discrete divergence | per cell | per element, including normal-velocity jumps |
-   | `velocity_error`, `pressure_error` | max error against `exact_solution` | faces and cell centres | nodes |
+   | `workspace(d, pb, ts)` | allocate buffers and solvers once | pressure solver, Helmholtz solver for RK3CN, increment φ | done: φ and ∇·u* buffers; add the SIPG operators and preconditioners |
+   | `initial_state(d, pb)` | velocity from `initial_velocity(pb, x, y)`, pressure 0 | values on faces | done: values at the LGL nodes |
+   | `apply_bc!(d, st, pb, t)` | impose the wall velocity at `t` (lid: `lid_speed(pb, t)`) | wall faces and ghost cells | done: nothing, the conditions are weak, in the fluxes |
+   | `convection!(C, d, ws, st, pb, t)` | C = ∇·(u⊗u) | flux form, central / blend / TVD face values | to write: split form with a Lax–Friedrichs flux, lid speed in the boundary flux |
+   | `laplacian!(L, d, ws, st, pb, t)` | L = ∇²u | five-point stencil | to write: SIPG, penalty ∝ (p+1)²/h |
+   | `add_forcing!(F, d, ws, pb, t)` | F += body force at `t` | at face centres | done: at the nodes |
+   | `add_pressure_gradient!(d, st, c)` | u += c∇p | differences across faces | to write: DG gradient with a central flux |
+   | `project!(d, ws, st, dt, pb, t)` | make u divergence-free, keep φ and ∇·u* | DCT (or CG) Neumann Poisson solve | to write: SIPG Poisson solve with preconditioned CG and the mean removed, then the divergence and continuity penalty step |
+   | `update_pressure!(d, ws, st, nu_cn)` | p += φ − (nu_cn/2)∇·u* | pointwise | done: pointwise, as velocity and pressure share the nodes |
+   | `implicit_viscous!(d, ws, st, c, pb, t)` | u ← (I − cL)⁻¹u, boundary data at `t`; RK3CN uses three values of c per step | direct sine-transform solve | to write: SIPG Helmholtz solve with preconditioned CG, one preconditioner per c |
+   | `stable_dt(d, pb, ts)` | default step for the time scheme | CFL and viscous limits, measured safety factors | done as an estimate, h/(p+1)² and h²/(p+1)⁴ scalings: tune the factors |
+   | `centerlines(d, st)` | u along x = 0.5 and v along y = 0.5, at increasing points strictly inside (0, 1) | face values | done: traces averaged on element faces or interpolated, wall nodes left out |
+   | `max_divergence(d, ws, st)` | largest discrete divergence | per cell | to write: per element, including normal-velocity jumps |
+   | `velocity_error`, `pressure_error` | max error against `exact_solution` | faces and cell centres | done: at the nodes, quadrature-weighted pressure mean |
 
 4. Verify it with the same calls used for MAC2, and add them to `test/` the way
-   [test/test_interface.jl](test/test_interface.jl) does:
+   [test/test_interface.jl](test/test_interface.jl) does (for the DGSEM,
+   [test/test_dgsem.jl](test/test_dgsem.jl) already runs the first two once the operators exist):
 
    ```julia
    mms_convergence(K -> DGSEM(K, 3), (4, 8, 16))             # observed orders against the exact solution
@@ -243,6 +255,9 @@ Useful references: Kopriva, *Implementing Spectral Methods for Partial Different
 | [src/mac/poisson_fft.jl](src/mac/poisson_fft.jl) | DCT fast Poisson solver (default pressure solve) |
 | [src/mac/helmholtz.jl](src/mac/helmholtz.jl) | sine-transform Helmholtz solver for the implicit viscous step |
 | [src/mac/stepsize.jl](src/mac/stepsize.jl) | default time steps on the MAC grid |
+| [src/dgsem/basis.jl](src/dgsem/basis.jl) | DGSEM: LGL nodes and weights, differentiation and interpolation |
+| [src/dgsem/dgsem.jl](src/dgsem/dgsem.jl) | DGSEM: type, mesh, state, workspace and problem-data plumbing |
+| [src/dgsem/operators.jl](src/dgsem/operators.jl) | DGSEM: the numerical operators, still stubs to write |
 
 ## Tests
 
@@ -252,5 +267,6 @@ julia --project=test test/runtests.jl
 
 Unit tests cover the pressure solves (CG and DCT), the Helmholtz solve, convection schemes and
 limiters, time-stepping coefficients and temporal order, full cavity solves, an accuracy and
-convergence-order gate against Botella & Peyret at Re = 1000, and the interface: `simulate`
-against `solve_cavity`, method ambiguities, and manufactured-solution orders in space and time. CI runs them on Julia LTS and stable across Linux and macOS.
+convergence-order gate against Botella & Peyret at Re = 1000, the interface (`simulate` against
+`solve_cavity`, method ambiguities, manufactured-solution orders in space and time), and the
+DGSEM skeleton's basis and plumbing, with its order checks waiting for the operators. CI runs them on Julia LTS and stable across Linux and macOS.

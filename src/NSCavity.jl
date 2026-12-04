@@ -16,11 +16,15 @@ include("mac/helmholtz.jl")
 include("mac/stepsize.jl")
 include("mac/mac2.jl")
 
+include("dgsem/basis.jl")        # DGSEM: nodal discontinuous Galerkin (skeleton, operators to write)
+include("dgsem/dgsem.jl")
+include("dgsem/operators.jl")
+
 include("driver.jl")             # simulate, solve_cavity
 include("verification.jl")       # manufactured-solution checks for any discretization
 
 export Problem, LidDrivenCavity, ManufacturedSolution
-export Discretization, MAC2
+export Discretization, MAC2, DGSEM
 export TimeScheme, Euler, AB2, RK3, RK3CN
 export ConvectionScheme, Central, Blend
 export Limiter, VanLeer, Koren, Minmod, Superbee, MC
