@@ -1,6 +1,6 @@
 # Run a problem with a discretization and a time scheme, either to a steady state (velocity residual
-# max|Δu| / dt <= tol, not before the problem's ramp_time) or, with `tend`, as a transient of
-# round(tend / dt) steps (pass a dt that divides tend to end exactly at tend).
+# max|Δu| / dt <= tol, not before the problem's ramp_time) or, with `tend`, as a transient ending
+# exactly at tend: if tend is not a whole number of steps, dt is reduced until it is.
 function simulate(pb::Problem, d::Discretization, ts::TimeScheme = AB2();
                   tol = 1e-7, maxit = 400_000, dt = nothing, tend = nothing, verbose = false)
     st = initial_state(d, pb)
@@ -10,6 +10,13 @@ function simulate(pb::Problem, d::Discretization, ts::TimeScheme = AB2();
     ws = workspace(d, pb, ts)
     tw = TimeWorkspace(velocity(st))
     dt_ = dt === nothing ? stable_dt(d, pb, ts) : float(dt)
+    if tend !== nothing                  # end exactly at tend: shrink dt to a whole number of steps
+        tend > 0 || throw(ArgumentError("tend must be positive"))
+        n = tend / dt_
+        if n < 0.5 || abs(n - round(n)) > 1e-9 * n
+            dt_ = tend / ceil(Int, n)
+        end
+    end
     it, t, res = run!(st, tw, ws, d, pb, ts, dt_, tol, maxit, tend, verbose)
     return (; centerlines(d, st)..., iters = it, residual = res, dt = dt_, t = t,
               divmax = max_divergence(d, ws, st), discretization = d, state = st)
