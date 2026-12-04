@@ -2,10 +2,10 @@
 
 A 2D incompressible Navier–Stokes solver in Julia for the **lid-driven cavity**, validated
 against Ghia, Ghia & Shin (1982) at Re = 100 and the spectral benchmark of Botella & Peyret
-(1998) at Re = 1000, and verified against a manufactured solution. Problems, spatial
-discretizations and time schemes are separate modules behind a small interface, so a new
-discretization (a DGSEM, say) plugs into the existing time schemes and verification
-([Architecture](#architecture)).
+(1998) at Re = 1000, and verified against a manufactured solution at second and fourth order.
+Problems, spatial discretizations and time schemes are separate modules behind a small
+interface, so a new discretization (a DGSEM, say) plugs into the existing time schemes and
+verification ([Architecture](#architecture)).
 
 The scheme is a **projection (fractional-step) method** on a **staggered MAC grid**:
 
@@ -13,6 +13,7 @@ The scheme is a **projection (fractional-step) method** on a **staggered MAC gri
 - time integration: forward **Euler**, 2nd-order **Adams–Bashforth (AB2)**, 3rd-order low-storage **Runge–Kutta (RK3)**, or **RK3-CN**, which treats viscosity implicitly (Crank–Nicolson) through a direct sine-transform Helmholtz solve
 - incremental pressure correction; pressure-Poisson solved exactly by a **fast cosine transform** (FFTW DCT, homogeneous Neumann BC), with matrix-free **conjugate gradients** kept as an option (`psolver = :cg`)
 - selectable convection: 2nd-order **central**, a central/upwind **blend**, or flux-limited **TVD** schemes (`VanLeer`, `Koren`, `Minmod`, `Superbee`, `MC`) that stay bounded at high Reynolds number
+- a **fourth-order** discretization of the same grid (`MAC4`): fourth-order differences and interpolations inside, one-sided closures at the walls that need no pressure boundary condition, and the resulting non-symmetric pressure and viscous systems inverted exactly by **fast diagonalization** (both are separable, with nearly normal 1D factors)
 - runs to **steady state** (iterate until the velocity residual drops below `tol`) or as a **transient** to `tend` with a smooth lid ramp-up
 
 ## Quick start
@@ -34,6 +35,7 @@ general entry point, which takes a problem, a discretization and a time scheme:
 
 ```julia
 s = simulate(LidDrivenCavity(Re = 1000.0), MAC2(128; scheme = VanLeer()), RK3CN(); tol = 1e-5)
+f = simulate(LidDrivenCavity(Re = 100.0), MAC4(64), RK3CN())   # fourth order in space
 r = mms_convergence(n -> MAC2(n), (16, 32, 64))   # errors and observed orders against the exact solution
 ```
 
@@ -64,8 +66,8 @@ smaller than AB2's:
 ![Temporal order](results/temporal_order.png)
 
 Against the manufactured solution in [src/problems.jl](src/problems.jl) (no-slip on every wall,
-exact velocity and pressure known), the MAC discretization with central convection converges at
-second order in velocity and pressure:
+exact velocity and pressure known), MAC2 with central convection converges at second order in
+velocity and pressure:
 
 | N | 16 | 32 | 64 | 128 |
 |---|---|---|---|---|
@@ -77,16 +79,53 @@ second order in velocity and pressure:
 With its forcing varying in time, the time schemes keep their orders (N = 16, steps up to each
 scheme's default): Euler 1.05, AB2 2.00, RK3 3.04, RK3-CN 2.01.
 
+**Fourth order (MAC4).** The manufactured solution above is even or odd about every wall and its
+pressure has zero normal derivative there, so a wall treatment that is exact only for such fields
+(a reflection ghost, say) would pass it unnoticed. `ManufacturedSolution(generic = true)` has no
+symmetry about any wall and a nonzero wall-normal pressure gradient. Against it (steady, Re = 10),
+MAC4 converges at fourth order in velocity and pressure:
+
+| N | 16 | 32 | 64 | 128 |
+|---|---|---|---|---|
+| MAC4 max velocity error | 6.18e-3 | 3.87e-4 | 2.23e-5 | 1.36e-6 |
+| order | – | 4.00 | 4.12 | 4.03 |
+| MAC4 max pressure error | 6.58e-2 | 3.75e-3 | 2.33e-4 | 1.44e-5 |
+| order | – | 4.13 | 4.01 | 4.01 |
+| MAC2 max velocity error | 1.19e-1 | 3.07e-2 | 7.70e-3 | 1.93e-3 |
+
+MAC4 on 16 × 16 cells beats MAC2 on 64 × 64, and on 32 × 32 it is five times more accurate than
+MAC2 on 128 × 128. The pressure is fourth order because the divergence closure at the walls is: a
+third-order one leaves an O(h³) error in the normal velocity of the wall cells, whose viscous
+stress shifts the pressure by O(νh³); with one, the pressure order on the default solution fell to
+3.2 between N = 64 and 128. The time schemes keep their orders on MAC4 (Euler 1.05, AB2 2.00,
+RK3 3.01, RK3-CN 2.01). An independent check: the slowest decay rate of the discrete Stokes
+operator, 52.3447 for the unit square (the buckling eigenvalue of a clamped square plate), comes
+out as 52.3342 and 52.3439 at N = 16 and 32, against 51.62 and 52.16 with MAC2.
+
+On the cavity at Re = 1000, MAC4's centrelines converge to Botella & Peyret's at close to fourth
+order despite the corner singularities (scored with cubic interpolation of the profiles, since
+linear interpolation adds an O(h²) error of its own):
+
+| N | L∞ error, u at x = 0.5 | order | L∞ error, v at y = 0.5 | order |
+|---|---|---|---|---|
+| 32 | 1.63e-2 | – | 4.40e-2 | – |
+| 64 | 2.89e-3 | 2.50 | 2.84e-3 | 3.95 |
+| 128 | 1.66e-4 | 4.12 | 2.07e-4 | 3.78 |
+
+At N = 128 the u error is 7.5 times smaller than MAC2's at N = 256, and the extrema are within
+about 1e-4 of the reference: u_min = −0.38845 at y = 0.1717, against −0.38857 at y = 0.1717.
+
 Reproduce the figures from the `validation/` environment:
 
 ```bash
 julia --project=validation validation/cavity_ghia.jl      # Ghia comparison + spatial profiles
 julia --project=validation validation/convergence.jl      # spatial self-convergence (~2nd order)
 julia --project=validation validation/temporal_order.jl   # temporal order (Euler, AB2, RK3, RK3-CN)
-julia --project=validation validation/botella_peyret.jl   # Re = 1000 vs Botella & Peyret (~7 min)
+julia --project=validation validation/botella_peyret.jl   # Re = 1000 vs Botella & Peyret, MAC2 and MAC4 (~9 min)
 julia --project=validation validation/time_schemes.jl     # wall time to steady state per time scheme
-julia --project=validation validation/rk3_stability.jl    # stability margin of the RK3 / RK3-CN steps
-julia --project=validation validation/mms.jl              # manufactured-solution orders in space and time
+julia --project=validation validation/rk3_stability.jl    # stability margin of the RK3 / RK3-CN steps, MAC2 and MAC4
+julia --project=validation validation/mms.jl              # manufactured-solution orders in space and time, MAC2 and MAC4
+julia --project=validation validation/stokes_eigenvalue.jl  # slowest Stokes decay rate, MAC2 and MAC4 vs 52.3447
 ```
 
 ## Performance
@@ -113,6 +152,14 @@ AB2 reaches the steady state two to three times faster than RK3-CN on these grid
 shrinks like h^1.5 and has no safe closed form, so at high Re RK3-CN's advantage is a safe step
 that needs no tuning, plus its accuracy in time.
 
+MAC4's pressure and viscous solves are direct too: fast diagonalization takes four N × N matrix
+products, which on four BLAS threads cost 1.1–1.2 times MAC2's cosine-transform solve at
+N = 128–256 (about four times on one thread). A MAC4 step costs 2.3–2.7 MAC2 steps with RK3-CN
+(2.8–4.6 with RK3; N = 32–256, four BLAS threads), and its default step is 0.6 times MAC2's, so a
+unit of simulated time costs about four times as much on the same grid. The accuracy more than
+pays for it: on the cavity at Re = 1000, MAC4 at N = 128 reaches the steady state in 70 s, against
+371 s for MAC2 with van Leer at N = 256, with a centreline error 7.5 times smaller.
+
 ## Architecture
 
 The code separates what is solved, how space is discretized, and how time advances:
@@ -120,7 +167,7 @@ The code separates what is solved, how space is discretized, and how time advanc
 | Role | Abstract type | Available | Where |
 |---|---|---|---|
 | Problem | `Problem` | `LidDrivenCavity`, `ManufacturedSolution` | [src/problems.jl](src/problems.jl) |
-| Spatial discretization | `Discretization` | `MAC2`: second-order staggered finite volumes | [src/mac/](src/mac/) |
+| Spatial discretization | `Discretization` | `MAC2`: second-order staggered finite volumes; `MAC4`: fourth-order staggered finite differences | [src/mac/](src/mac/) |
 | Time scheme | `TimeScheme` | `Euler`, `AB2`, `RK3`, `RK3CN` | [src/timestepping.jl](src/timestepping.jl) |
 
 `simulate(problem, discretization, timescheme; tol, maxit, dt, tend)` runs any combination. The
@@ -140,7 +187,8 @@ projection         apply_bc!, project!, update_pressure!         at the end time
 Conventions a discretization must respect:
 
 - The velocity is a `Tuple` of component arrays (`velocity(state)`), updated by broadcasting, so
-  any array layout works: faces with ghost cells for MAC2, nodes per element for a DGSEM.
+  any array layout works: faces with ghost cells for MAC2, faces with the wall values for MAC4,
+  nodes per element for a DGSEM.
 - Operators return time derivatives (any mass matrix already inverted) and take boundary data at
   the time `t` they receive. Boundary conditions may be imposed strongly in `apply_bc!` (MAC2) or
   weakly inside the operators, with `apply_bc!` a no-op.
@@ -166,7 +214,8 @@ A DGSEM skeleton is already in place, so what is left is its numerics:
 | [test/test_dgsem.jl](test/test_dgsem.jl) | tests the basis and plumbing now; the manufactured-solution order checks switch on by themselves once no stub throws |
 
 The steps below are what any new discretization goes through; for the DGSEM, steps 1 and 2 and the
-rows marked "done" are finished.
+rows marked "done" are finished. [src/mac/mac4.jl](src/mac/mac4.jl) is a complete second example:
+it shares MAC2's state layout but has its own operators and solvers.
 
 1. Put the new code in its own folder, include its files in [src/NSCavity.jl](src/NSCavity.jl)
    after the `mac/` block, and export the new type.
@@ -246,7 +295,7 @@ Useful references: Kopriva, *Implementing Spectral Methods for Partial Different
 | [src/timestepping.jl](src/timestepping.jl) | `Euler` / `AB2` / `RK3` / `RK3CN`, written against the interface |
 | [src/driver.jl](src/driver.jl) | `simulate`, `solve_cavity` |
 | [src/verification.jl](src/verification.jl) | `mms_convergence`, `mms_temporal_order` |
-| [src/mac/mac2.jl](src/mac/mac2.jl) | `MAC2`: the interface on the staggered grid |
+| [src/mac/mac2.jl](src/mac/mac2.jl) | `MAC2`: the interface on the staggered grid, and the methods it shares with `MAC4` |
 | [src/mac/grid.jl](src/mac/grid.jl) | MAC grid, `Grid` / `Params` / `Fields` |
 | [src/mac/boundary.jl](src/mac/boundary.jl) | no-slip walls and moving lid via ghost cells |
 | [src/mac/convection.jl](src/mac/convection.jl) | convective fluxes (central / blend / TVD limiters) |
@@ -255,6 +304,8 @@ Useful references: Kopriva, *Implementing Spectral Methods for Partial Different
 | [src/mac/poisson_fft.jl](src/mac/poisson_fft.jl) | DCT fast Poisson solver (default pressure solve) |
 | [src/mac/helmholtz.jl](src/mac/helmholtz.jl) | sine-transform Helmholtz solver for the implicit viscous step |
 | [src/mac/stepsize.jl](src/mac/stepsize.jl) | default time steps on the MAC grid |
+| [src/mac/mac4.jl](src/mac/mac4.jl) | `MAC4`: fourth-order operators, wall closures, fast-diagonalization pressure and viscous solves |
+| [src/mac/stencils.jl](src/mac/stencils.jl) | Fornberg finite-difference weights, 1D operators with wall closures |
 | [src/dgsem/basis.jl](src/dgsem/basis.jl) | DGSEM: LGL nodes and weights, differentiation and interpolation |
 | [src/dgsem/dgsem.jl](src/dgsem/dgsem.jl) | DGSEM: type, mesh, state, workspace and problem-data plumbing |
 | [src/dgsem/operators.jl](src/dgsem/operators.jl) | DGSEM: the numerical operators, still stubs to write |
@@ -268,5 +319,9 @@ julia --project=test test/runtests.jl
 Unit tests cover the pressure solves (CG and DCT), the Helmholtz solve, convection schemes and
 limiters, time-stepping coefficients and temporal order, full cavity solves, an accuracy and
 convergence-order gate against Botella & Peyret at Re = 1000, the interface (`simulate` against
-`solve_cavity`, method ambiguities, manufactured-solution orders in space and time), and the
-DGSEM skeleton's basis and plumbing, with its order checks waiting for the operators. CI runs them on Julia LTS and stable across Linux and macOS.
+`solve_cavity`, method ambiguities, manufactured-solution orders in space and time), MAC4 (stencil
+weights, exactness of its operators up to the walls, its direct solves and divergence-free
+projection, fourth-order convergence, temporal orders with time-dependent forcing and with a
+ramped lid, the cavity against Botella & Peyret), and the DGSEM skeleton's basis and plumbing,
+with its order checks waiting for the operators. CI runs them on Julia LTS and stable across
+Linux and macOS.

@@ -24,19 +24,25 @@ lid_speed(pb::LidDrivenCavity, t) = pb.tramp > 0 ? pb.ulid * sin(0.5π * min(t /
 ramp_time(pb::LidDrivenCavity) = pb.tramp
 
 # Manufactured solution with no-slip on all four walls (lid at rest). The stream function
-# ψ = A g(t) sin²(πx) sin²(πy) gives u = ψ_y and v = -ψ_x, which vanish on every wall, and
-# p = P0 g(t) cos(πx) cos(πy) has zero mean and zero normal derivative on the walls; g = 1, or
+# ψ = A g(t) S(x) S(y) with S(s) = sin²(πs) gives u = ψ_y and v = -ψ_x, which vanish on every wall,
+# and p = P0 g(t) cos(πx) cos(πy) has zero mean and zero normal derivative on the walls; g = 1, or
 # g = cos(t) when transient. The body force makes this an exact Navier–Stokes solution, so the
 # error against it measures a discretization's order of accuracy.
+# This default solution is even or odd about every wall, which can hide wall errors (a reflection
+# ghost, say, is exact for it). With generic = true, S(s) = (1 + s) sin²(πs) and
+# p = P0 g(t) cos(π(x - y)) have no symmetry about any wall and p has nonzero normal derivatives.
 struct ManufacturedSolution <: Problem
     Re::Float64
     A::Float64
     P0::Float64
     transient::Bool
+    generic::Bool
 end
-ManufacturedSolution(; Re = 100.0, A = 1.0, P0 = 1.0, transient = false) = ManufacturedSolution(Re, A, P0, transient)
+ManufacturedSolution(; Re = 100.0, A = 1.0, P0 = 1.0, transient = false, generic = false) =
+    ManufacturedSolution(Re, A, P0, transient, generic)
+ManufacturedSolution(Re, A, P0, transient) = ManufacturedSolution(Re, A, P0, transient, false)
 viscosity(pb::ManufacturedSolution) = 1 / pb.Re
-velocity_scale(pb::ManufacturedSolution) = π * pb.A           # max |u|
+velocity_scale(pb::ManufacturedSolution) = pb.A * (pb.generic ? MMS_GENERIC_UMAX : π)    # max |u|, |v|
 lid_speed(::ManufacturedSolution, t) = 0.0
 has_forcing(::ManufacturedSolution) = true
 has_initial_velocity(::ManufacturedSolution) = true
@@ -45,31 +51,47 @@ initial_velocity(pb::ManufacturedSolution, x, y) = exact_solution(pb, x, y, 0.0)
 mms_g(pb::ManufacturedSolution, t) = pb.transient ? cos(t) : 1.0
 mms_dg(pb::ManufacturedSolution, t) = pb.transient ? -sin(t) : 0.0
 
+# S and its first three derivatives.
+function mms_S(pb::ManufacturedSolution, s)
+    q, q1, q2, q3 = sinpi(s)^2, π * sinpi(2s), 2π^2 * cospi(2s), -4π^3 * sinpi(2s)
+    pb.generic || return (q, q1, q2, q3)
+    w = 1 + s
+    return (w * q, q + w * q1, 2q1 + w * q2, 3q2 + w * q3)
+end
+
+# max |S| max |S'| for the generic S, sampled finely (7.72).
+const MMS_GENERIC_UMAX = let s = range(0, 1, length = 100_001)
+    maximum(s -> (1 + s) * sinpi(s)^2, s) * maximum(s -> abs(sinpi(s)^2 + (1 + s) * π * sinpi(2s)), s)
+end
+
+function mms_p(pb::ManufacturedSolution, x, y)                       # p / (P0 g), p_x, p_y
+    if pb.generic
+        s = sinpi(x - y)
+        return (cospi(x - y), -π * s, π * s)
+    end
+    return (cospi(x) * cospi(y), -π * sinpi(x) * cospi(y), -π * cospi(x) * sinpi(y))
+end
+
 function exact_solution(pb::ManufacturedSolution, x, y, t)
     g = mms_g(pb, t)
-    u =  pb.A * g * π * sinpi(x)^2 * sinpi(2y)
-    v = -pb.A * g * π * sinpi(2x) * sinpi(y)^2
-    p = pb.P0 * g * cospi(x) * cospi(y)
-    return (u, v, p)
+    Sx, Sx1 = mms_S(pb, x)
+    Sy, Sy1 = mms_S(pb, y)
+    return (pb.A * g * Sx * Sy1, -pb.A * g * Sx1 * Sy, pb.P0 * g * mms_p(pb, x, y)[1])
 end
 
 # f = u_t + (u . grad) u + grad p - ν lap u, from the exact derivatives.
 function forcing(pb::ManufacturedSolution, x, y, t)
-    A, P0, ν = pb.A, pb.P0, viscosity(pb)
+    A, ν = pb.A, viscosity(pb)
     g, dg = mms_g(pb, t), mms_dg(pb, t)
-    sx, cx, sy, cy = sinpi(x), cospi(x), sinpi(y), cospi(y)
-    s2x, c2x, s2y, c2y = sinpi(2x), cospi(2x), sinpi(2y), cospi(2y)
-    u  =  A * g * π * sx^2 * s2y
-    v  = -A * g * π * s2x * sy^2
-    ux =  A * g * π^2 * s2x * s2y
-    uy =  2A * g * π^2 * sx^2 * c2y
-    vx = -2A * g * π^2 * c2x * sy^2
-    vy = -A * g * π^2 * s2x * s2y
-    lapu = 2A * g * π^3 * s2y * (2c2x - 1)
-    lapv = 2A * g * π^3 * s2x * (1 - 2c2y)
-    px = -P0 * g * π * sx * cy
-    py = -P0 * g * π * cx * sy
-    fu =  A * dg * π * sx^2 * s2y + u * ux + v * uy + px - ν * lapu
-    fv = -A * dg * π * s2x * sy^2 + u * vx + v * vy + py - ν * lapv
+    Sx, Sx1, Sx2, Sx3 = mms_S(pb, x)
+    Sy, Sy1, Sy2, Sy3 = mms_S(pb, y)
+    _, px, py = pb.P0 * g .* mms_p(pb, x, y)
+    u, v = A * g * Sx * Sy1, -A * g * Sx1 * Sy
+    ux, uy = A * g * Sx1 * Sy1, A * g * Sx * Sy2
+    vx, vy = -A * g * Sx2 * Sy, -A * g * Sx1 * Sy1
+    lapu = A * g * (Sx2 * Sy1 + Sx * Sy3)
+    lapv = -A * g * (Sx3 * Sy + Sx1 * Sy2)
+    fu =  A * dg * Sx * Sy1 + u * ux + v * uy + px - ν * lapu
+    fv = -A * dg * Sx1 * Sy + u * vx + v * vy + py - ν * lapv
     return (fu, fv)
 end

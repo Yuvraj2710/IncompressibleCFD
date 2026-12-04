@@ -8,5 +8,6 @@ using NSCavity
     include("test_cavity.jl")
     include("test_botella.jl")
     include("test_interface.jl")
+    include("test_mac4.jl")
     include("test_dgsem.jl")
 end

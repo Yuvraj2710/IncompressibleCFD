@@ -1,7 +1,12 @@
+# Staggered discretizations on the MAC layout of grid.jl: MAC2 (here) and MAC4 (mac4.jl). They share
+# the state (Fields) and the methods below typed AbstractMAC; they differ in what the outer rows of
+# U and V hold (ghost values for MAC2, wall values for MAC4) and in their operators.
+abstract type AbstractMAC <: Discretization end
+
 # The second-order staggered (MAC) finite-volume discretization behind the Discretization interface
 # (interface.jl). Its state is Fields (U, V, P with one ghost layer, grid.jl); boundary conditions
 # are imposed strongly on the wall faces and through ghost cells (boundary.jl).
-struct MAC2{S<:ConvectionScheme} <: Discretization
+struct MAC2{S<:ConvectionScheme} <: AbstractMAC
     grid::Grid
     scheme::S
     psolver::Symbol             # :fft (DCT direct solve) or :cg
@@ -31,7 +36,7 @@ pressure(f::Fields) = f.P
 uface(g::Grid, i, j) = ((i - 1) * g.h, (j - 1.5) * g.h)      # position of U[i, j]
 vface(g::Grid, i, j) = ((i - 1.5) * g.h, (j - 1) * g.h)      # position of V[i, j]
 
-function initial_state(d::MAC2, pb::Problem)
+function initial_state(d::AbstractMAC, pb::Problem)
     g = d.grid
     f = Fields(g)
     if has_initial_velocity(pb)
@@ -50,7 +55,7 @@ apply_bc!(d::MAC2, st::Fields, pb::Problem, t) = apply_bc!(st.U, st.V, d.grid, l
 convection!(C::Tuple, d::MAC2, ws, st::Fields, pb::Problem, t) = convection!(C[1], C[2], st.U, st.V, d.grid, d.scheme)
 laplacian!(L::Tuple, d::MAC2, ws, st::Fields, pb::Problem, t) = laplacian!(L[1], L[2], st.U, st.V, d.grid)
 
-function add_forcing!(F::Tuple, d::MAC2, ws, pb::Problem, t)
+function add_forcing!(F::Tuple, d::AbstractMAC, ws, pb::Problem, t)
     g = d.grid
     N = g.N
     @inbounds for j in 2:N+1, i in 2:N
@@ -94,7 +99,7 @@ function centerlines(U, V, g::Grid)
               xv   = [(i - 0.5) * h for i in 1:N],
               v_cl = V[2:N+1, m+1])              # v along y = 0.5
 end
-centerlines(d::MAC2, st::Fields) = centerlines(st.U, st.V, d.grid)
+centerlines(d::AbstractMAC, st::Fields) = centerlines(st.U, st.V, d.grid)
 
 function max_divergence(d::MAC2, ws, st::Fields)
     D = zeros(d.grid.N, d.grid.N)
@@ -102,7 +107,7 @@ function max_divergence(d::MAC2, ws, st::Fields)
     return maximum(abs, D)
 end
 
-function velocity_error(d::MAC2, st::Fields, pb::Problem, t)
+function velocity_error(d::AbstractMAC, st::Fields, pb::Problem, t)
     check_exact(pb)
     g = d.grid
     N = g.N
@@ -116,7 +121,7 @@ function velocity_error(d::MAC2, st::Fields, pb::Problem, t)
     return e
 end
 
-function pressure_error(d::MAC2, st::Fields, pb::Problem, t)
+function pressure_error(d::AbstractMAC, st::Fields, pb::Problem, t)
     check_exact(pb)
     g = d.grid
     N = g.N
