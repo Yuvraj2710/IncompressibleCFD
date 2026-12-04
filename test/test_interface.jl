@@ -48,6 +48,16 @@ end
     @test a.iters == b.iters
 end
 
+@testset "a transient run ends exactly at tend" begin
+    dt0 = NSCavity.stable_dt(Grid(16), NSCavity.Params(Re = 100.0), AB2())     # 0.005
+    s = solve_cavity(N = 16, Re = 100.0, tend = 0.3712)                     # 74.24 default steps
+    @test s.t ≈ 0.3712 && s.dt <= dt0
+    s = solve_cavity(N = 16, Re = 100.0, tend = dt0 / 10)                   # shorter than one step
+    @test s.iters == 1 && s.t ≈ dt0 / 10
+    @test solve_cavity(N = 16, Re = 100.0, tend = 0.4, dt = 0.004).dt == 0.004   # whole number: dt kept
+    @test_throws ArgumentError solve_cavity(N = 16, Re = 100.0, tend = 0.0)
+end
+
 @testset "a second discretization written as the README describes" begin
     @test isempty(Test.detect_ambiguities(NSCavity, Main))
     a = simulate(LidDrivenCavity(Re = 100.0), MAC2(16), RK3CN(); tol = 1e-6)
