@@ -19,7 +19,7 @@ struct Params
     nu::Float64
 end
 
-Params(; Re::Real = 100.0, ulid::Real = 1.0) = Params(Re, ulid, ulid / Re)  # L = 1
+Params(; Re::Real = 100.0, ulid::Real = 1.0) = Params(Re, ulid, abs(ulid) / Re)  # Re = |U| L / ν, L = 1
 
 struct Fields
     U::Matrix{Float64}

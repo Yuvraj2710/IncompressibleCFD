@@ -1,11 +1,11 @@
-# Default time steps on the MAC grid, from the spacing h, the velocity scale U = p.ulid and ν = p.nu.
+# Default time steps on the MAC grid, from the spacing h, the velocity scale U = |p.ulid| and ν = p.nu.
 
 # Conservative dt estimates. The AB2 limits are my estimate, so tune them if it blows up.
 # Measured at Re = 1000 with van Leer they sit at least 48x (N = 32) to 6x (N = 128) below the
 # true AB2 limit (central: at least 64x to 12x), and that limit shrinks like h^1.5, so no fixed
 # CFL number is safe for AB2 on fine grids.
-stable_dt(g::Grid, p::Params, ::Euler; safety = 0.5) = safety * min(g.h / p.ulid, g.h^2 / (4p.nu), 2p.nu / p.ulid^2)
-stable_dt(g::Grid, p::Params, ::AB2; safety = 0.5) = safety * min(g.h / p.ulid, g.h^2 / (8p.nu), p.nu / p.ulid^2)
+stable_dt(g::Grid, p::Params, ::Euler; safety = 0.5) = safety * min(g.h / abs(p.ulid), g.h^2 / (4p.nu), 2p.nu / p.ulid^2)
+stable_dt(g::Grid, p::Params, ::AB2; safety = 0.5) = safety * min(g.h / abs(p.ulid), g.h^2 / (8p.nu), p.nu / p.ulid^2)
 
 # Schemes whose step does not depend on the convection scheme ignore it.
 stable_dt(g::Grid, p::Params, ts::TimeScheme, ::ConvectionScheme; kw...) = stable_dt(g, p, ts; kw...)
@@ -24,6 +24,6 @@ rk_safety(::RK3CN, ::Central)          = 1.5
 rk_safety(::RK3CN, ::ConvectionScheme) = 0.8
 
 stable_dt(g::Grid, p::Params, ts::RK3, cs::ConvectionScheme; safety = rk_safety(ts, cs)) =
-    safety * min(sqrt(3) * g.h / (2p.ulid), 2.51 * g.h^2 / (8p.nu))
+    safety * min(sqrt(3) * g.h / (2abs(p.ulid)), 2.51 * g.h^2 / (8p.nu))
 stable_dt(g::Grid, p::Params, ts::RK3CN, cs::ConvectionScheme; safety = rk_safety(ts, cs)) =
-    safety * sqrt(3) * g.h / (2p.ulid)
+    safety * sqrt(3) * g.h / (2abs(p.ulid))

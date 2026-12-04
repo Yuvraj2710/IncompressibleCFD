@@ -17,8 +17,8 @@ struct LidDrivenCavity <: Problem
     tramp::Float64
 end
 LidDrivenCavity(; Re = 100.0, ulid = 1.0, tramp = 0.0) = LidDrivenCavity(Re, ulid, tramp)
-viscosity(pb::LidDrivenCavity) = pb.ulid / pb.Re
-velocity_scale(pb::LidDrivenCavity) = pb.ulid
+viscosity(pb::LidDrivenCavity) = abs(pb.ulid) / pb.Re            # Re = |ulid| L / ν
+velocity_scale(pb::LidDrivenCavity) = abs(pb.ulid)
 lid_speed(pb::LidDrivenCavity, t) = pb.tramp > 0 ? pb.ulid * sin(0.5π * min(t / pb.tramp, 1.0))^2 : pb.ulid
 ramp_time(pb::LidDrivenCavity) = pb.tramp
 
