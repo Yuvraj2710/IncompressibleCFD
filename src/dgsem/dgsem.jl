@@ -61,7 +61,7 @@ function add_forcing!(F, d::DGSEM, ws, pb, t)
 end
 
 # Rough estimates with the usual DG scalings, h / (p + 1)² for convection and h² / (p + 1)⁴ for
-# explicit viscosity; tune the factors with a stability sweep like validation/rk3_stability.jl.
+# explicit viscosity; tune the factors with a stability sweep like studies/rk3_stability.jl.
 function stable_dt(d::DGSEM, pb, ts)
     U, nu = velocity_scale(pb), viscosity(pb)
     dt = 0.5 * d.h / ((d.p + 1)^2 * U)

@@ -14,8 +14,9 @@ merge.
 - **Verified and validated.** A model is finished when it reaches its design order on an exact or
   manufactured solution and matches a published benchmark. Reference data lives in the repository
   with its source; data whose licence forbids that is downloaded by the script instead.
-- **Examples first.** Each case is a folder `examples/<case>/` with a script, its reference data
-  and a short README. A coarse version runs in CI in seconds; the full study is run by hand.
+- **Examples first.** Each case is a folder `examples/<case>/` with scripts, its reference data
+  and a short README. A coarse version, `test.jl`, runs in CI in seconds; the full study is run by
+  hand.
 - **Structured grids.** 2D staggered Cartesian grids, uniform or stretched. Bodies come through
   immersed boundaries rather than unstructured meshes, and 3D comes once the 2D framework is
   complete. This keeps the exact fast solvers (FFT and fast diagonalization).
@@ -32,11 +33,13 @@ merge.
 - Verification: manufactured solutions (second and fourth order in space, temporal orders), the
   slowest Stokes eigenvalue.
 - Validation: Ghia, Ghia & Shin (1982) at Re = 100; Botella & Peyret (1998) at Re = 1000.
+- Step 1, examples layout: [examples/](examples/) with one folder per case (README, scripts,
+  reference data, CI check), found and run by the test suite; a gallery in the README. The
+  lid-driven cavity is the first; the convergence, stability and cost studies of the numerics
+  are in [studies/](studies/).
 
 ## Phase 1: examples, domains, boundary conditions
 
-1. **Examples layout.** `examples/<case>/` folders, one CI gate per example, a gallery in the
-   README; the lid-driven cavity moves there.
 2. **Rectangular domains.** `Lx × Ly` with `Nx × Ny` cells (Δx ≠ Δy) in MAC2, with the kernels
    written so that a square grid reproduces today's arithmetic and the cavity results stay
    bit-identical. *Verify:* manufactured solutions on 2:1 rectangles in both orientations.

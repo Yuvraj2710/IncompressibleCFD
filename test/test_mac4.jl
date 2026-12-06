@@ -131,7 +131,7 @@ end
 end
 
 # RK3 covers the explicit pressure update and RK3CN the implicit viscous solve; AB2 and Euler share
-# RK3's path through MAC4 (validation/mms.jl measures all four). With the lid ramped up, boundary
+# RK3's path through MAC4 (studies/mms.jl measures all four). With the lid ramped up, boundary
 # data taken at the wrong substep time would drop the order to 1.
 @testset "time schemes keep their order on MAC4" begin
     for (ts, p) in ((RK3(), 3), (RK3CN(), 2))
@@ -169,21 +169,4 @@ end
     @test maximum(abs, b.state.U[2:N, 2:N+1] .+ reverse(a.state.U[2:N, 2:N+1], dims = 1)) < 1e-10
     @test maximum(abs, b.state.V[2:N+1, 2:N] .- reverse(a.state.V[2:N+1, 2:N], dims = 1)) < 1e-10
 end
-
-# Against Botella & Peyret at Re = 1000 (validation/botella_peyret.jl runs N = 32-128): at N = 48
-# MAC4's centreline errors are 7.0e-3 (u) and 6.9e-3 (v), comparable to MAC2's at N = 128.
-@testset "MAC4 cavity at Re = 1000 against Botella & Peyret" begin
-    function reference(name)
-        rows = [parse.(Float64, split(l, ',')) for l in readlines(joinpath(@__DIR__, "..", "validation", "data", name))[2:end]]
-        return first.(rows), last.(rows)
-    end
-    function interp3(xs, ys, x)                       # cubic through the four nearest samples
-        k = clamp(searchsortedlast(xs, x) - 1, 1, length(xs) - 3)
-        return sum(ys[i] * prod((x - xs[j]) / (xs[i] - xs[j]) for j in k:k+3 if j != i) for i in k:k+3)
-    end
-    (yb, ub), (xb, vb) = reference("botella_re1000_u.csv"), reference("botella_re1000_v.csv")
-    s = simulate(LidDrivenCavity(Re = 1000.0), MAC4(48), RK3CN(); tol = 1e-5)
-    @test s.residual <= 1e-5
-    @test maximum(abs(interp3([0.0; s.yu; 1.0], [0.0; s.u_cl; 1.0], y) - u) for (y, u) in zip(yb, ub)) < 9e-3
-    @test maximum(abs(interp3([0.0; s.xv; 1.0], [0.0; s.v_cl; 0.0], x) - v) for (x, v) in zip(xb, vb)) < 9e-3
-end
+# MAC4 against Botella & Peyret at Re = 1000 is checked in examples/lid_driven_cavity/test.jl.

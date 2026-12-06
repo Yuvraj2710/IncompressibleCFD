@@ -20,7 +20,7 @@
 # momentum operators (Gustafsson 1975; Svärd & Nordström 2006), but in the divergence it would:
 # the normal velocity has to absorb it in that layer, and the viscous stress of the resulting kink
 # shifts the pressure by O(ν h³). Hence the fourth-order divergence closure; with it the velocity
-# and the pressure are both fourth order (test/test_mac4.jl, validation/mms.jl).
+# and the pressure are both fourth order (test/test_mac4.jl, studies/mms.jl).
 #
 # The pressure operator D G is then not symmetric (the one-sided closures are not each other's
 # transposes), so neither CG nor the cosine transform applies. But it is separable, a sum of the same
@@ -284,7 +284,7 @@ end
 # and 1.33 times for the Laplacian (computed for N = 8-32). The default steps are MAC2's
 # (stepsize.jl) times 0.6, a little below 1/1.4: on the impulsively started cavity (Re = 100 and
 # 1000, N = 32-128) every time scheme stays stable at 1.4 times its default step, and RK3 / RK3CN
-# up to 1.7-3 times (validation/rk3_stability.jl, N = 64).
+# up to 1.7-3 times (studies/rk3_stability.jl, N = 64).
 function stable_dt(d::MAC4, pb::Problem, ts::TimeScheme)
     U, nu = velocity_scale(pb), viscosity(pb)
     return MAC4_DT_FACTOR * stable_dt(d.grid, Params(U / nu, U, nu), ts, Central())
