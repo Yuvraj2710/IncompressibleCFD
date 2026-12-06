@@ -1,11 +1,13 @@
-# ns-cavity-julia
+# IncompressibleCFD.jl
 
-A 2D incompressible Navier–Stokes solver in Julia for the **lid-driven cavity**, validated
-against Ghia, Ghia & Shin (1982) at Re = 100 and the spectral benchmark of Botella & Peyret
-(1998) at Re = 1000, and verified against a manufactured solution at second and fourth order.
-Problems, spatial discretizations and time schemes are separate modules behind a small
-interface, so a new discretization (a DGSEM, say) plugs into the existing time schemes and
-verification ([Architecture](#architecture)).
+A Julia framework for 2D incompressible flow, growing from a lid-driven cavity solver into a
+collection of flow models (heat transfer, turbulence, multiphase) that each ship with
+verification and validation. So far it solves the **lid-driven cavity**, validated against
+Ghia, Ghia & Shin (1982) at Re = 100 and the spectral benchmark of Botella & Peyret (1998) at
+Re = 1000, and verified against a manufactured solution at second and fourth order. Problems,
+spatial discretizations and time schemes are separate modules behind a small interface, so a new
+discretization (a DGSEM, say) plugs into the existing time schemes and verification
+([Architecture](#architecture)).
 
 The scheme is a **projection (fractional-step) method** on a **staggered MAC grid**:
 
@@ -20,7 +22,7 @@ The scheme is a **projection (fractional-step) method** on a **staggered MAC gri
 
 ```julia
 using Pkg; Pkg.activate(".")
-using NSCavity
+using IncompressibleCFD
 
 s = solve_cavity(N = 128, Re = 100.0)      # steady state
 r = solve_cavity(N = 128, Re = 1000.0, scheme = VanLeer(), tscheme = RK3CN(), tol = 1e-5)   # high Re
@@ -217,8 +219,9 @@ The steps below are what any new discretization goes through; for the DGSEM, ste
 rows marked "done" are finished. [src/mac/mac4.jl](src/mac/mac4.jl) is a complete second example:
 it shares MAC2's state layout but has its own operators and solvers.
 
-1. Put the new code in its own folder, include its files in [src/NSCavity.jl](src/NSCavity.jl)
-   after the `mac/` block, and export the new type.
+1. Put the new code in its own folder, include its files in
+   [src/IncompressibleCFD.jl](src/IncompressibleCFD.jl) after the `mac/` block, and export the new
+   type.
 2. Define a discretization type, a state type and a workspace type:
 
    ```julia
@@ -228,17 +231,17 @@ it shares MAC2's state layout but has its own operators and solvers.
    struct MyState{A}                         # anything; the time schemes use only velocity/pressure
        U::A; V::A; P::A
    end
-   NSCavity.velocity(s::MyState) = (s.U, s.V)
-   NSCavity.pressure(s::MyState) = s.P
+   IncompressibleCFD.velocity(s::MyState) = (s.U, s.V)
+   IncompressibleCFD.pressure(s::MyState) = s.P
    ```
 
 3. Implement the interface. A missing method fails with an error naming it. Only `d` needs a
-   type (as in `NSCavity.convection!(C, d::MyScheme, ws, st, pb, t)`); the other arguments may be
-   left untyped. The problem data comes from `lid_speed(pb, t)`, `viscosity(pb)`,
+   type (as in `IncompressibleCFD.convection!(C, d::MyScheme, ws, st, pb, t)`); the other
+   arguments may be left untyped. The problem data comes from `lid_speed(pb, t)`, `viscosity(pb)`,
    `velocity_scale(pb)`, `forcing(pb, x, y, t)`, `initial_velocity(pb, x, y)` and
-   `exact_solution(pb, x, y, t)`. Code included from `src/NSCavity.jl` sees all these names
-   directly; code outside the package (a prototype script, say) writes them as `NSCavity.name`,
-   which is also how the snippet above extends `velocity` and `pressure`.
+   `exact_solution(pb, x, y, t)`. Code included from `src/IncompressibleCFD.jl` sees all these
+   names directly; code outside the package (a prototype script, say) writes them as
+   `IncompressibleCFD.name`, which is also how the snippet above extends `velocity` and `pressure`.
 
    | Method | Must | MAC2 | DGSEM ([src/dgsem/](src/dgsem/)) |
    |---|---|---|---|
@@ -289,7 +292,7 @@ Useful references: Kopriva, *Implementing Spectral Methods for Partial Different
 
 | Path | Role |
 |------|------|
-| [src/NSCavity.jl](src/NSCavity.jl) | module: includes and exports |
+| [src/IncompressibleCFD.jl](src/IncompressibleCFD.jl) | module: includes and exports |
 | [src/interface.jl](src/interface.jl) | `Problem` / `Discretization` / `TimeScheme` and the interface contract |
 | [src/problems.jl](src/problems.jl) | `LidDrivenCavity`, `ManufacturedSolution` |
 | [src/timestepping.jl](src/timestepping.jl) | `Euler` / `AB2` / `RK3` / `RK3CN`, written against the interface |

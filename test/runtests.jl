@@ -1,7 +1,7 @@
 using Test
-using NSCavity
+using IncompressibleCFD
 
-@testset "NSCavity" begin
+@testset "IncompressibleCFD" begin
     include("test_pressure.jl")
     include("test_convection.jl")
     include("test_timestepping.jl")

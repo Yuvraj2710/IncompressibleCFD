@@ -1,4 +1,4 @@
-using NSCavity, LinearAlgebra
+using IncompressibleCFD, LinearAlgebra
 import Printf: @printf
 
 # Slowest decay rate of the discrete Stokes operator u -> P(lap u) with no-slip walls, a check
@@ -8,9 +8,9 @@ import Printf: @printf
 function stokes_rate(d)
     pb = LidDrivenCavity(Re = 1.0, ulid = 0.0)                     # every wall at rest
     N = d.grid.N
-    ws = NSCavity.workspace(d, pb, RK3())
-    st = NSCavity.initial_state(d, pb)
-    U, V = NSCavity.velocity(st)
+    ws = IncompressibleCFD.workspace(d, pb, RK3())
+    st = IncompressibleCFD.initial_state(d, pb)
+    U, V = IncompressibleCFD.velocity(st)
     L = map(zero, (U, V))
     iu = [CartesianIndex(i, j) for j in 2:N+1 for i in 2:N]       # interior faces
     iv = [CartesianIndex(i, j) for j in 2:N for i in 2:N+1]
@@ -18,11 +18,11 @@ function stokes_rate(d)
     J = zeros(length(unknowns), length(unknowns))
     for (k, (A, I)) in enumerate(unknowns)
         U .= 0; V .= 0; A[I] = 1.0
-        NSCavity.apply_bc!(d, st, pb, 0.0)
-        NSCavity.laplacian!(L, d, ws, st, pb, 0.0)
+        IncompressibleCFD.apply_bc!(d, st, pb, 0.0)
+        IncompressibleCFD.laplacian!(L, d, ws, st, pb, 0.0)
         U .= L[1]; V .= L[2]
-        NSCavity.apply_bc!(d, st, pb, 0.0)
-        NSCavity.project!(d, ws, st, 1.0, pb, 0.0)
+        IncompressibleCFD.apply_bc!(d, st, pb, 0.0)
+        IncompressibleCFD.project!(d, ws, st, 1.0, pb, 0.0)
         J[:, k] = [U[iu]; V[iv]]
     end
     λ = eigvals(J)

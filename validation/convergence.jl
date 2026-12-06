@@ -1,4 +1,4 @@
-using NSCavity, Plots
+using IncompressibleCFD, Plots
 include("cavity_ghia.jl")   # reuses interp1 and profiles (also reruns its Re=100 comparison)
 
 # Self-convergence: Ghia's table is only accurate to ~1e-3, so it cannot show

@@ -1,4 +1,4 @@
-using NSCavity
+using IncompressibleCFD
 import Printf: @printf
 
 # Stability margin of the RK3 / RK3CN default steps (rk_safety) on the cavity: the largest
@@ -20,7 +20,7 @@ const MAC4_CASES = [(RK3(), 100.0, 64), (RK3(), 1000.0, 64), (RK3CN(), 100.0, 64
 
 function margin(d, ts, Re; ladder = (1.0, 1.2, 1.3, 1.4, 1.7, 2.0, 2.5, 3.0))
     pb = LidDrivenCavity(Re = Re)
-    dt0 = NSCavity.stable_dt(d, pb, ts)
+    dt0 = IncompressibleCFD.stable_dt(d, pb, ts)
     T = Re >= 1000 ? 30.0 : 20.0
     best = 0.0
     for m in ladder

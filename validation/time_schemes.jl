@@ -1,4 +1,4 @@
-using NSCavity
+using IncompressibleCFD
 
 # Wall time to a steady state with each time scheme, at its default stable dt. All three
 # reach the same discrete steady solution (checked against AB2), so only the cost differs.

@@ -5,30 +5,30 @@ using Random
         g = Grid(N); rng = MersenneTwister(N)
         U = zeros(N + 1, N + 2); V = zeros(N + 2, N + 1)
         U[2:N, 2:N+1] .= randn(rng, N - 1, N); V[2:N+1, 2:N] .= randn(rng, N, N - 1)
-        NSCavity.apply_bc!(U, V, g, ulid)
-        Lu = zero(U); Lv = zero(V); NSCavity.laplacian!(Lu, Lv, U, V, g)
+        IncompressibleCFD.apply_bc!(U, V, g, ulid)
+        Lu = zero(U); Lv = zero(V); IncompressibleCFD.laplacian!(Lu, Lv, U, V, g)
         W = U .- c .* Lu; X = V .- c .* Lv                    # (I - cL)u, lid ghost included
-        NSCavity.helmholtz!(W, X, NSCavity.Helmholtz(g), g, c, ulid)
+        IncompressibleCFD.helmholtz!(W, X, IncompressibleCFD.Helmholtz(g), g, c, ulid)
         @test maximum(abs, W[2:N, 2:N+1] .- U[2:N, 2:N+1]) < 1e-12
         @test maximum(abs, X[2:N+1, 2:N] .- V[2:N+1, 2:N]) < 1e-12
     end
 end
 
 @testset "Adams-Bashforth weights" begin
-    @test NSCavity.ab_coeffs(Euler(), 5) == (1.0, 0.0)
-    @test NSCavity.ab_coeffs(AB2(), 1)   == (1.0, 0.0)
-    @test NSCavity.ab_coeffs(AB2(), 2)   == (1.5, -0.5)
+    @test IncompressibleCFD.ab_coeffs(Euler(), 5) == (1.0, 0.0)
+    @test IncompressibleCFD.ab_coeffs(AB2(), 1)   == (1.0, 0.0)
+    @test IncompressibleCFD.ab_coeffs(AB2(), 2)   == (1.5, -0.5)
 end
 
 @testset "RK3 coefficients and default steps" begin
-    @test all(NSCavity.RK3_α .≈ (NSCavity.RK3_γ .+ NSCavity.RK3_ρ) ./ 2)
-    @test sum(2 .* NSCavity.RK3_α) ≈ 1
-    g, p = Grid(64), NSCavity.Params(Re = 100.0)      # RK3's viscous limit binds here
-    @test NSCavity.stable_dt(g, p, RK3(), Central()) ≈ 0.7 * 2.51 * g.h^2 / (8p.nu)
-    @test NSCavity.stable_dt(g, p, RK3(), VanLeer()) ≈ 0.4 * 2.51 * g.h^2 / (8p.nu)
-    @test NSCavity.stable_dt(g, p, RK3CN(), Central()) ≈ 1.5 * sqrt(3) * g.h / 2
-    @test NSCavity.stable_dt(g, p, RK3CN(), VanLeer()) ≈ 0.8 * sqrt(3) * g.h / 2
-    @test NSCavity.stable_dt(g, p, AB2(), VanLeer(); safety = 0.3) == NSCavity.stable_dt(g, p, AB2(); safety = 0.3)
+    @test all(IncompressibleCFD.RK3_α .≈ (IncompressibleCFD.RK3_γ .+ IncompressibleCFD.RK3_ρ) ./ 2)
+    @test sum(2 .* IncompressibleCFD.RK3_α) ≈ 1
+    g, p = Grid(64), IncompressibleCFD.Params(Re = 100.0)      # RK3's viscous limit binds here
+    @test IncompressibleCFD.stable_dt(g, p, RK3(), Central()) ≈ 0.7 * 2.51 * g.h^2 / (8p.nu)
+    @test IncompressibleCFD.stable_dt(g, p, RK3(), VanLeer()) ≈ 0.4 * 2.51 * g.h^2 / (8p.nu)
+    @test IncompressibleCFD.stable_dt(g, p, RK3CN(), Central()) ≈ 1.5 * sqrt(3) * g.h / 2
+    @test IncompressibleCFD.stable_dt(g, p, RK3CN(), VanLeer()) ≈ 0.8 * sqrt(3) * g.h / 2
+    @test IncompressibleCFD.stable_dt(g, p, AB2(), VanLeer(); safety = 0.3) == IncompressibleCFD.stable_dt(g, p, AB2(); safety = 0.3)
 end
 
 @testset "RK3 runs stably at its default step" begin

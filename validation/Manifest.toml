@@ -2,7 +2,7 @@
 
 julia_version = "1.12.3"
 manifest_format = "2.0"
-project_hash = "1aa8efd9da4134b49f1e2a8fb48255a9604318e8"
+project_hash = "2eff48f31856b75a151c439bbf331cdcc98ed2e5"
 
 [[deps.AbstractFFTs]]
 deps = ["LinearAlgebra"]
@@ -325,6 +325,12 @@ git-tree-sha1 = "59d266e426ab9695f625fe2b6a51c2d3a04f1ecd"
 uuid = "2e76f6c2-a576-52d4-95c1-20adfe4de566"
 version = "100.15001.0+0"
 
+[[deps.IncompressibleCFD]]
+deps = ["FFTW", "LinearAlgebra"]
+path = ".."
+uuid = "dd2251d0-93a7-489a-a68a-c691db4cf20f"
+version = "0.1.0"
+
 [[deps.InlineStrings]]
 git-tree-sha1 = "6e0a59a838f58259f49474e913e39c23e8ca1366"
 uuid = "842dd82b-1e85-43dc-bf29-5d0ee9dffc48"
@@ -579,12 +585,6 @@ version = "1.11.0"
 [[deps.MozillaCACerts_jll]]
 uuid = "14a3606d-f60d-562e-9121-12d972cd8159"
 version = "2025.5.20"
-
-[[deps.NSCavity]]
-deps = ["FFTW", "LinearAlgebra"]
-path = ".."
-uuid = "dd2251d0-93a7-489a-a68a-c691db4cf20f"
-version = "0.1.0"
 
 [[deps.NaNMath]]
 deps = ["OpenLibm_jll"]
