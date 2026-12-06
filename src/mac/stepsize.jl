@@ -15,7 +15,7 @@ stable_dt(g::Grid, p::Params, ts::TimeScheme, ::ConvectionScheme; kw...) = stabl
 # convection (Blend and the TVD limiters) spreads the eigenvalues over a disc reaching
 # -2(|u| + |v|) / h, which lowers RK3's linear limit to (|u| + |v|) dt / h <= 1.26, about 0.73 of
 # the central one. The safety factors were measured on the cavity (impulsive start, N = 32-256,
-# Re = 100-1000, cell Reynolds number 0.4-31; validation/rk3_stability.jl reruns the worst
+# Re = 100-1000, cell Reynolds number 0.4-31; studies/rk3_stability.jl reruns the worst
 # cases) and keep a margin of at least 1.4x (1.3x for Minmod). RK3CN ignores the viscous limit,
 # so at Re << 1, where Crank–Nicolson barely damps the stiffest modes, AB2 converges faster.
 rk_safety(::RK3,   ::Central)          = 0.7

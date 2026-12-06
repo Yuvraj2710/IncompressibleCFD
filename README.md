@@ -43,31 +43,34 @@ f = simulate(LidDrivenCavity(Re = 100.0), MAC4(64), RK3CN())   # fourth order in
 r = mms_convergence(n -> MAC2(n), (16, 32, 64))   # errors and observed orders against the exact solution
 ```
 
-## Validation
+## Examples
 
-Centreline velocity profiles at Re = 100 land on Ghia et al.'s tabulated data:
+Each example is a flow with reference data (an exact solution or a published benchmark) in a folder
+of its own under [examples/](examples/):
 
-![Ghia Re=100 comparison](results/ghia_re100.png)
+- `README.md`: the setup, the source of the reference data, and the results;
+- scripts that run the full study and print its tables;
+- `data/`: the reference data;
+- `test.jl`: a coarse version of the comparison that runs with the test suite, so CI checks every
+  example.
 
-At Re = 1000 the reference is the spectral benchmark of Botella & Peyret (1998), accurate to
-~7 digits, so it measures the true discretisation error. With van Leer convection the
-centreline errors fall at second order:
+| Example | Checks | Reference | Result |
+|---|---|---|---|
+| [Lid-driven cavity](examples/lid_driven_cavity/) | steady centreline profiles at Re = 100 and 1000, MAC2 and MAC4 | Ghia, Ghia & Shin (1982); Botella & Peyret (1998) | at Re = 1000, centreline errors (u, v) of 1.24e-3 and 2.10e-3 with MAC2 (N = 256, second order), 1.66e-4 and 2.07e-4 with MAC4 (N = 128, fourth order) |
 
-| N | L∞ error, u at x = 0.5 | order | L∞ error, v at y = 0.5 | order |
-|---|---|---|---|---|
-| 64 | 2.05e-2 | – | 2.85e-2 | – |
-| 128 | 5.25e-3 | 1.97 | 8.33e-3 | 1.77 |
-| 256 | 1.24e-3 | 2.08 | 2.10e-3 | 1.99 |
+The full studies run from the `examples` environment:
 
-At N = 256 the u error is five times smaller than the deviation of Ghia et al.'s own Re = 1000
-table from the same reference (6.3e-3). The centreline extrema converge at second order too: at
-N = 256, u_min = −0.38791 at y = 0.1720, against −0.38857 at y = 0.1717.
+```bash
+julia --project=examples -e 'using Pkg; Pkg.instantiate()'           # once
+julia --project=examples examples/lid_driven_cavity/botella_re1000.jl
+```
 
-The temporal-convergence study confirms each time integrator's formal order in `dt`: Euler is
-1st order, AB2 2nd, RK3 3rd and RK3-CN 2nd. At `dt = 0.004` RK3's velocity error is 150 times
-smaller than AB2's:
+[ROADMAP.md](ROADMAP.md) lists the examples to come. A new example is a folder with a `README.md`
+and a `test.jl`, which [test/runtests.jl](test/runtests.jl) finds and runs in a module of its own
+(a check that runs no tests fails); [examples/common.jl](examples/common.jl) reads reference-data
+files and interpolates profiles.
 
-![Temporal order](results/temporal_order.png)
+## Verification
 
 Against the manufactured solution in [src/problems.jl](src/problems.jl) (no-slip on every wall,
 exact velocity and pressure known), MAC2 with central convection converges at second order in
@@ -81,7 +84,12 @@ velocity and pressure:
 | order | – | 2.11 | 2.04 | 2.01 |
 
 With its forcing varying in time, the time schemes keep their orders (N = 16, steps up to each
-scheme's default): Euler 1.05, AB2 2.00, RK3 3.04, RK3-CN 2.01.
+scheme's default): Euler 1.05, AB2 2.00, RK3 3.04, RK3-CN 2.01. A temporal-convergence study on
+the cavity, with the lid ramped up smoothly, confirms each time integrator's formal order in `dt`:
+Euler is 1st order, AB2 2nd, RK3 3rd and RK3-CN 2nd. At `dt = 0.004` RK3's velocity error is 150
+times smaller than AB2's:
+
+![Temporal order](results/temporal_order.png)
 
 **Fourth order (MAC4).** The manufactured solution above is even or odd about every wall and its
 pressure has zero normal derivative there, so a wall treatment that is exact only for such fields
@@ -106,30 +114,14 @@ RK3 3.01, RK3-CN 2.01). An independent check: the slowest decay rate of the disc
 operator, 52.3447 for the unit square (the buckling eigenvalue of a clamped square plate), comes
 out as 52.3342 and 52.3439 at N = 16 and 32, against 51.62 and 52.16 with MAC2.
 
-On the cavity at Re = 1000, MAC4's centrelines converge to Botella & Peyret's at close to fourth
-order despite the corner singularities (scored with cubic interpolation of the profiles, since
-linear interpolation adds an O(h²) error of its own):
-
-| N | L∞ error, u at x = 0.5 | order | L∞ error, v at y = 0.5 | order |
-|---|---|---|---|---|
-| 32 | 1.63e-2 | – | 4.40e-2 | – |
-| 64 | 2.89e-3 | 2.50 | 2.84e-3 | 3.95 |
-| 128 | 1.66e-4 | 4.12 | 2.07e-4 | 3.78 |
-
-At N = 128 the u error is 7.5 times smaller than MAC2's at N = 256, and the extrema are within
-about 1e-4 of the reference: u_min = −0.38845 at y = 0.1717, against −0.38857 at y = 0.1717.
-
-Reproduce the figures from the `validation/` environment:
+The studies behind these numbers run from the `studies` environment:
 
 ```bash
-julia --project=validation validation/cavity_ghia.jl      # Ghia comparison + spatial profiles
-julia --project=validation validation/convergence.jl      # spatial self-convergence (~2nd order)
-julia --project=validation validation/temporal_order.jl   # temporal order (Euler, AB2, RK3, RK3-CN)
-julia --project=validation validation/botella_peyret.jl   # Re = 1000 vs Botella & Peyret, MAC2 and MAC4 (~9 min)
-julia --project=validation validation/time_schemes.jl     # wall time to steady state per time scheme
-julia --project=validation validation/rk3_stability.jl    # stability margin of the RK3 / RK3-CN steps, MAC2 and MAC4
-julia --project=validation validation/mms.jl              # manufactured-solution orders in space and time, MAC2 and MAC4
-julia --project=validation validation/stokes_eigenvalue.jl  # slowest Stokes decay rate, MAC2 and MAC4 vs 52.3447
+julia --project=studies -e 'using Pkg; Pkg.instantiate()'   # once
+julia --project=studies studies/mms.jl                # manufactured-solution orders in space and time, MAC2 and MAC4
+julia --project=studies studies/temporal_order.jl     # temporal order on the cavity (Euler, AB2, RK3, RK3-CN)
+julia --project=studies studies/convergence.jl        # spatial self-convergence on the cavity (~2nd order)
+julia --project=studies studies/stokes_eigenvalue.jl  # slowest Stokes decay rate, MAC2 and MAC4 vs 52.3447
 ```
 
 ## Performance
@@ -163,6 +155,13 @@ N = 128–256 (about four times on one thread). A MAC4 step costs 2.3–2.7 MAC2
 unit of simulated time costs about four times as much on the same grid. The accuracy more than
 pays for it: on the cavity at Re = 1000, MAC4 at N = 128 reaches the steady state in 70 s, against
 371 s for MAC2 with van Leer at N = 256, with a centreline error 7.5 times smaller.
+
+The timings and stability margins come from the `studies` environment:
+
+```bash
+julia --project=studies studies/time_schemes.jl    # wall time to steady state per time scheme
+julia --project=studies studies/rk3_stability.jl   # stability margin of the RK3 / RK3-CN steps, MAC2 and MAC4
+```
 
 ## Architecture
 
@@ -272,7 +271,8 @@ it shares MAC2's state layout but has its own operators and solvers.
    simulate(LidDrivenCavity(Re = 1000.0), DGSEM(16, 4), RK3CN(); tol = 1e-6)
    ```
 
-   The last run can be scored against Botella & Peyret with the data in `validation/data/`.
+   The last run can be scored against Botella & Peyret with the data and helpers in
+   [examples/lid_driven_cavity/](examples/lid_driven_cavity/).
 
 Points specific to DG:
 
@@ -314,19 +314,32 @@ Useful references: Kopriva, *Implementing Spectral Methods for Partial Different
 | [src/dgsem/basis.jl](src/dgsem/basis.jl) | DGSEM: LGL nodes and weights, differentiation and interpolation |
 | [src/dgsem/dgsem.jl](src/dgsem/dgsem.jl) | DGSEM: type, mesh, state, workspace and problem-data plumbing |
 | [src/dgsem/operators.jl](src/dgsem/operators.jl) | DGSEM: the numerical operators, still stubs to write |
+| [examples/](examples/) | example flows, a folder each: README, scripts, reference data, CI check |
+| [studies/](studies/) | convergence, stability and cost studies of the discretizations |
+| [test/](test/) | the test suite, which also runs every example's check |
+| [ROADMAP.md](ROADMAP.md) | the plan, step by step |
 
 ## Tests
 
 ```bash
+julia --project -e 'using Pkg; Pkg.test()'
+```
+
+`Pkg.test` builds the test environment each time. To rerun faster, set the environment up once
+(as CI does) and run the suite directly:
+
+```bash
+julia --project=test -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'   # once
 julia --project=test test/runtests.jl
 ```
 
 Unit tests cover the pressure solves (CG and DCT), the Helmholtz solve, convection schemes and
-limiters, time-stepping coefficients and temporal order, full cavity solves, an accuracy and
-convergence-order gate against Botella & Peyret at Re = 1000, the interface (`simulate` against
-`solve_cavity`, method ambiguities, manufactured-solution orders in space and time), MAC4 (stencil
-weights, exactness of its operators up to the walls, its direct solves and divergence-free
-projection, fourth-order convergence, temporal orders with time-dependent forcing and with a
-ramped lid, the cavity against Botella & Peyret), and the DGSEM skeleton's basis and plumbing,
-with its order checks waiting for the operators. CI runs them on Julia LTS and stable across
-Linux and macOS.
+limiters, time-stepping coefficients and temporal order, full cavity solves, the interface
+(`simulate` against `solve_cavity`, method ambiguities, manufactured-solution orders in space and
+time), MAC4 (stencil weights, exactness of its operators up to the walls, its direct solves and
+divergence-free projection, fourth-order convergence, temporal orders with time-dependent forcing
+and with a ramped lid), and the DGSEM skeleton's basis and plumbing, with its order checks waiting
+for the operators. The suite then runs every example's check, `examples/<case>/test.jl`: for the
+cavity, Ghia et al. at Re = 100 and, against Botella & Peyret at Re = 1000, an accuracy and
+convergence-order gate for MAC2 and an accuracy check for MAC4. CI runs it on Julia LTS and stable
+across Linux and macOS.
