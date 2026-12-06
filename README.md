@@ -7,7 +7,9 @@ Ghia, Ghia & Shin (1982) at Re = 100 and the spectral benchmark of Botella & Pey
 Re = 1000, and verified against a manufactured solution at second and fourth order. Problems,
 spatial discretizations and time schemes are separate modules behind a small interface, so a new
 discretization (a DGSEM, say) plugs into the existing time schemes and verification
-([Architecture](#architecture)).
+([Architecture](#architecture)). [ROADMAP.md](ROADMAP.md) sets out what comes next, step by step:
+general domains and boundary conditions, heat transfer, k-ε and other turbulence models,
+multiphase flow, each with its validation cases.
 
 The scheme is a **projection (fractional-step) method** on a **staggered MAC grid**:
 

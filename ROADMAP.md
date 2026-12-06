@@ -1,0 +1,182 @@
+# Roadmap
+
+IncompressibleCFD.jl is growing from a validated lid-driven cavity solver into a framework for 2D
+incompressible flow: general domains and boundary conditions, heat transfer, turbulence models
+(RANS first, LES later) and multiphase models. Every model ships as an example with
+**verification** (an exact or manufactured solution, and the observed order of accuracy) and
+**validation** (agreement with published benchmark data).
+
+Each numbered step below is one pull request with its tests. Steps move to [Done](#done) as they
+merge.
+
+## Principles
+
+- **Verified and validated.** A model is finished when it reaches its design order on an exact or
+  manufactured solution and matches a published benchmark. Reference data lives in the repository
+  with its source; data whose licence forbids that is downloaded by the script instead.
+- **Examples first.** Each case is a folder `examples/<case>/` with a script, its reference data
+  and a short README. A coarse version runs in CI in seconds; the full study is run by hand.
+- **Structured grids.** 2D staggered Cartesian grids, uniform or stretched. Bodies come through
+  immersed boundaries rather than unstructured meshes, and 3D comes once the 2D framework is
+  complete. This keeps the exact fast solvers (FFT and fast diagonalization).
+- **MAC2 first.** New physics is implemented in MAC2, and in MAC4 where fourth order pays off.
+  New interface methods are optional and fail with an error naming the missing feature, so the
+  DGSEM discretization keeps working against the current contract.
+
+## Done
+
+- Lid-driven cavity with three discretizations: MAC2 (central or TVD convection), MAC4 (fourth
+  order), DGSEM (skeleton; operators in progress).
+- Time schemes Euler, AB2, RK3 and RK3-CN; exact pressure and viscous solves by fast cosine/sine
+  transforms (MAC2) and fast diagonalization (MAC4).
+- Verification: manufactured solutions (second and fourth order in space, temporal orders), the
+  slowest Stokes eigenvalue.
+- Validation: Ghia, Ghia & Shin (1982) at Re = 100; Botella & Peyret (1998) at Re = 1000.
+
+## Phase 1: examples, domains, boundary conditions
+
+1. **Examples layout.** `examples/<case>/` folders, one CI gate per example, a gallery in the
+   README; the lid-driven cavity moves there.
+2. **Rectangular domains.** `Lx × Ly` with `Nx × Ny` cells (Δx ≠ Δy) in MAC2, with the kernels
+   written so that a square grid reproduces today's arithmetic and the cavity results stay
+   bit-identical. *Verify:* manufactured solutions on 2:1 rectangles in both orientations.
+3. **Solver layer.** One per-direction 1D eigen-solver behind the pressure and Crank–Nicolson
+   solves: an FFTW transform chosen from each direction's pair of boundary conditions (table in
+   [Notes](#notes-for-implementers)), or a dense eigendecomposition for a stretched direction.
+   MAC4's fast diagonalization moves onto it. *Verify:* every boundary pair inverts its operator
+   to rounding.
+4. **Boundary conditions per side.** Moving no-slip wall on any side (time-dependent), free-slip,
+   periodic, inflow profile, outflow. *Verify against exact solutions:* Couette flow; Poiseuille
+   flow (periodic with a pressure gradient, and inflow/outflow); the Taylor–Green vortex (periodic,
+   and on [0, π]² with free-slip walls, where it is also exact); Kovasznay flow at Re = 40; Stokes'
+   second problem (oscillating wall); manufactured solutions with each boundary type.
+5. **Laminar backward-facing step** (Gartling 1990, Re = 800): the channel [0, 30] × [−0.5, 0.5]
+   with a parabolic inflow on the upper half of the inlet. *Validate:* separation and reattachment
+   lengths and velocity profiles against Gartling (1990) and Erturk (2008). This is the test of
+   the outflow condition.
+
+## Phase 2: scalars and heat transfer
+
+6. **Transported scalars.** Advection–diffusion with sources and their own boundary conditions
+   (Dirichlet, Neumann, periodic), TVD convection, optional implicit diffusion. *Verify:*
+   manufactured solutions.
+7. **Boussinesq buoyancy.** *Validate:*
+   - differentially heated square cavity at Ra = 10³–10⁶ (de Vahl Davis 1983; mean Nusselt numbers
+     1.118, 2.243, 4.519, 8.800) and up to Ra = 10⁸ (Le Quéré 1991);
+   - Rayleigh–Bénard onset at Ra = 1707.76 between rigid plates, in a layer that is periodic over
+     one critical wavelength (2π/3.117), and the square-cavity benchmark of Ouertatani et al.
+     (2008);
+   - mixed convection in a lid-driven cavity (Iwatsu, Hyun & Kuwahara 1993);
+   - the unsteady 8:1 tall cavity at Ra = 3.4 × 10⁵ (Christon, Gresho & Sutton 2002; reference
+     solution of Xin & Le Quéré 2002).
+
+## Phase 3: variable properties, stretched grids
+
+8. **Variable viscosity.** The stress term ∇·[2ν(x, t) S(u)], with a constant part implicit (so the
+   fast solvers are unchanged, and large enough that the explicit remainder stays stable) and the
+   variable part explicit. *Verify:* manufactured solution with a prescribed ν(x, y).
+   *Validate:* power-law and Bingham fluids in the lid-driven cavity (e.g. Syrakos, Georgiou &
+   Alexandrou 2013).
+9. **Variable density.** Projection with a constant-coefficient pressure equation (Dodd & Ferrante
+   2014). *Verify:* manufactured solution with a prescribed ρ(x, y).
+10. **Stretched grids.** Tensor-product stretching in MAC2 through the dense branch of the solver
+    layer. *Verify:* manufactured solutions keep second order.
+
+## Phase 4: turbulence (RANS)
+
+11. **Standard k-ε with wall functions** (Launder & Spalding 1974). *Verify:* manufactured
+    solutions for eddy-viscosity models (Eça and co-workers). *Validate:* fully developed channel
+    flow (periodic, driven by a pressure gradient) at Re_τ ≈ 1000–5200, where the first cell lies
+    in the log layer, against the DNS of Lee & Moser (2015), the log law, and Dean's (1978)
+    skin-friction correlation.
+12. **Low-Reynolds-number k-ε** on stretched grids (y⁺ ≈ 1): Chien (1982) as specified by the
+    NASA Turbulence Modeling Resource, or Launder & Sharma (1974). *Validate:* channel flow at
+    Re_τ = 180–590 against Moser, Kim & Mansour (1999) and Lee & Moser (2015).
+13. **Turbulent backward-facing step** (Driver & Seegmiller 1985, a NASA Turbulence Modeling
+    Resource validation case). *Validate:* reattachment at x/H = 6.26 ± 0.10 and velocity profiles
+    at x/H = −4, 1, 4, 6, 10. The example should show k-ε's known under-prediction of the
+    reattachment length.
+14. **More models on the same cases:** k-ω (Wilcox 2006), k-ω SST (Menter 1994), Spalart–Allmaras
+    (1992); free shear flows (plane jet, mixing layer) against measured spreading rates, as
+    compiled in NASA TM 110446.
+15. **Turbulent natural convection** in a tall cavity (Betts & Bokhari 2000, ERCOFTAC case 79),
+    combining phases 2 and 4.
+
+## Phase 5: multiphase
+
+16. **Phase field** (Cahn–Hilliard–Navier–Stokes) with equal densities. *Verify:* manufactured
+    solutions. *Validate:* static drop (Laplace pressure jump, spurious currents); capillary wave
+    against the analytical solution of Prosperetti (1981).
+17. **Density and viscosity contrast** with the constant-coefficient scheme of Dong & Shen
+    (2012). *Validate:* the rising bubble of Hysing et al. (2009), both cases (density ratios 10
+    and 1000; reference data from FEATFLOW), alongside the diffuse-interface results of Aland &
+    Voigt (2012); Rayleigh–Taylor instability.
+18. **Volume of fluid:** geometric PLIC with the mass-conserving advection of Weymouth & Yue
+    (2010), balanced-force surface tension (Francois et al. 2006), curvature from height
+    functions (Popinet 2009). *Validate:* Zalesak's disk and the single vortex (Rider & Kothe
+    1998) for interface advection; static drop; rising bubble; dam break (Martin & Moyce 1952).
+19. **Conservative level set** (Olsson & Kreiss 2005) on the same cases (optional).
+
+## Phase 6: geometry, high Reynolds number, performance, 3D
+
+20. **Immersed boundaries.** *Validate:* flow past a cylinder in a channel, the DFG benchmarks of
+    Schäfer & Turek (1996): 2D-1 (steady, Re = 20: C_D = 5.5795, C_L = 0.010619), 2D-2 (periodic,
+    Re = 100: Strouhal number ≈ 0.30), 2D-3 (time-dependent inflow); reference data from FEATFLOW.
+21. **2D high-Re benchmarks**, needing no new physics: the cavity's first Hopf bifurcation near
+    Re = 8018 (Auteri, Parolini & Quartapelle 2002; Bruneau & Saad 2006) and the dipole–wall
+    collision (Clercx & Bruneau 2006, Re = 625–5000).
+22. **Performance:** multithreaded kernels, GPUs through KernelAbstractions.jl, a BenchmarkTools
+    baseline.
+23. **3D and LES:** MAC2 in 3D, then Smagorinsky, WALE, Vreman and dynamic models on the
+    variable-viscosity machinery of step 8. *Validate:* channel flow at Re_τ = 180; the cubic
+    lid-driven cavity at Re = 12 000 (Leriche & Gavrilakis 2000).
+
+## Any time
+
+- Rotational pressure correction: today the pressure is only first order in time.
+- Newton–Krylov steady solver and linear stability analysis: faster steady states, and the Hopf
+  point of step 21 computed directly.
+- Documentation site (Documenter.jl), Aqua.jl checks, registration in Julia's General registry.
+
+## Notes for implementers
+
+**FFTW transforms for the solver layer** (step 3), each checked to rounding against the
+three-point second difference with its boundary closure. "Cell" unknowns sit at cell centres
+(pressure, and a velocity component tangential to the boundaries); "face" unknowns sit on the faces
+normal to the direction (the normal velocity). N = Neumann, D = Dirichlet; n cells; eigenvalues
+−(2 − 2 cos θ)/h².
+
+| Unknowns | Boundaries | Forward / inverse | θ |
+|---|---|---|---|
+| cell | N–N | REDFT10 / REDFT01 | πk/n, k = 0…n−1 (one zero mode) |
+| cell | D–D | RODFT10 / RODFT01 | π(k+1)/n |
+| cell | N–D | REDFT11 / REDFT11 | π(k+½)/n |
+| cell | D–N | RODFT11 / RODFT11 | π(k+½)/n |
+| face | D–D | RODFT00 / RODFT00 | π(k+1)/n, k = 0…n−2 |
+| face | D–N | RODFT01 / RODFT10 | π(k+½)/n |
+| face | N–D | REDFT01 / REDFT10 | π(k+½)/n |
+| face | N–N | REDFT00 / REDFT00 | πk/n, k = 0…n (one zero mode) |
+| either | periodic | R2HC / HC2R | 2πk/n (one zero mode) |
+
+FFTW's transforms are unnormalized: a forward–inverse pair multiplies by 2n (n for periodic).
+A Dirichlet pressure at an outlet removes the pressure null space. On a stretched grid MAC2's 1D
+operator is similar to a symmetric matrix, so its spectrum stays real (eigenvector condition
+number about 2 in a test) and the dense branch is safe.
+
+**Exact solutions and wall closures.** MAC2's ghost-cell no-slip walls shift the discrete
+Poiseuille profile by exactly G h²/(8ν), so Poiseuille flow tests second-order convergence, not
+exactness.
+
+**Bit-identical cavity results.** Write a generalized kernel as (f_e − f_w + r f_n − r f_s)/Δx with
+r = Δx/Δy, multiplying term by term and keeping the left-to-right order; with r = 1.0 it repeats
+the square-grid arithmetic exactly. Both the split form (f_e − f_w)/Δx + (f_n − f_s)/Δy and
+r (f_n − f_s) change the rounding. Likewise keep the viscous time-step limit h²/(8ν) for square
+cells: the general 1/(4ν(1/Δx² + 1/Δy²)) differs from it in the last bit for about 30% of N.
+
+**Reference data.**
+- Channel DNS (Moser, Kim & Mansour 1999; Lee & Moser 2015): https://turbulence.oden.utexas.edu
+- NASA Turbulence Modeling Resource, now hosted at https://tmbwg.github.io/turbmodels/
+- DFG cylinder and rising-bubble benchmarks: FEATFLOW,
+  https://wwwold.mathematik.tu-dortmund.de/~featflow/
+- ERCOFTAC classic database (tall cavity, case 79): licensed CC BY-NC-SA 4.0, so the script
+  downloads it rather than the repository storing it.
