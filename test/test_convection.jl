@@ -1,26 +1,26 @@
 @testset "face reconstruction" begin
-    @test NSCavity.face(Central(), 1.0, 3.0,  5.0) == 2.0
-    @test NSCavity.face(Blend(1.0), 1.0, 3.0,  1.0) == 1.0   # upwind side is low side
-    @test NSCavity.face(Blend(1.0), 1.0, 3.0, -1.0) == 3.0   # upwind side is high side
-    @test NSCavity.face(Blend(0.0), 1.0, 3.0,  1.0) == 2.0   # γ = 0 is central
+    @test IncompressibleCFD.face(Central(), 1.0, 3.0,  5.0) == 2.0
+    @test IncompressibleCFD.face(Blend(1.0), 1.0, 3.0,  1.0) == 1.0   # upwind side is low side
+    @test IncompressibleCFD.face(Blend(1.0), 1.0, 3.0, -1.0) == 3.0   # upwind side is high side
+    @test IncompressibleCFD.face(Blend(0.0), 1.0, 3.0,  1.0) == 2.0   # γ = 0 is central
 end
 
 @testset "uniform flow has zero convection" begin
     g = Grid(8)
     U = ones(9, 10); V = zeros(10, 9)
     Cu = zero(U); Cv = zero(V)
-    NSCavity.convection!(Cu, Cv, U, V, g, Central())
+    IncompressibleCFD.convection!(Cu, Cv, U, V, g, Central())
     @test maximum(abs, Cu) == 0.0
     @test maximum(abs, Cv) == 0.0
 end
 
 @testset "slope limiters satisfy the TVD constraints" begin
     for L in (VanLeer(), Koren(), Minmod(), Superbee(), MC())
-        @test NSCavity.limiter(L, 1.0) ≈ 1.0            # 2nd order in smooth flow
-        @test NSCavity.limiter(L, -1.0) == 0.0          # no new extrema
-        @test NSCavity.limiter(L, 0.0) == 0.0
+        @test IncompressibleCFD.limiter(L, 1.0) ≈ 1.0            # 2nd order in smooth flow
+        @test IncompressibleCFD.limiter(L, -1.0) == 0.0          # no new extrema
+        @test IncompressibleCFD.limiter(L, 0.0) == 0.0
         for r in (0.1, 0.5, 1.0, 2.0, 5.0)
-            ψ = NSCavity.limiter(L, r)
+            ψ = IncompressibleCFD.limiter(L, r)
             @test 0.0 <= ψ <= min(2r, 2.0) + 1e-12      # inside the TVD region
         end
     end
@@ -28,11 +28,11 @@ end
 
 @testset "facelim: central when smooth, upwind at walls and extrema" begin
     s = VanLeer()
-    @test NSCavity.facelim(s, 0.0, 1.0, 2.0, 3.0,  1.0) ≈ 1.5    # constant gradient -> central
-    @test NSCavity.facelim(s, 3.0, 2.0, 1.0, 0.0, -1.0) ≈ 1.5    # same, flow reversed
-    @test NSCavity.facelim(s, NaN, 1.0, 3.0, NaN,  1.0) == 1.0   # far-upwind across wall -> upwind
-    @test NSCavity.facelim(s, 0.0, 2.0, 1.0, 5.0,  1.0) == 2.0   # local maximum -> upwind (ψ=0)
-    @test NSCavity.facelim(s, 5.0, 5.0, 5.0, 5.0,  1.0) == 5.0   # flat -> upwind value
+    @test IncompressibleCFD.facelim(s, 0.0, 1.0, 2.0, 3.0,  1.0) ≈ 1.5    # constant gradient -> central
+    @test IncompressibleCFD.facelim(s, 3.0, 2.0, 1.0, 0.0, -1.0) ≈ 1.5    # same, flow reversed
+    @test IncompressibleCFD.facelim(s, NaN, 1.0, 3.0, NaN,  1.0) == 1.0   # far-upwind across wall -> upwind
+    @test IncompressibleCFD.facelim(s, 0.0, 2.0, 1.0, 5.0,  1.0) == 2.0   # local maximum -> upwind (ψ=0)
+    @test IncompressibleCFD.facelim(s, 5.0, 5.0, 5.0, 5.0,  1.0) == 5.0   # flat -> upwind value
 end
 
 @testset "limiters leave uniform flow untouched" begin
@@ -40,7 +40,7 @@ end
     U = ones(9, 10); V = zeros(10, 9)
     for s in (VanLeer(), Koren(), Superbee())
         Cu = zero(U); Cv = zero(V)
-        NSCavity.convection!(Cu, Cv, U, V, g, s)
+        IncompressibleCFD.convection!(Cu, Cv, U, V, g, s)
         @test maximum(abs, Cu) == 0.0
         @test maximum(abs, Cv) == 0.0
     end

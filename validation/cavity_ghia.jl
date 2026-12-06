@@ -1,4 +1,4 @@
-using NSCavity, CSV, DataFrames, Plots
+using IncompressibleCFD, CSV, DataFrames, Plots
 
 const DATA = joinpath(@__DIR__, "data")
 const OUT  = joinpath(@__DIR__, "..", "results")

@@ -2,7 +2,7 @@
 using Random
 
 @testset "Fornberg weights reproduce the classical stencils" begin
-    fd = NSCavity.fd_weights
+    fd = IncompressibleCFD.fd_weights
     @test fd(0, [-2, -1, 0, 1, 2], 2)[:, 3] .* 12 ≈ [-1, 16, -30, 16, -1]
     @test fd(0, [-1.5, -0.5, 0.5, 1.5], 1)[:, 2] .* 24 ≈ [1, -27, 27, -1]
     @test fd(0, [-1.5, -0.5, 0.5, 1.5], 0)[:, 1] .* 16 ≈ [-1, 9, 9, -1]
@@ -15,12 +15,12 @@ end
 @testset "MAC4 1D operators are exact for polynomials up to the walls" begin
     N = 12
     F, Cw, C, Fi = collect(0.0:N), [0.0; 0.5:1:N-0.5; N], collect(0.5:1:N-0.5), collect(1.0:N-1)
-    o = NSCavity.mac4_ops()
+    o = IncompressibleCFD.mac4_ops()
     for (op, xin, xout, der, deg) in ((o.lapF, F, Fi, 2, 4), (o.lapC, Cw, C, 2, 4), (o.dFC, F, C, 1, 4),
                                       (o.gCF, C, Fi, 1, 3), (o.iFC, F, C, 0, 3), (o.iCF, Cw, Fi, 0, 3),
                                       (o.dCF, Cw, Fi, 1, 3))
         for p in 0:deg
-            out = [NSCavity.apply_at(op, m -> xin[m]^p, k, length(xout), length(xin)) for k in eachindex(xout)]
+            out = [IncompressibleCFD.apply_at(op, m -> xin[m]^p, k, length(xout), length(xin)) for k in eachindex(xout)]
             exact = [der > p ? 0.0 : prod(p-der+1:p; init = 1) * x^(p - der) for x in xout]
             @test maximum(abs, out .- exact) < 1e-9 * N^p
         end
@@ -40,21 +40,21 @@ end
     V = [vf(ycw(I), (j - 1) * h) for I in 1:N+2, j in 1:N+1]
     P = [pf((i - 0.5) * h, (j - 0.5) * h) for i in 1:N, j in 1:N]
     D = zeros(N, N)
-    NSCavity.divergence4!(D, U, V, d)
+    IncompressibleCFD.divergence4!(D, U, V, d)
     divex(x, y) = (1 - 2x) * (1 + 2y - 3y^2 + y^3) + (1 - 2y) * (2 - x + x^2 - x^3)
     @test maximum(abs, D .- [divex((i - 0.5) * h, (j - 0.5) * h) for i in 1:N, j in 1:N]) < 1e-11
     Lu, Lv = zero(U), zero(V)
-    NSCavity.lap4_u!(Lu, U, d)
-    NSCavity.lap4_v!(Lv, V, d)
+    IncompressibleCFD.lap4_u!(Lu, U, d)
+    IncompressibleCFD.lap4_v!(Lv, V, d)
     lapu(x, y) = -2 * (1 + 2y - 3y^2 + y^3) + x * (1 - x) * (-6 + 6y)
     lapv(x, y) = y * (1 - y) * (2 - 6x) - 2 * (2 - x + x^2 - x^3)
-    @test maximum(abs(Lu[i, j] - lapu(NSCavity.uface(d.grid, i, j)...)) for i in 2:N, j in 2:N+1) < 1e-9
-    @test maximum(abs(Lv[i, j] - lapv(NSCavity.vface(d.grid, i, j)...)) for i in 2:N+1, j in 2:N) < 1e-9
+    @test maximum(abs(Lu[i, j] - lapu(IncompressibleCFD.uface(d.grid, i, j)...)) for i in 2:N, j in 2:N+1) < 1e-9
+    @test maximum(abs(Lv[i, j] - lapv(IncompressibleCFD.vface(d.grid, i, j)...)) for i in 2:N+1, j in 2:N) < 1e-9
     Gu, Gv = zero(U), zero(V)
-    NSCavity.add_gradient4!(Gu, Gv, P, d, 1.0)
-    @test maximum(abs(Gu[i, j] - (1 + NSCavity.uface(d.grid, i, j)[2] - 3NSCavity.uface(d.grid, i, j)[1]^2))
+    IncompressibleCFD.add_gradient4!(Gu, Gv, P, d, 1.0)
+    @test maximum(abs(Gu[i, j] - (1 + IncompressibleCFD.uface(d.grid, i, j)[2] - 3IncompressibleCFD.uface(d.grid, i, j)[1]^2))
                   for i in 2:N, j in 2:N+1) < 1e-11
-    @test maximum(abs(Gv[i, j] - (-2 + NSCavity.vface(d.grid, i, j)[1] + 6NSCavity.vface(d.grid, i, j)[2]^2))
+    @test maximum(abs(Gv[i, j] - (-2 + IncompressibleCFD.vface(d.grid, i, j)[1] + 6IncompressibleCFD.vface(d.grid, i, j)[2]^2))
                   for i in 2:N+1, j in 2:N) < 1e-11
 end
 
@@ -62,44 +62,44 @@ end
     pb = ManufacturedSolution()
     for N in (16, 64)
         d = MAC4(N)
-        ws = NSCavity.workspace(d, pb, RK3CN())
+        ws = IncompressibleCFD.workspace(d, pb, RK3CN())
         rng = Random.MersenneTwister(1)
         for D1 in (ws.pd, ws.fd, ws.cd)               # nearly normal 1D operators
-            @test NSCavity.LinearAlgebra.cond(D1.S) < 2
+            @test IncompressibleCFD.LinearAlgebra.cond(D1.S) < 2
         end
         # pressure: Φ = (D G)⁻¹ D G φ recovers φ up to its mean
         φ = randn(rng, N, N)
         GU, GV = zeros(N + 1, N + 2), zeros(N + 2, N + 1)
-        NSCavity.add_gradient4!(GU, GV, φ, d, 1.0)
+        IncompressibleCFD.add_gradient4!(GU, GV, φ, d, 1.0)
         b = zeros(N, N)
-        NSCavity.divergence4!(b, GU, GV, d)
-        Φ = NSCavity.solve_pressure!(zeros(N, N), b, 1.0, ws)
+        IncompressibleCFD.divergence4!(b, GU, GV, d)
+        Φ = IncompressibleCFD.solve_pressure!(zeros(N, N), b, 1.0, ws)
         @test maximum(abs, Φ .- (φ .- sum(φ) / N^2)) < 1e-10
         # viscous: (I - c L₀)⁻¹ (I - c L₀) δ = δ for both components
         c = 0.37 * d.grid.h^2
         for (δ, lap!, A, B, Λ, T1, T2, I) in
-                ((zeros(N + 1, N + 2), NSCavity.lap4_u!, ws.fd, ws.cd, ws.Λu, ws.Tu1, ws.Tu2, (2:N, 2:N+1)),
-                 (zeros(N + 2, N + 1), NSCavity.lap4_v!, ws.cd, ws.fd, ws.Λv, ws.Tv1, ws.Tv2, (2:N+1, 2:N)))
+                ((zeros(N + 1, N + 2), IncompressibleCFD.lap4_u!, ws.fd, ws.cd, ws.Λu, ws.Tu1, ws.Tu2, (2:N, 2:N+1)),
+                 (zeros(N + 2, N + 1), IncompressibleCFD.lap4_v!, ws.cd, ws.fd, ws.Λv, ws.Tv1, ws.Tv2, (2:N+1, 2:N)))
             δ[I...] .= randn(rng, length.(I)...)
             L = zero(δ)
             lap!(L, δ, d)
             r = δ .- c .* L
             X = zero(δ)
-            NSCavity.add_viscous_solve!(view(X, I...), r[I...], A, B, Λ, c, T1, T2)
+            IncompressibleCFD.add_viscous_solve!(view(X, I...), r[I...], A, B, Λ, c, T1, T2)
             @test maximum(abs, X .- δ) < 1e-11
         end
         # projection of a random velocity
-        st = NSCavity.initial_state(d, pb)
+        st = IncompressibleCFD.initial_state(d, pb)
         st.U .= randn(rng, size(st.U)); st.V .= randn(rng, size(st.V))
-        NSCavity.apply_bc!(d, st, pb, 0.0)
-        NSCavity.divergence4!(b, st.U, st.V, d)
+        IncompressibleCFD.apply_bc!(d, st, pb, 0.0)
+        IncompressibleCFD.divergence4!(b, st.U, st.V, d)
         k = argmin(abs.(ws.pd.λ))                     # the discrete divergence theorem: weights w₁ ⊗ w₁
         w1 = ws.pd.Si[k, :] .* sign(sum(ws.pd.Si[k, :]))
         @test abs(w1' * b * w1) < 1e-12 * sum(abs, b) * maximum(w1)^2
         @test all(>(0), w1) && maximum(abs, w1[6:N-5] ./ w1[N÷2] .- 1) < 1e-3   # positive, uniform inside
         div0 = maximum(abs, b)
-        NSCavity.project!(d, ws, st, 1e-3, pb, 0.0)
-        @test NSCavity.max_divergence(d, ws, st) < 1e-12 * div0
+        IncompressibleCFD.project!(d, ws, st, 1e-3, pb, 0.0)
+        @test IncompressibleCFD.max_divergence(d, ws, st) < 1e-12 * div0
     end
 end
 
@@ -107,16 +107,16 @@ end
     N = 16
     d = MAC4(N)
     pb = LidDrivenCavity(Re = 100.0, ulid = 0.7)
-    ws = NSCavity.workspace(d, pb, RK3CN())
-    st = NSCavity.initial_state(d, pb)
+    ws = IncompressibleCFD.workspace(d, pb, RK3CN())
+    st = IncompressibleCFD.initial_state(d, pb)
     rng = Random.MersenneTwister(2)
     st.U[2:N, 2:N+1] .= randn(rng, N - 1, N); st.V[2:N+1, 2:N] .= randn(rng, N, N - 1)
     r = deepcopy(st)
     c = 0.3 * d.grid.h^2
-    NSCavity.implicit_viscous!(d, ws, st, c, pb, 0.0)
+    IncompressibleCFD.implicit_viscous!(d, ws, st, c, pb, 0.0)
     Lu, Lv = zero(st.U), zero(st.V)                   # (I - c L) u = r, L with the lid at 0.7
-    NSCavity.lap4_u!(Lu, st.U, d)
-    NSCavity.lap4_v!(Lv, st.V, d)
+    IncompressibleCFD.lap4_u!(Lu, st.U, d)
+    IncompressibleCFD.lap4_v!(Lv, st.V, d)
     @test maximum(abs, (st.U .- c .* Lu .- r.U)[2:N, 2:N+1]) < 1e-12
     @test maximum(abs, (st.V .- c .* Lv .- r.V)[2:N+1, 2:N]) < 1e-12
     @test all(==(0.7), st.U[2:N, N+2])
@@ -149,15 +149,15 @@ end
 @testset "MAC4 default steps and pressure update" begin
     pb = LidDrivenCavity(Re = 100.0)
     for ts in (AB2(), RK3(), RK3CN())                 # MAC2's central steps times 0.6 (mac4.jl)
-        @test NSCavity.stable_dt(MAC4(32), pb, ts) ≈ 0.6 * NSCavity.stable_dt(MAC2(32), pb, ts)
+        @test IncompressibleCFD.stable_dt(MAC4(32), pb, ts) ≈ 0.6 * IncompressibleCFD.stable_dt(MAC2(32), pb, ts)
     end
     d = MAC4(8)
-    ws = NSCavity.workspace(d, pb, RK3CN())
-    st = NSCavity.initial_state(d, pb)
+    ws = IncompressibleCFD.workspace(d, pb, RK3CN())
+    st = IncompressibleCFD.initial_state(d, pb)
     rng = Random.MersenneTwister(3)
     ws.Φ .= randn(rng, 8, 8); ws.div .= randn(rng, 8, 8); st.P .= randn(rng, 8, 8)
     P0 = copy(st.P)
-    NSCavity.update_pressure!(d, ws, st, 0.02)        # p += φ - (ν/2) div(u*), the mean of div removed
+    IncompressibleCFD.update_pressure!(d, ws, st, 0.02)        # p += φ - (ν/2) div(u*), the mean of div removed
     @test st.P ≈ P0 .+ ws.Φ .- 0.01 .* (ws.div .- sum(ws.div) / 64)
 end
 

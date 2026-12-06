@@ -1,4 +1,4 @@
-module NSCavity
+module IncompressibleCFD
 using LinearAlgebra
 using FFTW
 
