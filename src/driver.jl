@@ -4,6 +4,7 @@
 function simulate(pb::Problem, d::Discretization, ts::TimeScheme = AB2();
                   tol = 1e-7, maxit = 400_000, dt = nothing, tend = nothing, verbose = false)
     check_domain(d, pb)
+    check_boundary_conditions(d, pb)
     st = initial_state(d, pb)
     all(map(===, velocity(st), velocity(st))) ||
         error("velocity(state) must return the state's own arrays (or views of them), not copies: ",

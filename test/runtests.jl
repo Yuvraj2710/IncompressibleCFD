@@ -26,6 +26,7 @@ walls(ulid = 0.0) = (south = NoSlip(), east = NoSlip(), north = NoSlip(ulid), we
     include("test_cavity.jl")
     include("test_interface.jl")
     include("test_rectangles.jl")
+    include("test_boundary_conditions.jl")
     include("test_mac4.jl")
     include("test_dgsem.jl")
     @test !isempty(example_cases())

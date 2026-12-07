@@ -24,6 +24,7 @@ MAC2(N::Int; kw...) = MAC2(N, N; kw...)
 
 grid(d::MAC2, pb::Problem) = Grid(d.Nx, d.Ny, domain(pb)...)
 supports_domain(::MAC2, Lx, Ly) = true
+supports_boundary_conditions(::MAC2, pb) = all(bc -> bc isa Union{NoSlip, FreeSlip}, boundary_conditions(pb))
 
 struct MACWorkspace{S, H, BC}
     solver::S                   # FFTSolver or PressureWS; project! leaves div(u*) in solver.D
@@ -33,8 +34,9 @@ struct MACWorkspace{S, H, BC}
 end
 
 function workspace(d::MAC2, pb::Problem, ts::TimeScheme)
+    check_boundary_conditions(d, pb)
     g = grid(d, pb)
-    bcs = validate_bcs(boundary_conditions(pb))
+    bcs = boundary_conditions(pb)
     solver = d.psolver === :fft ? FFTSolver(g, bcs) : PressureWS(g)
     hz = uses_implicit_viscous(ts) ? Helmholtz(g, bcs) : nothing
     return MACWorkspace(solver, hz, zeros(g.Nx, g.Ny), bcs)

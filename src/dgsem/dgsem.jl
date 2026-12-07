@@ -40,9 +40,12 @@ node_x(d::DGSEM, i, e) = (e - 1 + (d.ξ[i] + 1) / 2) * d.h           # coordinat
 nodexy(d::DGSEM, i, j, ex, ey) = (node_x(d, i, ex), node_x(d, j, ey))
 
 # The mesh covers the unit square only (the default of supports_domain): the methods here that take
-# the problem refuse any other domain, as simulate does, and the operators rely on that check.
+# the problem refuse any other domain, as simulate does, and the operators rely on that check. The
+# operators impose the cavity's walls only (the default of supports_boundary_conditions), which
+# workspace checks.
 function workspace(d::DGSEM, pb, ts)
     check_domain(d, pb)
+    check_boundary_conditions(d, pb)
     return DGWorkspace(field(d), field(d))
 end
 

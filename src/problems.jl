@@ -1,8 +1,10 @@
 # Problems: what is solved, independently of the discretization. The domain is the rectangle
 # [0, Lx] x [0, Ly] with (Lx, Ly) = domain(pb), the unit square unless the problem says otherwise.
-# The walls are at rest except the lid at y = Ly, which slides tangentially at lid_speed(pb, t). A
-# problem must define viscosity(pb), velocity_scale(pb) (for the default time step) and
-# lid_speed(pb, t); it may add a domain, a body force, an initial velocity and an exact solution.
+# By default its sides are the cavity's walls, at rest except the lid at y = Ly, which slides
+# tangentially at lid_speed(pb, t); a problem may set other conditions with boundary_conditions(pb)
+# (boundary_conditions.jl). A problem must define viscosity(pb), velocity_scale(pb) (for the
+# default time step) and, with the cavity's walls, lid_speed(pb, t); it may add a domain, boundary
+# conditions, a body force, an initial velocity and an exact solution.
 domain(::Problem) = (1.0, 1.0)
 has_forcing(::Problem) = false
 forcing(::Problem, x, y, t) = (0.0, 0.0)
@@ -30,9 +32,6 @@ viscosity(pb::LidDrivenCavity) = abs(pb.ulid) / pb.Re            # Re = |ulid| L
 velocity_scale(pb::LidDrivenCavity) = abs(pb.ulid)
 lid_speed(pb::LidDrivenCavity, t) = pb.tramp > 0 ? pb.ulid * sin(0.5π * min(t / pb.tramp, 1.0))^2 : pb.ulid
 ramp_time(pb::LidDrivenCavity) = pb.tramp
-function boundary_conditions(pb::LidDrivenCavity)
-    (south = NoSlip(), east = NoSlip(), north = NoSlip((x, t) -> lid_speed(pb, t)), west = NoSlip())
-end
 
 # Manufactured solution on [0, Lx] x [0, Ly] (the unit square by default) with no-slip on all four
 # walls (lid at rest). In the scaled coordinates ξ = x / Lx and η = y / Ly, the stream function

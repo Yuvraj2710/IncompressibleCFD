@@ -257,15 +257,21 @@ Conventions a discretization must respect:
 - A steady run stops when the change of the first velocity component per unit time falls below
   `tol`, and never before the problem's `ramp_time`.
 - A new problem subtypes `Problem` and defines `viscosity(pb)`, `velocity_scale(pb)` (used for the
-  default step) and `lid_speed(pb, t)`, plus, if it has them, `domain` (`(Lx, Ly)`, when not the
-  unit square), `forcing` / `has_forcing`, `initial_velocity` / `has_initial_velocity` and
-  `exact_solution` / `has_exact_solution`. Outside the package, extend them by their qualified
-  names, as in `IncompressibleCFD.domain(pb::MyProblem) = (2.0, 1.0)`: an unqualified definition
-  creates a new function that the solver never calls, and for the optional methods nothing would
-  complain (the run would use the unit square, or no forcing).
+  default step) and, with the cavity's walls, `lid_speed(pb, t)`, plus, if it has them, `domain`
+  (`(Lx, Ly)`, when not the unit square), `boundary_conditions` (when not the cavity's walls),
+  `forcing` / `has_forcing`, `initial_velocity` / `has_initial_velocity` and `exact_solution` /
+  `has_exact_solution`. Outside the package, extend them by their qualified names, as in
+  `IncompressibleCFD.domain(pb::MyProblem) = (2.0, 1.0)`: an unqualified definition creates a new
+  function that the solver never calls, and for the optional methods nothing would complain (the
+  run would use the unit square, or no forcing).
 - The problem owns the domain and the discretization the resolution. A discretization that covers
   more than the unit square says so with `supports_domain` (MAC2: any rectangle); for the others
   `simulate` refuses any other domain instead of solving on the unit square.
+- The problem owns its boundary conditions too: `boundary_conditions(pb)` gives one per side
+  (`south`, `east`, `north`, `west`), by default the cavity's walls (`NoSlip`, at rest except the
+  north wall sliding at `lid_speed(pb, t)`). A discretization that imposes other conditions says so
+  with `supports_boundary_conditions` (MAC2: `NoSlip` walls, moving or not, and `FreeSlip` walls);
+  for the others `simulate` refuses them instead of running with the cavity's walls.
 
 ## Adding a discretization (e.g. DGSEM)
 
@@ -310,7 +316,7 @@ it shares MAC2's state layout and solver layer but has its own operators.
    |---|---|---|---|
    | `workspace(d, pb, ts)` | allocate buffers and solvers once | pressure solver, Helmholtz solver for RK3CN, increment φ | done: φ and ∇·u* buffers; add the SIPG operators and preconditioners |
    | `initial_state(d, pb)` | velocity from `initial_velocity(pb, x, y)`, pressure 0 | values on faces | done: values at the LGL nodes |
-   | `apply_bc!(d, st, pb, t)` | impose the wall velocity at `t` (lid: `lid_speed(pb, t)`) | wall faces and ghost cells | done: nothing, the conditions are weak, in the fluxes |
+   | `apply_bc!(d, st, pb, t)` | impose the wall velocity at `t` (lid: `lid_speed(pb, t)`) | wall faces and ghost cells, each side from `boundary_conditions(pb)` | done: nothing, the conditions are weak, in the fluxes |
    | `convection!(C, d, ws, st, pb, t)` | C = ∇·(u⊗u) | flux form, central / blend / TVD face values | to write: split form with a Lax–Friedrichs flux, lid speed in the boundary flux |
    | `laplacian!(L, d, ws, st, pb, t)` | L = ∇²u | five-point stencil | to write: SIPG, penalty ∝ (p+1)²/h |
    | `add_forcing!(F, d, ws, pb, t)` | F += body force at `t` | at face centres | done: at the nodes |
@@ -323,6 +329,7 @@ it shares MAC2's state layout and solver layer but has its own operators.
    | `max_divergence(d, ws, st)` | largest discrete divergence | per cell | to write: per element, including normal-velocity jumps |
    | `velocity_error`, `pressure_error` | max error against `exact_solution` | faces and cell centres | done: at the nodes, quadrature-weighted pressure mean |
    | `supports_domain(d, Lx, Ly)` | optional: true for the domains `[0, Lx] × [0, Ly]` it handles; without it, the unit square only | any rectangle: the grid is built from `domain(pb)` | the default, unit square (the mesh would scale with `domain(pb)`) |
+   | `supports_boundary_conditions(d, pb)` | optional: true if it imposes `boundary_conditions(pb)`; without it, the cavity's walls only | no-slip walls, moving or not, and free-slip walls | the default, the cavity's walls |
 
 4. Verify it with the same calls used for MAC2, and add them to `test/` the way
    [test/test_interface.jl](test/test_interface.jl) does (for the DGSEM,

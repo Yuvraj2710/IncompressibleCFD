@@ -43,6 +43,8 @@ end
 # and Δx = Δy = h below. initial_state, workspace, add_forcing! and stable_dt get the grid through
 # grid(d, pb), which refuses any other domain; the per-step methods (apply_bc!, convection!,
 # laplacian!, project!, implicit_viscous!) use d.grid and rely on that check, as simulate does.
+# Likewise it imposes the cavity's walls only (the default of supports_boundary_conditions), which
+# workspace checks.
 function grid(d::MAC4, pb::Problem)
     check_domain(d, pb)
     return d.grid
@@ -82,6 +84,7 @@ struct MAC4Workspace{F}
 end
 
 function workspace(d::MAC4, pb::Problem, ts::TimeScheme)
+    check_boundary_conditions(d, pb)
     g = grid(d, pb)
     N, h, o = g.Nx, g.dx, d.ops
     G1 = line_matrix(o.gCF, N, N - 1, 1, N)                    # interior faces <- cells
