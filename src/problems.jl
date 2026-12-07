@@ -30,6 +30,9 @@ viscosity(pb::LidDrivenCavity) = abs(pb.ulid) / pb.Re            # Re = |ulid| L
 velocity_scale(pb::LidDrivenCavity) = abs(pb.ulid)
 lid_speed(pb::LidDrivenCavity, t) = pb.tramp > 0 ? pb.ulid * sin(0.5π * min(t / pb.tramp, 1.0))^2 : pb.ulid
 ramp_time(pb::LidDrivenCavity) = pb.tramp
+function boundary_conditions(pb::LidDrivenCavity)
+    (south = NoSlip(), east = NoSlip(), north = NoSlip((x, t) -> lid_speed(pb, t)), west = NoSlip())
+end
 
 # Manufactured solution on [0, Lx] x [0, Ly] (the unit square by default) with no-slip on all four
 # walls (lid at rest). In the scaled coordinates ξ = x / Lx and η = y / Ly, the stream function
