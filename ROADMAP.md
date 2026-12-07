@@ -7,7 +7,7 @@ incompressible flow: general domains and boundary conditions, heat transfer, tur
 **validation** (agreement with published benchmark data).
 
 Each numbered step below is one pull request with its tests. Steps move to [Done](#done) as they
-merge.
+merge, and each is released as a new minor version ([CHANGELOG.md](CHANGELOG.md)).
 
 ## Principles
 

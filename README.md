@@ -27,6 +27,10 @@ The scheme is a **projection (fractional-step) method** on a **staggered MAC gri
 
 ## Quick start
 
+The releases are listed in [CHANGELOG.md](CHANGELOG.md); install one by its tag, for example
+`Pkg.add(url = "https://github.com/Yuvraj2710/IncompressibleCFD", rev = "v0.1.0")`. In a clone of
+the repository:
+
 ```julia
 using Pkg; Pkg.activate(".")
 using IncompressibleCFD
@@ -378,6 +382,7 @@ Useful references: Kopriva, *Implementing Spectral Methods for Partial Different
 | [studies/](studies/) | convergence, stability and cost studies of the discretizations |
 | [test/](test/) | the test suite, which also runs every example's check |
 | [ROADMAP.md](ROADMAP.md) | the plan, step by step |
+| [CHANGELOG.md](CHANGELOG.md) | the releases and their changes, how versions are numbered and released |
 | [.github/workflows/](.github/workflows/) | CI (tests and coverage) and the release workflow |
 | [codecov.yml](codecov.yml) | coverage checks on pull requests |
 
