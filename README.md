@@ -378,6 +378,8 @@ Useful references: Kopriva, *Implementing Spectral Methods for Partial Different
 | [studies/](studies/) | convergence, stability and cost studies of the discretizations |
 | [test/](test/) | the test suite, which also runs every example's check |
 | [ROADMAP.md](ROADMAP.md) | the plan, step by step |
+| [.github/workflows/](.github/workflows/) | CI (tests and coverage) and the release workflow |
+| [codecov.yml](codecov.yml) | coverage checks on pull requests |
 
 ## Tests
 
@@ -407,4 +409,5 @@ and with a ramped lid), and the DGSEM skeleton's basis and plumbing, with its or
 for the operators. The suite then runs every example's check, `examples/<case>/test.jl`: for the
 cavity, Ghia et al. at Re = 100 and, against Botella & Peyret at Re = 1000, an accuracy and
 convergence-order gate for MAC2 and an accuracy check for MAC4. CI runs it on Julia LTS and stable
-across Linux and macOS.
+across Linux and macOS, and one job uploads the coverage of `src/` to Codecov, whose project and
+patch checks ([codecov.yml](codecov.yml)) report on pull requests.
