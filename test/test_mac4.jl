@@ -31,7 +31,7 @@ end
 # and a pressure, all of low degree: D, G and the Laplacian must be exact on them.
 @testset "MAC4 2D operators are exact for low-degree fields" begin
     d = MAC4(10)
-    N, h = d.grid.N, d.grid.h
+    N, h = d.grid.Nx, d.grid.dx
     uf(x, y) = x * (1 - x) * (1 + 2y - 3y^2 + y^3)
     vf(x, y) = y * (1 - y) * (2 - x + x^2 - x^3)
     pf(x, y) = 1 + x - 2y + x * y - x^3 + 2y^3
@@ -76,7 +76,7 @@ end
         Φ = IncompressibleCFD.solve_pressure!(zeros(N, N), b, 1.0, ws)
         @test maximum(abs, Φ .- (φ .- sum(φ) / N^2)) < 1e-10
         # viscous: (I - c L₀)⁻¹ (I - c L₀) δ = δ for both components
-        c = 0.37 * d.grid.h^2
+        c = 0.37 * d.grid.dx^2
         for (δ, lap!, A, B, Λ, T1, T2, I) in
                 ((zeros(N + 1, N + 2), IncompressibleCFD.lap4_u!, ws.fd, ws.cd, ws.Λu, ws.Tu1, ws.Tu2, (2:N, 2:N+1)),
                  (zeros(N + 2, N + 1), IncompressibleCFD.lap4_v!, ws.cd, ws.fd, ws.Λv, ws.Tv1, ws.Tv2, (2:N+1, 2:N)))
@@ -112,7 +112,7 @@ end
     rng = Random.MersenneTwister(2)
     st.U[2:N, 2:N+1] .= randn(rng, N - 1, N); st.V[2:N+1, 2:N] .= randn(rng, N, N - 1)
     r = deepcopy(st)
-    c = 0.3 * d.grid.h^2
+    c = 0.3 * d.grid.dx^2
     IncompressibleCFD.implicit_viscous!(d, ws, st, c, pb, 0.0)
     Lu, Lv = zero(st.U), zero(st.V)                   # (I - c L) u = r, L with the lid at 0.7
     IncompressibleCFD.lap4_u!(Lu, st.U, d)

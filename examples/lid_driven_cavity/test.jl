@@ -63,8 +63,8 @@ end
     @test abs(extremum(f.yu, f.u_cl, argmin)[2] - REF_UMIN[2]) < 1 / 64
     @test abs(extremum(f.xv, f.v_cl, argmax)[2] - REF_VMAX[2]) < 1 / 64
     @test abs(extremum(f.xv, f.v_cl, argmin)[2] - REF_VMIN[2]) < 1 / 64
-    @test abs(sum(f.u_cl)) * f.grid.h < 1e-10        # no net flux through x = 0.5 or y = 0.5
-    @test abs(sum(f.v_cl)) * f.grid.h < 1e-10
+    @test abs(sum(f.u_cl)) * f.grid.dy < 1e-10       # no net flux through x = 0.5 or y = 0.5
+    @test abs(sum(f.v_cl)) * f.grid.dx < 1e-10
 end
 
 # MAC4 at N = 48: centreline errors 6.96e-3 (u) and 6.90e-3 (v), comparable to MAC2's at N = 128.

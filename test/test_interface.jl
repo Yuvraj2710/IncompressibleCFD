@@ -72,13 +72,25 @@ end
     @test occursin("define advance!", errmsg(() -> simulate(LidDrivenCavity(), MAC2(8), HalfImplicit(); dt = 1e-3, maxit = 1)))
     d = MAC2(8); st = IncompressibleCFD.initial_state(d, LidDrivenCavity())
     @test occursin("has no exact solution", errmsg(() -> IncompressibleCFD.velocity_error(d, st, LidDrivenCavity(), 0.0)))
+    # Only MAC2 handles rectangles; the others refuse them instead of computing on the unit square.
+    @test occursin("MAC4 does not support the domain 2.0 × 1.0", errmsg(() -> simulate(ManufacturedSolution(Lx = 2.0), MAC4(8))))
+    @test occursin("DGSEM does not support the domain 1.0 × 2.0", errmsg(() -> simulate(LidDrivenCavity(Ly = 2.0), DGSEM(2, 2))))
+    @test occursin("Wrapped does not support", errmsg(() -> simulate(LidDrivenCavity(Lx = 3.0), Wrapped(MAC2(8)))))
+    @test occursin("MAC4 does not support the domain 2.0 × 2.0", errmsg(() -> simulate(LidDrivenCavity(Lx = 2.0, Ly = 2.0), MAC4(8))))
+    @test occursin("DGSEM does not support the domain 2.0 × 2.0", errmsg(() -> simulate(LidDrivenCavity(Lx = 2.0, Ly = 2.0), DGSEM(2, 2))))
+    # MAC4 refuses them in its own methods too, when they are called directly
+    rect = LidDrivenCavity(Lx = 0.5)
+    @test occursin("MAC4 does not support the domain 0.5 × 1.0", errmsg(() -> IncompressibleCFD.initial_state(MAC4(8), rect)))
+    @test occursin("MAC4 does not support", errmsg(() -> IncompressibleCFD.workspace(MAC4(8), rect, RK3())))
+    @test occursin("MAC4 does not support", errmsg(() -> IncompressibleCFD.stable_dt(MAC4(8), rect, RK3())))
 end
 
 @testset "the manufactured forcing balances Navier–Stokes for the exact solution" begin
-    for generic in (false, true)
-        pb = ManufacturedSolution(Re = 37.0, A = 1.3, P0 = 0.7, transient = true, generic = generic)
-        ν, e = IncompressibleCFD.viscosity(pb), 1e-3
-        for (x, y, t) in ((0.31, 0.77, 0.4), (0.9, 0.12, 1.7), (0.05, 0.5, 2.9))
+    for generic in (false, true), (Lx, Ly) in ((1.0, 1.0), (2.0, 0.6))
+        pb = ManufacturedSolution(Re = 37.0, A = 1.3, P0 = 0.7, transient = true, generic = generic, Lx = Lx, Ly = Ly)
+        ν, e = IncompressibleCFD.viscosity(pb), 1e-3 * min(Lx, Ly)      # differencing step
+        for (ξ, η, t) in ((0.31, 0.77, 0.4), (0.9, 0.12, 1.7), (0.05, 0.5, 2.9))
+            x, y = ξ * Lx, η * Ly
             q(a, b, c) = IncompressibleCFD.exact_solution(pb, x + a, y + b, t + c)            # (u, v, p)
             D(a, b, c) = (.-q(2a, 2b, 2c) .+ 8 .* q(a, b, c) .- 8 .* q(-a, -b, -c) .+ q(-2a, -2b, -2c)) ./ 12e
             D2(a, b) = (.-q(2a, 2b, 0) .+ 16 .* q(a, b, 0) .- 30 .* q(0, 0, 0) .+ 16 .* q(-a, -b, 0) .- q(-2a, -2b, 0)) ./ 12e^2
@@ -89,9 +101,12 @@ end
             @test abs(qx[1] + qy[2]) < 1e-8
         end
         @test all(maximum(abs, IncompressibleCFD.exact_solution(pb, x, y, 0.3)[1:2]) < 1e-14
-                  for (x, y) in ((0.0, 0.4), (1.0, 0.7), (0.2, 0.0), (0.6, 1.0)))
+                  for (x, y) in ((0.0, 0.4Ly), (Lx, 0.7Ly), (0.2Lx, 0.0), (0.6Lx, Ly)))
     end
-    @test ManufacturedSolution(100.0, 1.0, 1.0, false) == ManufacturedSolution()     # the old positional form
+    # the old positional forms
+    @test ManufacturedSolution(100.0, 1.0, 1.0, false) == ManufacturedSolution()
+    @test ManufacturedSolution(100.0, 1.0, 1.0, false, true) == ManufacturedSolution(generic = true)
+    @test LidDrivenCavity(100.0, 1.0, 0.0) == LidDrivenCavity()
 end
 
 @testset "MAC2 is second order against the manufactured solution" begin

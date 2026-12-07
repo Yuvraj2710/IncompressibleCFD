@@ -1,6 +1,6 @@
 # The three roles of a simulation and the contract between them:
-#   Problem         (problems.jl)     what is solved: viscosity, lid speed, forcing, initial and exact solution
-#   Discretization  (this file)       how space is discretized: state, operators, projection, solvers
+#   Problem         (problems.jl)     what is solved: domain, viscosity, lid speed, forcing, initial and exact solution
+#   Discretization  (this file)       how space is discretized: resolution, state, operators, projection, solvers
 #   TimeScheme      (timestepping.jl) how time advances, written only against the methods below
 # A new discretization (a DGSEM, say) subtypes Discretization and implements these methods; the time
 # schemes, `simulate` and the verification helpers then work unchanged. The README section "Adding a
@@ -43,10 +43,23 @@ update_pressure!(d::Discretization, ws, st, nu_cn) = missing_method(:update_pres
 implicit_viscous!(d::Discretization, ws, st, c, pb, t) = missing_method(:implicit_viscous!, d)
 # Default time step of the time scheme on this discretization.
 stable_dt(d::Discretization, pb, ts) = missing_method(:stable_dt, d)
+# Optional: whether the discretization handles a problem posed on [0, Lx] x [0, Ly] (domain(pb),
+# problems.jl). simulate refuses the domains for which this is false; by default only the unit
+# square is accepted, so a discretization written for it needs nothing more.
+supports_domain(d::Discretization, Lx, Ly) = Lx == 1 && Ly == 1
 
-# Diagnostics. centerlines -> (; yu, u_cl, xv, v_cl): u along x = 0.5 at heights yu and v along
-# y = 0.5 at abscissae xv, both strictly inside (0, 1) and increasing (consumers add the wall
-# values themselves). The errors are maxima against exact_solution(pb, x, y, t), the pressure
+# simulate's check, which a discretization may also call in its own methods.
+function check_domain(d::Discretization, pb)
+    Lx, Ly = domain(pb)
+    supports_domain(d, Lx, Ly) ||
+        error("$(nameof(typeof(d))) does not support the domain $Lx × $Ly of this problem: a discretization covers ",
+              "the unit square only, unless it extends IncompressibleCFD.supports_domain (MAC2 covers any rectangle)")
+    return nothing
+end
+
+# Diagnostics. centerlines -> (; yu, u_cl, xv, v_cl): u along x = Lx/2 at heights yu and v along
+# y = Ly/2 at abscissae xv, strictly inside (0, Ly) and (0, Lx) and increasing (consumers add the
+# wall values themselves). The errors are maxima against exact_solution(pb, x, y, t), the pressure
 # one with the mean removed from both.
 centerlines(d::Discretization, st) = missing_method(:centerlines, d)
 max_divergence(d::Discretization, ws, st) = missing_method(:max_divergence, d)

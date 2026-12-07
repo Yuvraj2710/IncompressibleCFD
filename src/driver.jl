@@ -3,6 +3,7 @@
 # exactly at tend: if tend is not a whole number of steps, dt is reduced until it is.
 function simulate(pb::Problem, d::Discretization, ts::TimeScheme = AB2();
                   tol = 1e-7, maxit = 400_000, dt = nothing, tend = nothing, verbose = false)
+    check_domain(d, pb)
     st = initial_state(d, pb)
     all(map(===, velocity(st), velocity(st))) ||
         error("velocity(state) must return the state's own arrays (or views of them), not copies: ",
@@ -47,9 +48,10 @@ end
 
 maxabsdiff(a, b) = maximum(abs(x - y) for (x, y) in zip(a, b))    # without a temporary array
 
-# The lid-driven cavity on the MAC grid: the original entry point, now a thin wrapper.
-function solve_cavity(; N = 64, Re = 100.0, ulid = 1.0, tol = 1e-7, maxit = 400_000, scheme::ConvectionScheme = Central(), tscheme::TimeScheme = AB2(), dt = nothing, tend = nothing, tramp = 0.0, psolver::Symbol = :fft, verbose = false)
-    d = MAC2(N; scheme = scheme, psolver = psolver)
-    s = simulate(LidDrivenCavity(Re, ulid, tramp), d, tscheme; tol, maxit, dt, tend, verbose)
-    return (; s..., grid = d.grid, fields = s.state)
+# The lid-driven cavity on the MAC grid: the original entry point, now a thin wrapper. The cavity
+# is Lx x Ly (the unit square by default) with Nx x Ny cells (N x N by default).
+function solve_cavity(; N = 64, Nx = N, Ny = N, Lx = 1.0, Ly = 1.0, Re = 100.0, ulid = 1.0, tol = 1e-7, maxit = 400_000, scheme::ConvectionScheme = Central(), tscheme::TimeScheme = AB2(), dt = nothing, tend = nothing, tramp = 0.0, psolver::Symbol = :fft, verbose = false)
+    d = MAC2(Nx, Ny; scheme = scheme, psolver = psolver)
+    s = simulate(LidDrivenCavity(Re, ulid, tramp, Lx, Ly), d, tscheme; tol, maxit, dt, tend, verbose)
+    return (; s..., grid = s.state.grid, fields = s.state)
 end

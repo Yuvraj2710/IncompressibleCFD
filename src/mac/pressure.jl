@@ -6,26 +6,31 @@ struct PressureWS
     d::Matrix{Float64}
 end
 
-PressureWS(g::Grid) = PressureWS(ntuple(_ -> zeros(g.N, g.N), 5)...)
+PressureWS(g::Grid) = PressureWS(ntuple(_ -> zeros(g.Nx, g.Ny), 5)...)
 
+# Cell divergence, as (u_e - u_w + r v_n - r v_s) / Δx with r = Δx / Δy.
 function divergence!(D, U, V, g::Grid)
-    N, h = g.N, g.h
-    @inbounds for cj in 1:N, ci in 1:N
-        D[ci, cj] = (U[ci+1, cj+1] - U[ci, cj+1] + V[ci+1, cj+1] - V[ci+1, cj]) / h
+    Nx, Ny, dx = g.Nx, g.Ny, g.dx
+    r = g.dx / g.dy
+    @inbounds for cj in 1:Ny, ci in 1:Nx
+        D[ci, cj] = (U[ci+1, cj+1] - U[ci, cj+1] + r * V[ci+1, cj+1] - r * V[ci+1, cj]) / dx
     end
     return nothing
 end
 
-# -Laplacian with homogeneous Neumann BCs (singular: constants are in the null space).
+# -Laplacian with homogeneous Neumann BCs (singular: constants are in the null space), as
+# (c P - s) / Δx², where each neighbour adds its weight to c and its weighted value to s: 1 along
+# x and r² = (Δx / Δy)² along y.
 function neglap!(out, P, g::Grid)
-    N, h = g.N, g.h
-    @inbounds for j in 1:N, i in 1:N
+    Nx, Ny, dx = g.Nx, g.Ny, g.dx
+    r2 = (g.dx / g.dy)^2
+    @inbounds for j in 1:Ny, i in 1:Nx
         c = 0.0; s = 0.0
-        if i > 1; c += 1; s += P[i-1, j]; end
-        if i < N; c += 1; s += P[i+1, j]; end
-        if j > 1; c += 1; s += P[i, j-1]; end
-        if j < N; c += 1; s += P[i, j+1]; end
-        out[i, j] = (c * P[i, j] - s) / h^2
+        if i > 1;  c += 1;  s += P[i-1, j]; end
+        if i < Nx; c += 1;  s += P[i+1, j]; end
+        if j > 1;  c += r2; s += r2 * P[i, j-1]; end
+        if j < Ny; c += r2; s += r2 * P[i, j+1]; end
+        out[i, j] = (c * P[i, j] - s) / dx^2
     end
     return nothing
 end
@@ -56,12 +61,12 @@ end
 
 # U += c * dp/dx, V += c * dp/dy on interior faces.
 function add_pressure_gradient!(U, V, P, g::Grid, c)
-    N, h = g.N, g.h
-    @inbounds for j in 2:N+1, i in 2:N
-        U[i, j] += c * (P[i, j-1] - P[i-1, j-1]) / h
+    Nx, Ny, dx, dy = g.Nx, g.Ny, g.dx, g.dy
+    @inbounds for j in 2:Ny+1, i in 2:Nx
+        U[i, j] += c * (P[i, j-1] - P[i-1, j-1]) / dx
     end
-    @inbounds for j in 2:N, i in 2:N+1
-        V[i, j] += c * (P[i-1, j] - P[i-1, j-1]) / h
+    @inbounds for j in 2:Ny, i in 2:Nx+1
+        V[i, j] += c * (P[i-1, j] - P[i-1, j-1]) / dy
     end
     return nothing
 end
