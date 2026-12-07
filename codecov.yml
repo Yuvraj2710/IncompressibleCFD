@@ -1,0 +1,11 @@
+# Codecov settings for the coverage of src/ that CI uploads (.github/workflows/CI.yml).
+# Constant one-line methods count as uncovered once inlined, so a patch rarely reaches 100%.
+coverage:
+  status:
+    project:              # the whole package
+      default:
+        target: auto      # the coverage of the base commit,
+        threshold: 1%     # less at most 1 percentage point
+    patch:                # the lines a pull request adds or changes
+      default:
+        target: 80%
