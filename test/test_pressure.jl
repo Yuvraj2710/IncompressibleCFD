@@ -12,25 +12,26 @@ using Random
     @test maximum(abs, P .- P0) < 1e-8
 end
 
+# The direct solver solves lap(Φ) = b with lap = -neglap!, the operator of cg!.
 @testset "FFT Poisson inverts the discrete operator exactly" begin
     g = IncompressibleCFD.Grid(16)
-    fp = IncompressibleCFD.FFTPoisson(g)
+    fd = IncompressibleCFD.FFTSolver(g).fd
     rng = MersenneTwister(2)
     P0 = randn(rng, 16, 16)
     P0 .-= sum(P0) / length(P0)
     b = similar(P0)
     IncompressibleCFD.neglap!(b, P0, g)                 # b = neglap(P0)
     Φ = zeros(16, 16)
-    IncompressibleCFD.solve_fft!(Φ, b, fp)              # direct solve: should recover P0
+    IncompressibleCFD.solve_poisson!(Φ, -b, fd)         # direct solve: should recover P0
     @test maximum(abs, Φ .- P0) < 1e-10        # exact up to round-off, no iteration
 end
 
 @testset "FFT solve is mean-free and ignores a non-compatible RHS mean" begin
     g = IncompressibleCFD.Grid(32)
-    fp = IncompressibleCFD.FFTPoisson(g)
+    fd = IncompressibleCFD.FFTSolver(g).fd
     b = randn(MersenneTwister(3), 32, 32)      # arbitrary mean (not compatibility-adjusted)
     Φ = zeros(32, 32)
-    IncompressibleCFD.solve_fft!(Φ, b, fp)
+    IncompressibleCFD.solve_poisson!(Φ, -b, fd)
     @test abs(sum(Φ)) < 1e-9                    # constant mode projected out
     r = similar(b)
     IncompressibleCFD.neglap!(r, Φ, g)

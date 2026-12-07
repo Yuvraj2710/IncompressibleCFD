@@ -62,40 +62,18 @@ mac4_ops() = (
     iCF  = Op1D(0, pos_cellwall, k -> Float64(k),  0, 4, 1, 4),   # interpolation, cells and walls -> interior faces
     dCF  = Op1D(1, pos_cellwall, k -> Float64(k),  0, 4, 1, 4))   # d/dx, cells and walls -> interior faces
 
-# A 1D operator diagonalized once, A = S Λ S⁻¹.
-struct Diag1D
-    S::Matrix{Float64}
-    Si::Matrix{Float64}
-    λ::Vector{Float64}
-end
-
-function Diag1D(A::Matrix{Float64})
-    E = eigen(A)
-    isreal(E.values) || error("MAC4: a 1D operator has complex eigenvalues")    # never seen; see the tests
-    S = real(E.vectors)
-    return Diag1D(S, inv(S), real(E.values))
-end
-
 # Matrix of a 1D operator acting on the n unknowns of a line, the first at input index `first`
 # (the wall values in between and around them being zero).
 line_matrix(op, nin, nout, first, n) =
     [apply_at(op, m -> Float64(m == first + j - 1), k, nout, nin) for k in 1:nout, j in 1:n]
 
-struct MAC4Workspace
-    pd::Diag1D                  # D₁G₁ / h² on the N cells of a line (pressure)
-    fd::Diag1D                  # d²/dx² / h² on the N - 1 interior faces of a line
-    cd::Diag1D                  # d²/dx² / h² on the N cells of a line, between wall values
-    pinv::Matrix{Float64}       # 1 / (λᵢ + λⱼ) of the pressure operator, 0 for its null mode
-    Λu::Matrix{Float64}         # eigenvalues of the viscous operator on U, (N-1) x N, and on V
-    Λv::Matrix{Float64}
+struct MAC4Workspace{F}
+    p::F                        # fast diagonalization of the pressure operator, L₁ ⊗ I + I ⊗ L₁
+    u::F                        # of the viscous Laplacian on U, L_F ⊗ I + I ⊗ L_C, (N-1) x N
+    v::F                        # and on V, L_C ⊗ I + I ⊗ L_F, N x (N-1)
     Φ::Matrix{Float64}          # pressure increment
     div::Matrix{Float64}        # div(u*) before the projection
-    T1::Matrix{Float64}         # products of the pressure solve
-    T2::Matrix{Float64}
-    Tu1::Matrix{Float64}        # products of the viscous solves, (N-1) x N and N x (N-1)
-    Tu2::Matrix{Float64}
-    Tv1::Matrix{Float64}
-    Tv2::Matrix{Float64}
+    b::Matrix{Float64}          # div(u*) / dt
     Fxx::Matrix{Float64}        # u² at the cell centres, (N+2) x N with zero wall rows
     Fyy::Matrix{Float64}        # v², N x (N+2) with zero wall columns
     Fc::Matrix{Float64}         # uv at the cell corners, (N+1) x (N+1), zero on the walls
@@ -108,16 +86,12 @@ function workspace(d::MAC4, pb::Problem, ts::TimeScheme)
     N, h, o = g.Nx, g.dx, d.ops
     G1 = line_matrix(o.gCF, N, N - 1, 1, N)                    # interior faces <- cells
     D1 = line_matrix(o.dFC, N + 1, N, 2, N - 1)                # cells <- interior faces
-    pd = Diag1D(D1 * G1 ./ h^2)
-    fd = Diag1D(line_matrix(o.lapF, N + 1, N - 1, 2, N - 1) ./ h^2)
-    cd = Diag1D(line_matrix(o.lapC, N + 2, N, 2, N) ./ h^2)
-    pinv = 1 ./ (pd.λ .+ pd.λ')
-    k = argmin(abs.(pd.λ))                                     # the constant mode, λ = 0
-    pinv[k, k] = 0.0
-    P, Iu, Iv = zeros(N, N), zeros(N - 1, N), zeros(N, N - 1)
-    return MAC4Workspace(pd, fd, cd, pinv, fd.λ .+ cd.λ', cd.λ .+ fd.λ', zero(P), zero(P), zero(P), zero(P),
-                         zero(Iu), zero(Iu), zero(Iv), zero(Iv), zeros(N + 2, N), zeros(N, N + 2),
-                         zeros(N + 1, N + 1), zeros(N + 1, N + 2), zeros(N + 2, N + 1))
+    L1 = DenseLine(D1 * G1 ./ h^2; singular = true)            # null mode: the constant
+    LF = DenseLine(line_matrix(o.lapF, N + 1, N - 1, 2, N - 1) ./ h^2)
+    LC = DenseLine(line_matrix(o.lapC, N + 2, N, 2, N) ./ h^2)
+    return MAC4Workspace(FastDiag(L1, L1), FastDiag(LF, LC), FastDiag(LC, LF), zeros(N, N), zeros(N, N),
+                         zeros(N, N), zeros(N + 2, N), zeros(N, N + 2), zeros(N + 1, N + 1), zeros(N + 1, N + 2),
+                         zeros(N + 2, N + 1))
 end
 
 function apply_bc!(d::MAC4, st::Fields, pb::Problem, t)
@@ -205,36 +179,20 @@ function convection4!(Cu, Cv, U, V, d::MAC4, ws::MAC4Workspace)
 end
 
 # --- Linear solves ----------------------------------------------------------------------------
-# Fast diagonalization (Lynch, Rice & Thomas 1964). The pressure operator is L₁ ⊗ I + I ⊗ L₁ with
-# L₁ = D₁G₁/h² the 1D divergence of the 1D gradient (G φ vanishes on the wall faces, where the
-# normal velocity is fixed), and the viscous operator on U is I - c(L_F ⊗ I + I ⊗ L_C) with the 1D
-# Laplacians across and along the faces (on V the roles swap). With each 1D matrix diagonalized
-# once, A = S Λ S⁻¹, a solve is four matrix products, X = S ((S⁻¹ B S⁻ᵀ) ./ (λᵢ + λⱼ)) Sᵀ: exact,
-# and at N = 128-256 about as fast as MAC2's cosine transform on four BLAS threads (O(N³) against
-# O(N² log N), so it falls behind on much finer grids). The 1D matrices are not symmetric but
-# nearly normal: real eigenvalues, eigenvector matrices with condition numbers below 2 (tests).
+# Fast diagonalization with the dense lines of the solver layer (solvers.jl). The pressure operator is
+# L₁ ⊗ I + I ⊗ L₁ with L₁ = D₁G₁/h² the 1D divergence of the 1D gradient (G φ vanishes on the wall
+# faces, where the normal velocity is fixed), and the viscous operator on U is I - c(L_F ⊗ I + I ⊗ L_C)
+# with the 1D Laplacians across and along the faces (on V the roles swap). A solve is four matrix
+# products: exact, and at N = 128-256 about as fast as MAC2's cosine transform on four BLAS threads
+# (O(N³) against O(N² log N), so it falls behind on much finer grids).
 
-# Φ = L⁻¹ b / dt, b = D u*. The null (constant) mode is dropped, and with it the rounding error of b
-# along w; the mean of Φ is then removed, as in MAC2.
+# Φ = L⁻¹ b / dt, b = D u*. Dropping the null (constant) mode drops the rounding error of b along w,
+# and leaves the w-weighted mean of Φ at zero; the plain mean is then removed, as in MAC2.
 function solve_pressure!(Φ, b, dt, ws::MAC4Workspace)
-    S, Si = ws.pd.S, ws.pd.Si
-    mul!(ws.T1, Si, b)
-    mul!(ws.T2, ws.T1, transpose(Si))
-    @. ws.T2 *= ws.pinv / dt
-    mul!(ws.T1, S, ws.T2)
-    mul!(Φ, ws.T1, transpose(S))
+    @. ws.b = b / dt
+    solve_poisson!(Φ, ws.b, ws.p)
     Φ .-= sum(Φ) / length(Φ)
     return Φ
-end
-
-# X += (I - c(A ⊗ I + I ⊗ B))⁻¹ R, with Λ = λ(A) .+ λ(B)' and buffers T1, T2 shaped like X.
-function add_viscous_solve!(X, R, A::Diag1D, B::Diag1D, Λ, c, T1, T2)
-    mul!(T1, A.Si, R)
-    mul!(T2, T1, transpose(B.Si))
-    @. T2 /= 1 - c * Λ
-    mul!(T1, A.S, T2)
-    mul!(X, T1, transpose(B.S), 1.0, 1.0)
-    return X
 end
 
 # --- The Discretization interface ---------------------------------------------------------------
@@ -279,8 +237,8 @@ function implicit_viscous!(d::MAC4, ws::MAC4Workspace, st::Fields, c, pb::Proble
     Ru, Rv = view(ws.Lu, 2:N, 2:N+1), view(ws.Lv, 2:N+1, 2:N)
     Ru .*= c
     Rv .*= c
-    add_viscous_solve!(view(st.U, 2:N, 2:N+1), Ru, ws.fd, ws.cd, ws.Λu, c, ws.Tu1, ws.Tu2)
-    add_viscous_solve!(view(st.V, 2:N+1, 2:N), Rv, ws.cd, ws.fd, ws.Λv, c, ws.Tv1, ws.Tv2)
+    view(st.U, 2:N, 2:N+1) .+= solve_helmholtz!(Ru, Ru, ws.u, c)
+    view(st.V, 2:N+1, 2:N) .+= solve_helmholtz!(Rv, Rv, ws.v, c)
     return nothing
 end
 

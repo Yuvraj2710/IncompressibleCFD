@@ -64,9 +64,10 @@ end
         d = MAC4(N)
         ws = IncompressibleCFD.workspace(d, pb, RK3CN())
         rng = Random.MersenneTwister(1)
-        for D1 in (ws.pd, ws.fd, ws.cd)               # nearly normal 1D operators
-            @test IncompressibleCFD.LinearAlgebra.cond(D1.S) < 2
+        for line in (ws.p.x, ws.u.x, ws.u.y)          # nearly normal 1D operators
+            @test IncompressibleCFD.LinearAlgebra.cond(line.S) < 2
         end
+        @test ws.v.x === ws.u.y && ws.v.y === ws.u.x    # on V the lines across and along the faces swap
         # pressure: Φ = (D G)⁻¹ D G φ recovers φ up to its mean
         φ = randn(rng, N, N)
         GU, GV = zeros(N + 1, N + 2), zeros(N + 2, N + 1)
@@ -77,15 +78,14 @@ end
         @test maximum(abs, Φ .- (φ .- sum(φ) / N^2)) < 1e-10
         # viscous: (I - c L₀)⁻¹ (I - c L₀) δ = δ for both components
         c = 0.37 * d.grid.dx^2
-        for (δ, lap!, A, B, Λ, T1, T2, I) in
-                ((zeros(N + 1, N + 2), IncompressibleCFD.lap4_u!, ws.fd, ws.cd, ws.Λu, ws.Tu1, ws.Tu2, (2:N, 2:N+1)),
-                 (zeros(N + 2, N + 1), IncompressibleCFD.lap4_v!, ws.cd, ws.fd, ws.Λv, ws.Tv1, ws.Tv2, (2:N+1, 2:N)))
+        for (δ, lap!, fd, I) in ((zeros(N + 1, N + 2), IncompressibleCFD.lap4_u!, ws.u, (2:N, 2:N+1)),
+                                 (zeros(N + 2, N + 1), IncompressibleCFD.lap4_v!, ws.v, (2:N+1, 2:N)))
             δ[I...] .= randn(rng, length.(I)...)
             L = zero(δ)
             lap!(L, δ, d)
             r = δ .- c .* L
             X = zero(δ)
-            IncompressibleCFD.add_viscous_solve!(view(X, I...), r[I...], A, B, Λ, c, T1, T2)
+            X[I...] .= IncompressibleCFD.solve_helmholtz!(zeros(length.(I)...), r[I...], fd, c)
             @test maximum(abs, X .- δ) < 1e-11
         end
         # projection of a random velocity
@@ -93,8 +93,8 @@ end
         st.U .= randn(rng, size(st.U)); st.V .= randn(rng, size(st.V))
         IncompressibleCFD.apply_bc!(d, st, pb, 0.0)
         IncompressibleCFD.divergence4!(b, st.U, st.V, d)
-        k = argmin(abs.(ws.pd.λ))                     # the discrete divergence theorem: weights w₁ ⊗ w₁
-        w1 = ws.pd.Si[k, :] .* sign(sum(ws.pd.Si[k, :]))
+        S1, k = ws.p.x.Si, ws.p.x.null                # the discrete divergence theorem: weights w₁ ⊗ w₁
+        w1 = S1[k, :] .* sign(sum(S1[k, :]))
         @test abs(w1' * b * w1) < 1e-12 * sum(abs, b) * maximum(w1)^2
         @test all(>(0), w1) && maximum(abs, w1[6:N-5] ./ w1[N÷2] .- 1) < 1e-3   # positive, uniform inside
         div0 = maximum(abs, b)

@@ -224,6 +224,16 @@ implicit viscosity implicit_viscous!                             RK3CN only, at 
 projection         apply_bc!, project!, update_pressure!         at the end time
 ```
 
+MAC2 and MAC4 take their direct solves from one solver layer,
+[src/mac/solvers.jl](src/mac/solvers.jl). Their pressure and viscous operators are separable,
+L = A_x ⊗ I + I ⊗ A_y, so each 1D operator is diagonalized once, and a solve transforms, divides by
+the eigenvalues and transforms back (fast diagonalization, `FastDiag`). A 1D operator is
+diagonalized either by the FFTW transform that matches where its unknowns sit and how its two ends
+close (`FFTLine`: Neumann, Dirichlet or periodic, on cell centres or on faces) or by a dense
+eigendecomposition (`DenseLine`, for any operator with real eigenvalues). MAC2's pressure solve
+runs on Neumann cell lines (cosine transforms), its viscous solve on Dirichlet lines (sine
+transforms), and MAC4 on dense lines of its fourth-order operators.
+
 Conventions a discretization must respect:
 
 - The velocity is a `Tuple` of component arrays (`velocity(state)`), updated by broadcasting, so
@@ -262,7 +272,7 @@ A DGSEM skeleton is already in place, so what is left is its numerics:
 
 The steps below are what any new discretization goes through; for the DGSEM, steps 1 and 2 and the
 rows marked "done" are finished. [src/mac/mac4.jl](src/mac/mac4.jl) is a complete second example:
-it shares MAC2's state layout but has its own operators and solvers.
+it shares MAC2's state layout and solver layer but has its own operators.
 
 1. Put the new code in its own folder, include its files in
    [src/IncompressibleCFD.jl](src/IncompressibleCFD.jl) after the `mac/` block, and export the new
@@ -351,8 +361,9 @@ Useful references: Kopriva, *Implementing Spectral Methods for Partial Different
 | [src/mac/convection.jl](src/mac/convection.jl) | convective fluxes (central / blend / TVD limiters) |
 | [src/mac/diffusion.jl](src/mac/diffusion.jl) | viscous Laplacian |
 | [src/mac/pressure.jl](src/mac/pressure.jl) | divergence, Poisson operator, CG, projection |
-| [src/mac/poisson_fft.jl](src/mac/poisson_fft.jl) | DCT fast Poisson solver (default pressure solve) |
-| [src/mac/helmholtz.jl](src/mac/helmholtz.jl) | sine-transform Helmholtz solver for the implicit viscous step |
+| [src/mac/solvers.jl](src/mac/solvers.jl) | the solver layer: 1D line solvers (`FFTLine` for each pair of boundary conditions, `DenseLine`) and fast diagonalization (`FastDiag`) |
+| [src/mac/poisson_fft.jl](src/mac/poisson_fft.jl) | direct pressure solve on the solver layer, cosine transforms (the default) |
+| [src/mac/helmholtz.jl](src/mac/helmholtz.jl) | direct solve of the implicit viscous step on the solver layer, sine transforms |
 | [src/mac/stepsize.jl](src/mac/stepsize.jl) | default time steps on the MAC grid |
 | [src/mac/mac4.jl](src/mac/mac4.jl) | `MAC4`: fourth-order operators, wall closures, fast-diagonalization pressure and viscous solves |
 | [src/mac/stencils.jl](src/mac/stencils.jl) | Fornberg finite-difference weights, 1D operators with wall closures |
@@ -378,7 +389,9 @@ julia --project=test -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.in
 julia --project=test test/runtests.jl
 ```
 
-Unit tests cover the pressure solves (CG and DCT), the Helmholtz solve, convection schemes and
+Unit tests cover the solver layer (each fast line solver against the operator assembled from its
+closures, and every pair of lines, fast or dense, inverting the 2D Poisson and Helmholtz operators
+to rounding), the pressure solves (CG and DCT), the Helmholtz solve, convection schemes and
 limiters, time-stepping coefficients and temporal order, full cavity solves, the interface
 (`simulate` against `solve_cavity`, method ambiguities, manufactured-solution orders in space and
 time), rectangles (MAC2's solvers inverting its operators with Δx ≠ Δy, every operator and whole
