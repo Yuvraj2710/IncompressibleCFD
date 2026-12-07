@@ -5,10 +5,10 @@ using Random
         g = Grid(N); rng = MersenneTwister(N)
         U = zeros(N + 1, N + 2); V = zeros(N + 2, N + 1)
         U[2:N, 2:N+1] .= randn(rng, N - 1, N); V[2:N+1, 2:N] .= randn(rng, N, N - 1)
-        IncompressibleCFD.apply_bc!(U, V, g, ulid)
+        IncompressibleCFD.apply_bc!(U, V, g, walls(ulid), 0.0)
         Lu = zero(U); Lv = zero(V); IncompressibleCFD.laplacian!(Lu, Lv, U, V, g)
         W = U .- c .* Lu; X = V .- c .* Lv                    # (I - cL)u, lid ghost included
-        IncompressibleCFD.helmholtz!(W, X, IncompressibleCFD.Helmholtz(g), g, c, ulid)
+        IncompressibleCFD.helmholtz!(W, X, IncompressibleCFD.Helmholtz(g, walls()), g, c, walls(ulid), 0.0)
         @test maximum(abs, W[2:N, 2:N+1] .- U[2:N, 2:N+1]) < 1e-12
         @test maximum(abs, X[2:N+1, 2:N] .- V[2:N+1, 2:N]) < 1e-12
     end

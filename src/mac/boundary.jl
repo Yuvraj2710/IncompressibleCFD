@@ -9,12 +9,6 @@ function apply_bc!(U::AbstractMatrix, V::AbstractMatrix, g::Grid, bcs::NamedTupl
     return nothing
 end
 
-# Backward-compatible form: ulid is the tangential velocity on the north wall (the lid).
-function apply_bc!(U::AbstractMatrix, V::AbstractMatrix, g::Grid, ulid::Real)
-    bcs = (south = NoSlip(), east = NoSlip(), north = NoSlip(ulid), west = NoSlip())
-    apply_bc!(U, V, g, bcs, 0.0)
-end
-
 # --- South (y = 0): V is normal, U is tangential -------------------------------------------
 
 function apply_south!(U, V, g::Grid, bc::NoSlip, t)

@@ -6,7 +6,7 @@ function random_velocity(g::Grid, rng)
     U = zeros(g.Nx + 1, g.Ny + 2); V = zeros(g.Nx + 2, g.Ny + 1)
     U[2:g.Nx, 2:g.Ny+1] .= randn(rng, g.Nx - 1, g.Ny)
     V[2:g.Nx+1, 2:g.Ny] .= randn(rng, g.Nx, g.Ny - 1)
-    IncompressibleCFD.apply_bc!(U, V, g, 0.0)
+    IncompressibleCFD.apply_bc!(U, V, g, walls(), 0.0)
     return U, V
 end
 
@@ -119,7 +119,7 @@ end
         b = similar(P0)
         IncompressibleCFD.neglap!(b, P0, g)
         Φ = zeros(Nx, Ny)
-        IncompressibleCFD.solve_poisson!(Φ, -b, IncompressibleCFD.FFTSolver(g).fd)     # lap = -neglap
+        IncompressibleCFD.solve_poisson!(Φ, -b, IncompressibleCFD.FFTSolver(g, walls()).fd)   # lap = -neglap
         @test maximum(abs, Φ .- P0) < 1e-12
         ws = IncompressibleCFD.PressureWS(g)
         ws.b .= b
@@ -128,11 +128,11 @@ end
         @test maximum(abs, P .- P0) < 1e-9
         for (c, ulid) in ((0.013, 1.0), (5.0, -0.4))                    # moderate and very stiff c
             U, V = random_velocity(g, rng)
-            IncompressibleCFD.apply_bc!(U, V, g, ulid)
+            IncompressibleCFD.apply_bc!(U, V, g, walls(ulid), 0.0)
             Lu, Lv = zero(U), zero(V)
             IncompressibleCFD.laplacian!(Lu, Lv, U, V, g)
             W, X = U .- c .* Lu, V .- c .* Lv                            # (I - cL)u, lid ghost included
-            IncompressibleCFD.helmholtz!(W, X, IncompressibleCFD.Helmholtz(g), g, c, ulid)
+            IncompressibleCFD.helmholtz!(W, X, IncompressibleCFD.Helmholtz(g, walls()), g, c, walls(ulid), 0.0)
             @test maximum(abs, W[2:Nx, 2:Ny+1] .- U[2:Nx, 2:Ny+1]) < 1e-12
             @test maximum(abs, X[2:Nx+1, 2:Ny] .- V[2:Nx+1, 2:Ny]) < 1e-12
         end
@@ -152,7 +152,7 @@ end
         U, V = random_velocity(g, rng)
         Ut, Vt = T(V), T(U)
         W, X = copy(Ut), copy(Vt)
-        IncompressibleCFD.apply_bc!(W, X, gt, 0.0)
+        IncompressibleCFD.apply_bc!(W, X, gt, walls(), 0.0)
         @test W == Ut && X == Vt                                     # the exchanged state meets its walls
         for s in (Central(), Blend(0.5), VanLeer(), Koren(), Minmod(), Superbee(), MC())
             Cu, Cv, Cut, Cvt = zero(U), zero(V), zero(Ut), zero(Vt)
@@ -178,12 +178,12 @@ end
         IncompressibleCFD.neglap!(At, T(P), gt)
         @test same(At, T(A))
         Φ, Φt = zeros(Nx, Ny), zeros(Ny, Nx)
-        IncompressibleCFD.solve_poisson!(Φ, P, IncompressibleCFD.FFTSolver(g).fd)
-        IncompressibleCFD.solve_poisson!(Φt, T(P), IncompressibleCFD.FFTSolver(gt).fd)
+        IncompressibleCFD.solve_poisson!(Φ, P, IncompressibleCFD.FFTSolver(g, walls()).fd)
+        IncompressibleCFD.solve_poisson!(Φt, T(P), IncompressibleCFD.FFTSolver(gt, walls()).fd)
         @test same(Φt, T(Φ))
         W, X, Wt, Xt = copy(U), copy(V), copy(Ut), copy(Vt)
-        IncompressibleCFD.helmholtz!(W, X, IncompressibleCFD.Helmholtz(g), g, 0.07, 0.0)
-        IncompressibleCFD.helmholtz!(Wt, Xt, IncompressibleCFD.Helmholtz(gt), gt, 0.07, 0.0)
+        IncompressibleCFD.helmholtz!(W, X, IncompressibleCFD.Helmholtz(g, walls()), g, 0.07, walls(), 0.0)
+        IncompressibleCFD.helmholtz!(Wt, Xt, IncompressibleCFD.Helmholtz(gt, walls()), gt, 0.07, walls(), 0.0)
         @test same(Wt, T(X)) && same(Xt, T(W))
     end
 end
