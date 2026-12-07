@@ -3,6 +3,7 @@ using LinearAlgebra
 using FFTW
 
 include("interface.jl")          # Problem / Discretization / TimeScheme and the interface contract
+include("boundary_conditions.jl") # NoSlip, FreeSlip, Periodic, Inflow, Outflow
 include("problems.jl")           # LidDrivenCavity, ManufacturedSolution
 include("timestepping.jl")       # Euler, AB2, RK3, RK3CN, written against the interface
 
@@ -27,6 +28,7 @@ include("driver.jl")             # simulate, solve_cavity
 include("verification.jl")       # manufactured-solution checks for any discretization
 
 export Problem, LidDrivenCavity, ManufacturedSolution
+export BoundaryCondition, NoSlip, FreeSlip, Periodic, Inflow, Outflow
 export Discretization, MAC2, MAC4, DGSEM
 export TimeScheme, Euler, AB2, RK3, RK3CN
 export ConvectionScheme, Central, Blend
