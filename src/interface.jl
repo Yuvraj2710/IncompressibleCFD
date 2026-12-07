@@ -47,13 +47,27 @@ stable_dt(d::Discretization, pb, ts) = missing_method(:stable_dt, d)
 # problems.jl). simulate refuses the domains for which this is false; by default only the unit
 # square is accepted, so a discretization written for it needs nothing more.
 supports_domain(d::Discretization, Lx, Ly) = Lx == 1 && Ly == 1
+# Optional: whether the discretization imposes the problem's boundary conditions,
+# boundary_conditions(pb) (boundary_conditions.jl). By default only the cavity's walls are imposed:
+# no-slip, at rest except the north wall, which slides at lid_speed(pb, t).
+supports_boundary_conditions(d::Discretization, pb) = has_cavity_walls(pb)
 
-# simulate's check, which a discretization may also call in its own methods.
+# simulate's checks, which a discretization may also call in its own methods.
 function check_domain(d::Discretization, pb)
     Lx, Ly = domain(pb)
     supports_domain(d, Lx, Ly) ||
         error("$(nameof(typeof(d))) does not support the domain $Lx × $Ly of this problem: a discretization covers ",
               "the unit square only, unless it extends IncompressibleCFD.supports_domain (MAC2 covers any rectangle)")
+    return nothing
+end
+
+function check_boundary_conditions(d::Discretization, pb)
+    validate_bcs(boundary_conditions(pb))
+    supports_boundary_conditions(d, pb) ||
+        error("$(nameof(typeof(d))) does not impose the boundary conditions of $(nameof(typeof(pb))): a discretization ",
+              "imposes only the cavity's walls (no-slip, at rest except the north wall sliding at lid_speed), unless ",
+              "it extends IncompressibleCFD.supports_boundary_conditions (MAC2 imposes no-slip walls, moving or not, ",
+              "and free-slip walls)")
     return nothing
 end
 
