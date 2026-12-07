@@ -1,0 +1,49 @@
+name: Release
+
+# A release is a pull request that sets a new version in Project.toml and adds its section to
+# CHANGELOG.md (see there). Once CI passes on master, this tags the commit vX.Y.Z and publishes the
+# section as the release notes; while the version in Project.toml is tagged already, it does nothing.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [master]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - name: Tag and publish the version in Project.toml
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Project.toml)
+          tag="v$version"
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null; then
+            echo "$tag is released already"
+            exit 0
+          fi
+          # the lines between the heading "## [$version] ..." and the next heading or link definition
+          awk -v heading="## [$version]" '
+            index($0, "## [") == 1 || (index($0, "[") == 1 && index($0, "]: ") > 0) {
+              if (found) exit
+              found = (index($0, heading) == 1)
+              next
+            }
+            found' CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "CHANGELOG.md has no section for $version"
+            exit 1
+          fi
+          gh release create "$tag" --target "$SHA" --title "$tag" --notes-file notes.md
