@@ -16,26 +16,28 @@ end
 @inline face(::Central, a, b, vel) = 0.5 * (a + b)
 @inline face(s::Blend, a, b, vel) = 0.5 * (a + b) - 0.5 * s.γ * sign(vel) * (b - a)
 
-# Conservative convective terms  d(uu)/dx + d(vu)/dy  and  d(uv)/dx + d(vv)/dy.
+# Conservative convective terms  d(uu)/dx + d(vu)/dy  and  d(uv)/dx + d(vv)/dy, each as
+# (fe - fw + r fn - r fs) / Δx with r = Δx / Δy (grid.jl).
 function convection!(Cu::AbstractMatrix, Cv::AbstractMatrix, U, V, g::Grid, s::ConvectionScheme)
-    N, h = g.N, g.h
-    @inbounds for j in 2:N+1, i in 2:N
+    Nx, Ny, dx = g.Nx, g.Ny, g.dx
+    r = g.dx / g.dy
+    @inbounds for j in 2:Ny+1, i in 2:Nx
         ue = 0.5 * (U[i, j] + U[i+1, j]);   uw = 0.5 * (U[i-1, j] + U[i, j])
         vn = 0.5 * (V[i, j] + V[i+1, j]);   vs = 0.5 * (V[i, j-1] + V[i+1, j-1])
         fe = ue * face(s, U[i, j],   U[i+1, j], ue)
         fw = uw * face(s, U[i-1, j], U[i, j],   uw)
         fn = vn * face(s, U[i, j],   U[i, j+1], vn)
         fs = vs * face(s, U[i, j-1], U[i, j],   vs)
-        Cu[i, j] = (fe - fw + fn - fs) / h
+        Cu[i, j] = (fe - fw + r * fn - r * fs) / dx
     end
-    @inbounds for j in 2:N, i in 2:N+1
+    @inbounds for j in 2:Ny, i in 2:Nx+1
         ue = 0.5 * (U[i, j] + U[i, j+1]);   uw = 0.5 * (U[i-1, j] + U[i-1, j+1])
         vn = 0.5 * (V[i, j] + V[i, j+1]);   vs = 0.5 * (V[i, j-1] + V[i, j])
         fe = ue * face(s, V[i, j],   V[i+1, j], ue)
         fw = uw * face(s, V[i-1, j], V[i, j],   uw)
         fn = vn * face(s, V[i, j],   V[i, j+1], vn)
         fs = vs * face(s, V[i, j-1], V[i, j],   vs)
-        Cv[i, j] = (fe - fw + fn - fs) / h
+        Cv[i, j] = (fe - fw + r * fn - r * fs) / dx
     end
     return nothing
 end
@@ -80,24 +82,25 @@ struct MC       <: Limiter end   # monotonized central
 end
 
 function convection!(Cu::AbstractMatrix, Cv::AbstractMatrix, U, V, g::Grid, s::Limiter)
-    N, h = g.N, g.h
-    @inbounds for j in 2:N+1, i in 2:N
+    Nx, Ny, dx = g.Nx, g.Ny, g.dx
+    r = g.dx / g.dy
+    @inbounds for j in 2:Ny+1, i in 2:Nx
         ue = 0.5 * (U[i, j] + U[i+1, j]);   uw = 0.5 * (U[i-1, j] + U[i, j])
         vn = 0.5 * (V[i, j] + V[i+1, j]);   vs = 0.5 * (V[i, j-1] + V[i+1, j-1])
         fe = ue * facelim(s, U[i-1, j], U[i, j], U[i+1, j], nanread(U, i+2, j), ue)
         fw = uw * facelim(s, nanread(U, i-2, j), U[i-1, j], U[i, j], U[i+1, j], uw)
         fn = vn * facelim(s, U[i, j-1], U[i, j], U[i, j+1], nanread(U, i, j+2), vn)
         fs = vs * facelim(s, nanread(U, i, j-2), U[i, j-1], U[i, j], U[i, j+1], vs)
-        Cu[i, j] = (fe - fw + fn - fs) / h
+        Cu[i, j] = (fe - fw + r * fn - r * fs) / dx
     end
-    @inbounds for j in 2:N, i in 2:N+1
+    @inbounds for j in 2:Ny, i in 2:Nx+1
         ue = 0.5 * (U[i, j] + U[i, j+1]);   uw = 0.5 * (U[i-1, j] + U[i-1, j+1])
         vn = 0.5 * (V[i, j] + V[i, j+1]);   vs = 0.5 * (V[i, j-1] + V[i, j])
         fe = ue * facelim(s, V[i-1, j], V[i, j], V[i+1, j], nanread(V, i+2, j), ue)
         fw = uw * facelim(s, nanread(V, i-2, j), V[i-1, j], V[i, j], V[i+1, j], uw)
         fn = vn * facelim(s, V[i, j-1], V[i, j], V[i, j+1], nanread(V, i, j+2), vn)
         fs = vs * facelim(s, nanread(V, i, j-2), V[i, j-1], V[i, j], V[i, j+1], vs)
-        Cv[i, j] = (fe - fw + fn - fs) / h
+        Cv[i, j] = (fe - fw + r * fn - r * fs) / dx
     end
     return nothing
 end

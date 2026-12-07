@@ -1,21 +1,29 @@
 # Staggered discretizations on the MAC layout of grid.jl: MAC2 (here) and MAC4 (mac4.jl). They share
-# the state (Fields) and the methods below typed AbstractMAC; they differ in what the outer rows of
-# U and V hold (ghost values for MAC2, wall values for MAC4) and in their operators.
+# the state (Fields, which carries its Grid) and the methods below typed AbstractMAC; they differ in
+# what the outer rows of U and V hold (ghost values for MAC2, wall values for MAC4) and in their
+# operators. Each defines grid(d, pb), the grid of a run of problem pb.
 abstract type AbstractMAC <: Discretization end
 
 # The second-order staggered (MAC) finite-volume discretization behind the Discretization interface
-# (interface.jl). Its state is Fields (U, V, P with one ghost layer, grid.jl); boundary conditions
-# are imposed strongly on the wall faces and through ghost cells (boundary.jl).
+# (interface.jl), with Nx x Ny cells on the problem's domain [0, Lx] x [0, Ly] (domain(pb)), so its
+# cells are Lx/Nx by Ly/Ny. Its state is Fields (U, V, P with one ghost layer, grid.jl); boundary
+# conditions are imposed strongly on the wall faces and through ghost cells (boundary.jl).
 struct MAC2{S<:ConvectionScheme} <: AbstractMAC
-    grid::Grid
+    Nx::Int                     # cells along x
+    Ny::Int                     # cells along y
     scheme::S
     psolver::Symbol             # :fft (DCT direct solve) or :cg
 end
 
-function MAC2(N::Int; scheme::ConvectionScheme = Central(), psolver::Symbol = :fft)
+function MAC2(Nx::Int, Ny::Int; scheme::ConvectionScheme = Central(), psolver::Symbol = :fft)
     psolver in (:fft, :cg) || throw(ArgumentError("psolver must be :fft (DCT direct) or :cg (conjugate gradient)"))
-    return MAC2(Grid(N), scheme, psolver)
+    Grid(Nx, Ny)                # checks the cell counts
+    return MAC2(Nx, Ny, scheme, psolver)
 end
+MAC2(N::Int; kw...) = MAC2(N, N; kw...)
+
+grid(d::MAC2, pb::Problem) = Grid(d.Nx, d.Ny, domain(pb)...)
+supports_domain(::MAC2, Lx, Ly) = true
 
 struct MACWorkspace{S, H}
     solver::S                   # FFTSolver or PressureWS; project! leaves div(u*) in solver.D
@@ -24,53 +32,53 @@ struct MACWorkspace{S, H}
 end
 
 function workspace(d::MAC2, pb::Problem, ts::TimeScheme)
-    g = d.grid
+    g = grid(d, pb)
     solver = d.psolver === :fft ? FFTSolver(g) : PressureWS(g)
     hz = uses_implicit_viscous(ts) ? Helmholtz(g) : nothing
-    return MACWorkspace(solver, hz, zeros(g.N, g.N))
+    return MACWorkspace(solver, hz, zeros(g.Nx, g.Ny))
 end
 
 velocity(f::Fields) = (f.U, f.V)
 pressure(f::Fields) = f.P
 
-uface(g::Grid, i, j) = ((i - 1) * g.h, (j - 1.5) * g.h)      # position of U[i, j]
-vface(g::Grid, i, j) = ((i - 1.5) * g.h, (j - 1) * g.h)      # position of V[i, j]
+uface(g::Grid, i, j) = ((i - 1) * g.dx, (j - 1.5) * g.dy)      # position of U[i, j]
+vface(g::Grid, i, j) = ((i - 1.5) * g.dx, (j - 1) * g.dy)      # position of V[i, j]
 
 function initial_state(d::AbstractMAC, pb::Problem)
-    g = d.grid
+    g = grid(d, pb)
     f = Fields(g)
     if has_initial_velocity(pb)
-        N = g.N
-        for j in 2:N+1, i in 2:N
+        Nx, Ny = g.Nx, g.Ny
+        for j in 2:Ny+1, i in 2:Nx
             f.U[i, j] = initial_velocity(pb, uface(g, i, j)...)[1]
         end
-        for j in 2:N, i in 2:N+1
+        for j in 2:Ny, i in 2:Nx+1
             f.V[i, j] = initial_velocity(pb, vface(g, i, j)...)[2]
         end
     end
     return f
 end
 
-apply_bc!(d::MAC2, st::Fields, pb::Problem, t) = apply_bc!(st.U, st.V, d.grid, lid_speed(pb, t))
-convection!(C::Tuple, d::MAC2, ws, st::Fields, pb::Problem, t) = convection!(C[1], C[2], st.U, st.V, d.grid, d.scheme)
-laplacian!(L::Tuple, d::MAC2, ws, st::Fields, pb::Problem, t) = laplacian!(L[1], L[2], st.U, st.V, d.grid)
+apply_bc!(d::MAC2, st::Fields, pb::Problem, t) = apply_bc!(st.U, st.V, st.grid, lid_speed(pb, t))
+convection!(C::Tuple, d::MAC2, ws, st::Fields, pb::Problem, t) = convection!(C[1], C[2], st.U, st.V, st.grid, d.scheme)
+laplacian!(L::Tuple, d::MAC2, ws, st::Fields, pb::Problem, t) = laplacian!(L[1], L[2], st.U, st.V, st.grid)
 
 function add_forcing!(F::Tuple, d::AbstractMAC, ws, pb::Problem, t)
-    g = d.grid
-    N = g.N
-    @inbounds for j in 2:N+1, i in 2:N
+    g = grid(d, pb)
+    Nx, Ny = g.Nx, g.Ny
+    @inbounds for j in 2:Ny+1, i in 2:Nx
         F[1][i, j] += forcing(pb, uface(g, i, j)..., t)[1]
     end
-    @inbounds for j in 2:N, i in 2:N+1
+    @inbounds for j in 2:Ny, i in 2:Nx+1
         F[2][i, j] += forcing(pb, vface(g, i, j)..., t)[2]
     end
     return nothing
 end
 
-add_pressure_gradient!(d::MAC2, st::Fields, c) = add_pressure_gradient!(st.U, st.V, st.P, d.grid, c)
+add_pressure_gradient!(d::MAC2, st::Fields, c) = add_pressure_gradient!(st.U, st.V, st.P, st.grid, c)
 
 function project!(d::MAC2, ws::MACWorkspace, st::Fields, dt, pb::Problem, t)
-    project!(st.U, st.V, ws.Φ, ws.solver, d.grid, dt, lid_speed(pb, t))
+    project!(st.U, st.V, ws.Φ, ws.solver, st.grid, dt, lid_speed(pb, t))
     return nothing
 end
 
@@ -84,38 +92,47 @@ function update_pressure!(d::MAC2, ws::MACWorkspace, st::Fields, nu_cn)
 end
 
 implicit_viscous!(d::MAC2, ws::MACWorkspace, st::Fields, c, pb::Problem, t) =
-    helmholtz!(st.U, st.V, ws.hz, d.grid, c, lid_speed(pb, t))
+    helmholtz!(st.U, st.V, ws.hz, st.grid, c, lid_speed(pb, t))
 
 function stable_dt(d::MAC2, pb::Problem, ts::TimeScheme)
     U, nu = velocity_scale(pb), viscosity(pb)
-    return stable_dt(d.grid, Params(U / nu, U, nu), ts, d.scheme)
+    return stable_dt(grid(d, pb), Params(U / nu, U, nu), ts, d.scheme)
 end
 
+# u along x = Lx/2 and v along y = Ly/2, which are grid lines because Nx and Ny are even.
 function centerlines(U, V, g::Grid)
-    N, h = g.N, g.h
-    m = N ÷ 2
-    return (; yu   = [(j - 0.5) * h for j in 1:N],
-              u_cl = U[m+1, 2:N+1],              # u along x = 0.5
-              xv   = [(i - 0.5) * h for i in 1:N],
-              v_cl = V[2:N+1, m+1])              # v along y = 0.5
+    Nx, Ny = g.Nx, g.Ny
+    return (; yu   = [(j - 0.5) * g.dy for j in 1:Ny],
+              u_cl = U[Nx ÷ 2 + 1, 2:Ny+1],         # u along x = Lx/2
+              xv   = [(i - 0.5) * g.dx for i in 1:Nx],
+              v_cl = V[2:Nx+1, Ny ÷ 2 + 1])         # v along y = Ly/2
 end
-centerlines(d::AbstractMAC, st::Fields) = centerlines(st.U, st.V, d.grid)
+centerlines(d::AbstractMAC, st::Fields) = centerlines(st.U, st.V, st.grid)
 
 function max_divergence(d::MAC2, ws, st::Fields)
-    D = zeros(d.grid.N, d.grid.N)
-    divergence!(D, st.U, st.V, d.grid)
+    D = zeros(st.grid.Nx, st.grid.Ny)
+    divergence!(D, st.U, st.V, st.grid)
     return maximum(abs, D)
+end
+
+# The state's grid must cover the problem's domain for the errors to mean anything.
+function check_state_domain(st::Fields, pb::Problem)
+    g, (Lx, Ly) = st.grid, domain(pb)
+    (g.Lx, g.Ly) == (Lx, Ly) ||
+        error("the state covers $(g.Lx) × $(g.Ly), but the problem's domain is $Lx × $Ly")
+    return nothing
 end
 
 function velocity_error(d::AbstractMAC, st::Fields, pb::Problem, t)
     check_exact(pb)
-    g = d.grid
-    N = g.N
+    check_state_domain(st, pb)
+    g = st.grid
+    Nx, Ny = g.Nx, g.Ny
     e = 0.0
-    for j in 2:N+1, i in 2:N
+    for j in 2:Ny+1, i in 2:Nx
         e = max(e, abs(st.U[i, j] - exact_solution(pb, uface(g, i, j)..., t)[1]))
     end
-    for j in 2:N, i in 2:N+1
+    for j in 2:Ny, i in 2:Nx+1
         e = max(e, abs(st.V[i, j] - exact_solution(pb, vface(g, i, j)..., t)[2]))
     end
     return e
@@ -123,8 +140,9 @@ end
 
 function pressure_error(d::AbstractMAC, st::Fields, pb::Problem, t)
     check_exact(pb)
-    g = d.grid
-    N = g.N
-    pex = [exact_solution(pb, (i - 0.5) * g.h, (j - 0.5) * g.h, t)[3] for i in 1:N, j in 1:N]
-    return maximum(abs, (st.P .- sum(st.P) / N^2) .- (pex .- sum(pex) / N^2))
+    check_state_domain(st, pb)
+    g = st.grid
+    Nx, Ny = g.Nx, g.Ny
+    pex = [exact_solution(pb, (i - 0.5) * g.dx, (j - 0.5) * g.dy, t)[3] for i in 1:Nx, j in 1:Ny]
+    return maximum(abs, (st.P .- sum(st.P) / (Nx * Ny)) .- (pex .- sum(pex) / (Nx * Ny)))
 end

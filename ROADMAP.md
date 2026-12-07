@@ -37,12 +37,17 @@ merge.
   reference data, CI check), found and run by the test suite; a gallery in the README. The
   lid-driven cavity is the first; the convergence, stability and cost studies of the numerics
   are in [studies/](studies/).
+- Step 2, rectangular domains: a problem is posed on [0, Lx] × [0, Ly] (`domain(pb)`) and
+  `MAC2(Nx, Ny)` covers it with cells of Δx × Δy, square or not; the kernels and the fast solvers
+  take both spacings, and on square grids they repeat the earlier arithmetic bit for bit. Verified
+  by manufactured solutions on 2:1 rectangles in both orientations (second order with square and
+  with 2:1 cells), by the slowest Stokes decay rate of the 2:1 rectangle (second order towards a
+  Rayleigh–Ritz value), and by exchanging x and y, which, with the walls at rest, maps every
+  operator and whole runs to their transposes to rounding. MAC4 and the DGSEM keep the unit square
+  (`supports_domain`).
 
 ## Phase 1: examples, domains, boundary conditions
 
-2. **Rectangular domains.** `Lx × Ly` with `Nx × Ny` cells (Δx ≠ Δy) in MAC2, with the kernels
-   written so that a square grid reproduces today's arithmetic and the cavity results stay
-   bit-identical. *Verify:* manufactured solutions on 2:1 rectangles in both orientations.
 3. **Solver layer.** One per-direction 1D eigen-solver behind the pressure and Crank–Nicolson
    solves: an FFTW transform chosen from each direction's pair of boundary conditions (table in
    [Notes](#notes-for-implementers)), or a dense eigendecomposition for a stretched direction.
@@ -168,7 +173,11 @@ number about 2 in a test) and the dense branch is safe.
 
 **Exact solutions and wall closures.** MAC2's ghost-cell no-slip walls shift the discrete
 Poiseuille profile by exactly G h²/(8ν), so Poiseuille flow tests second-order convergence, not
-exactness.
+exactness. The steady manufactured flows lose linear stability at Re ≈ 40 (default) and Re ≈ 17
+(generic; ≈ 19 on 1 × 2) on a 2:1 rectangle, against more than 400 on the unit square ([studies/mms_stability.jl](studies/mms_stability.jl));
+above that a steady run can settle on another steady state without any warning, so steady
+manufactured-solution runs on elongated domains use Re = 10. Check the threshold whenever a new
+domain or boundary condition gets a manufactured solution.
 
 **Bit-identical cavity results.** Write a generalized kernel as (f_e − f_w + r f_n − r f_s)/Δx with
 r = Δx/Δy, multiplying term by term and keeping the left-to-right order; with r = 1.0 it repeats

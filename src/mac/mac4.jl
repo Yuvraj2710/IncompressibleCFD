@@ -39,6 +39,15 @@ function MAC4(N::Int)
     return MAC4(Grid(N), mac4_ops())
 end
 
+# MAC4 covers the unit square only (the default of supports_domain), with N x N cells: Nx = Ny = N
+# and Δx = Δy = h below. initial_state, workspace, add_forcing! and stable_dt get the grid through
+# grid(d, pb), which refuses any other domain; the per-step methods (apply_bc!, convection!,
+# laplacian!, project!, implicit_viscous!) use d.grid and rely on that check, as simulate does.
+function grid(d::MAC4, pb::Problem)
+    check_domain(d, pb)
+    return d.grid
+end
+
 # Node positions, in units of h, of the 1D grids (index m), from the wall at 0:
 pos_face(m) = m - 1.0                       # faces 0, 1, ..., N (walls included)
 pos_cellwall(m) = m == 1 ? 0.0 : m - 1.5    # wall, cell centres 1/2, 3/2, ..., wall
@@ -95,7 +104,8 @@ struct MAC4Workspace
 end
 
 function workspace(d::MAC4, pb::Problem, ts::TimeScheme)
-    N, h, o = d.grid.N, d.grid.h, d.ops
+    g = grid(d, pb)
+    N, h, o = g.Nx, g.dx, d.ops
     G1 = line_matrix(o.gCF, N, N - 1, 1, N)                    # interior faces <- cells
     D1 = line_matrix(o.dFC, N + 1, N, 2, N - 1)                # cells <- interior faces
     pd = Diag1D(D1 * G1 ./ h^2)
@@ -111,7 +121,7 @@ function workspace(d::MAC4, pb::Problem, ts::TimeScheme)
 end
 
 function apply_bc!(d::MAC4, st::Fields, pb::Problem, t)
-    U, V, N = st.U, st.V, d.grid.N
+    U, V, N = st.U, st.V, d.grid.Nx
     ulid = lid_speed(pb, t)
     @inbounds for j in 1:N+2
         U[1, j] = 0.0;  U[N+1, j] = 0.0         # wall faces x = 0, 1
@@ -130,7 +140,7 @@ end
 
 # D = div(u) at the cell centres; the wall faces of U and V must be zero.
 function divergence4!(D, U, V, d::MAC4)
-    N, h, op = d.grid.N, d.grid.h, d.ops.dFC
+    N, h, op = d.grid.Nx, d.grid.dx, d.ops.dFC
     @inbounds for j in 1:N, i in 1:N
         D[i, j] = (apply_at(op, m -> U[m, j+1], i, N, N + 1) + apply_at(op, m -> V[i+1, m], j, N, N + 1)) / h
     end
@@ -139,7 +149,7 @@ end
 
 # U += c dp/dx, V += c dp/dy on the interior faces.
 function add_gradient4!(U, V, P, d::MAC4, c)
-    N, h, op = d.grid.N, d.grid.h, d.ops.gCF
+    N, h, op = d.grid.Nx, d.grid.dx, d.ops.gCF
     @inbounds for j in 2:N+1, i in 2:N
         U[i, j] += c * apply_at(op, m -> P[m, j-1], i - 1, N - 1, N) / h
     end
@@ -150,7 +160,7 @@ function add_gradient4!(U, V, P, d::MAC4, c)
 end
 
 function lap4_u!(L, U, d::MAC4)
-    N, h, o = d.grid.N, d.grid.h, d.ops
+    N, h, o = d.grid.Nx, d.grid.dx, d.ops
     @inbounds for j in 2:N+1, i in 2:N
         L[i, j] = (apply_at(o.lapF, m -> U[m, j], i - 1, N - 1, N + 1) +
                    apply_at(o.lapC, m -> U[i, m], j - 1, N, N + 2)) / h^2
@@ -159,7 +169,7 @@ function lap4_u!(L, U, d::MAC4)
 end
 
 function lap4_v!(L, V, d::MAC4)
-    N, h, o = d.grid.N, d.grid.h, d.ops
+    N, h, o = d.grid.Nx, d.grid.dx, d.ops
     @inbounds for j in 2:N, i in 2:N+1
         L[i, j] = (apply_at(o.lapC, m -> V[m, j], i - 1, N, N + 2) +
                    apply_at(o.lapF, m -> V[i, m], j - 1, N - 1, N + 1)) / h^2
@@ -171,7 +181,7 @@ end
 # at the corners from fourth-order interpolation, then fourth-order differences. The fluxes through
 # the walls vanish, and the wall nodes of the closures carry them as zeros.
 function convection4!(Cu, Cv, U, V, d::MAC4, ws::MAC4Workspace)
-    N, h, o = d.grid.N, d.grid.h, d.ops
+    N, h, o = d.grid.Nx, d.grid.dx, d.ops
     Fxx, Fyy, Fc = ws.Fxx, ws.Fyy, ws.Fc
     @inbounds for k in 1:N, c in 1:N                 # cell c along the line k
         a = apply_at(o.iFC, m -> U[m, k+1], c, N, N + 1)
@@ -262,7 +272,7 @@ end
 # (I - c L) u = r with the wall values at t: u = r + δ with (I - c L₀) δ = c L(r), where L₀ is L
 # with zero wall values.
 function implicit_viscous!(d::MAC4, ws::MAC4Workspace, st::Fields, c, pb::Problem, t)
-    N = d.grid.N
+    N = d.grid.Nx
     apply_bc!(d, st, pb, t)
     lap4_u!(ws.Lu, st.U, d)
     lap4_v!(ws.Lv, st.V, d)
@@ -275,7 +285,7 @@ function implicit_viscous!(d::MAC4, ws::MAC4Workspace, st::Fields, c, pb::Proble
 end
 
 function max_divergence(d::MAC4, ws, st::Fields)
-    D = zeros(d.grid.N, d.grid.N)
+    D = zeros(d.grid.Nx, d.grid.Nx)
     divergence4!(D, st.U, st.V, d)
     return maximum(abs, D)
 end
@@ -287,6 +297,6 @@ end
 # up to 1.7-3 times (studies/rk3_stability.jl, N = 64).
 function stable_dt(d::MAC4, pb::Problem, ts::TimeScheme)
     U, nu = velocity_scale(pb), viscosity(pb)
-    return MAC4_DT_FACTOR * stable_dt(d.grid, Params(U / nu, U, nu), ts, Central())
+    return MAC4_DT_FACTOR * stable_dt(grid(d, pb), Params(U / nu, U, nu), ts, Central())
 end
 const MAC4_DT_FACTOR = 0.6

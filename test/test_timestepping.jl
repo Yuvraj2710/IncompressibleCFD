@@ -24,11 +24,32 @@ end
     @test all(IncompressibleCFD.RK3_α .≈ (IncompressibleCFD.RK3_γ .+ IncompressibleCFD.RK3_ρ) ./ 2)
     @test sum(2 .* IncompressibleCFD.RK3_α) ≈ 1
     g, p = Grid(64), IncompressibleCFD.Params(Re = 100.0)      # RK3's viscous limit binds here
-    @test IncompressibleCFD.stable_dt(g, p, RK3(), Central()) ≈ 0.7 * 2.51 * g.h^2 / (8p.nu)
-    @test IncompressibleCFD.stable_dt(g, p, RK3(), VanLeer()) ≈ 0.4 * 2.51 * g.h^2 / (8p.nu)
-    @test IncompressibleCFD.stable_dt(g, p, RK3CN(), Central()) ≈ 1.5 * sqrt(3) * g.h / 2
-    @test IncompressibleCFD.stable_dt(g, p, RK3CN(), VanLeer()) ≈ 0.8 * sqrt(3) * g.h / 2
+    @test IncompressibleCFD.stable_dt(g, p, RK3(), Central()) ≈ 0.7 * 2.51 * g.dx^2 / (8p.nu)
+    @test IncompressibleCFD.stable_dt(g, p, RK3(), VanLeer()) ≈ 0.4 * 2.51 * g.dx^2 / (8p.nu)
+    @test IncompressibleCFD.stable_dt(g, p, RK3CN(), Central()) ≈ 1.5 * sqrt(3) * g.dx / 2
+    @test IncompressibleCFD.stable_dt(g, p, RK3CN(), VanLeer()) ≈ 0.8 * sqrt(3) * g.dx / 2
     @test IncompressibleCFD.stable_dt(g, p, AB2(), VanLeer(); safety = 0.3) == IncompressibleCFD.stable_dt(g, p, AB2(); safety = 0.3)
+end
+
+# On cells of Δx ≠ Δy the limits use h_c = 2 / (1/Δx + 1/Δy) and h_ν² = 2 / (1/Δx² + 1/Δy²).
+@testset "default steps on cells of Δx ≠ Δy" begin
+    g = Grid(16, 8)                                               # Δx = 1/16, Δy = 1/8
+    @test IncompressibleCFD.hconv(g) ≈ 1 / 12
+    @test IncompressibleCFD.hvisc2(g) ≈ 1 / 160
+    p, q = IncompressibleCFD.Params(Re = 100.0), IncompressibleCFD.Params(Re = 10.0)
+    @test IncompressibleCFD.stable_dt(g, p, RK3CN(), Central()) ≈ 1.5 * sqrt(3) / 24          # convective limit
+    @test IncompressibleCFD.stable_dt(g, q, RK3(), Central()) ≈ 0.7 * 2.51 / (160 * 8 * 0.1)   # viscous limits
+    @test IncompressibleCFD.stable_dt(g, q, AB2()) ≈ 0.5 / (160 * 8 * 0.1)
+    @test IncompressibleCFD.stable_dt(g, q, Euler()) ≈ 0.5 / (160 * 4 * 0.1)
+    @test IncompressibleCFD.stable_dt(g, IncompressibleCFD.Params(Re = 1000.0), RK3(), Central()) ≈ 0.7 * sqrt(3) / 24
+    g2 = Grid(8, 8, 2.0, 1.0)                                      # N x N cells on a 2:1 domain: 1/4 by 1/8
+    @test IncompressibleCFD.hconv(g2) ≈ 1 / 6 && IncompressibleCFD.hvisc2(g2) ≈ 1 / 40
+    for ts in (Euler(), AB2(), RK3(), RK3CN())                     # the same with Δx and Δy exchanged
+        @test IncompressibleCFD.stable_dt(g, q, ts, Central()) == IncompressibleCFD.stable_dt(Grid(8, 16), q, ts, Central())
+    end
+    # Square cells keep the square-grid lengths exactly, so the default steps do not change by a
+    # bit; the general formula for h_ν² differs from Δx² in the last bit for some N.
+    @test all(N -> IncompressibleCFD.hconv(Grid(N)) === 1 / N && IncompressibleCFD.hvisc2(Grid(N)) === (1 / N)^2, 2:2:400)
 end
 
 @testset "RK3 runs stably at its default step" begin

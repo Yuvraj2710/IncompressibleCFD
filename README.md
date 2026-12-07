@@ -4,8 +4,9 @@ A Julia framework for 2D incompressible flow, growing from a lid-driven cavity s
 collection of flow models (heat transfer, turbulence, multiphase) that each ship with
 verification and validation. So far it solves the **lid-driven cavity**, validated against
 Ghia, Ghia & Shin (1982) at Re = 100 and the spectral benchmark of Botella & Peyret (1998) at
-Re = 1000, and verified against a manufactured solution at second and fourth order. Problems,
-spatial discretizations and time schemes are separate modules behind a small interface, so a new
+Re = 1000, and verified against a manufactured solution at second and fourth order in the unit
+square, and at second order on 2:1 rectangles in both orientations. Problems, spatial
+discretizations and time schemes are separate modules behind a small interface, so a new
 discretization (a DGSEM, say) plugs into the existing time schemes and verification
 ([Architecture](#architecture)). [ROADMAP.md](ROADMAP.md) sets out what comes next, step by step:
 general domains and boundary conditions, heat transfer, k-ε and other turbulence models,
@@ -19,6 +20,7 @@ The scheme is a **projection (fractional-step) method** on a **staggered MAC gri
 - selectable convection: 2nd-order **central**, a central/upwind **blend**, or flux-limited **TVD** schemes (`VanLeer`, `Koren`, `Minmod`, `Superbee`, `MC`) that stay bounded at high Reynolds number
 - a **fourth-order** discretization of the same grid (`MAC4`): fourth-order differences and interpolations inside, one-sided closures at the walls that need no pressure boundary condition, and the resulting non-symmetric pressure and viscous systems inverted exactly by **fast diagonalization** (both are separable, with nearly normal 1D factors)
 - runs to **steady state** (iterate until the velocity residual drops below `tol`) or as a **transient** to `tend` with a smooth lid ramp-up
+- **rectangular domains**: a problem is posed on `Lx × Ly`, and `MAC2(Nx, Ny)` covers it with `Nx × Ny` cells, which need not be square
 
 ## Quick start
 
@@ -41,7 +43,13 @@ general entry point, which takes a problem, a discretization and a time scheme:
 s = simulate(LidDrivenCavity(Re = 1000.0), MAC2(128; scheme = VanLeer()), RK3CN(); tol = 1e-5)
 f = simulate(LidDrivenCavity(Re = 100.0), MAC4(64), RK3CN())   # fourth order in space
 r = mms_convergence(n -> MAC2(n), (16, 32, 64))   # errors and observed orders against the exact solution
+d = simulate(LidDrivenCavity(Re = 100.0, Ly = 2.0), MAC2(32, 64), RK3CN())   # a cavity twice as deep as wide
 ```
+
+The problem sets the domain, `[0, Lx] × [0, Ly]` (the unit square by default), and the
+discretization its resolution: `MAC2(Nx, Ny)` has `Nx × Ny` cells of `Lx/Nx` by `Ly/Ny`, and
+`MAC2(N)` is `MAC2(N, N)`. `solve_cavity` takes `Nx`, `Ny`, `Lx` and `Ly` as well. MAC4 and the
+DGSEM cover the unit square only and refuse other domains.
 
 ## Examples
 
@@ -114,14 +122,43 @@ RK3 3.01, RK3-CN 2.01). An independent check: the slowest decay rate of the disc
 operator, 52.3447 for the unit square (the buckling eigenvalue of a clamped square plate), comes
 out as 52.3342 and 52.3439 at N = 16 and 32, against 51.62 and 52.16 with MAC2.
 
+**Rectangles (MAC2).** On `[0, Lx] × [0, Ly]` the manufactured solution is stretched to fit:
+ψ = A S(x/Lx) S(y/Ly), the pressure likewise, and the forcing with them. On 2:1 rectangles in both
+orientations, with square cells (n per unit length) and with cells of aspect ratio 2 (n × n),
+MAC2 converges at second order (steady, Re = 10; errors at n = 128, orders from n = 64):
+
+| Domain | Cells | max velocity error | order | max pressure error | order |
+|---|---|---|---|---|---|
+| 2 × 1 | 256 × 128, square | 7.16e-4 | 2.00 | 1.09e-3 | 1.99 |
+| 2 × 1 | 128 × 128, 2:1 | 7.27e-4 | 2.00 | 1.63e-3 | 2.00 |
+| 1 × 2 | 128 × 256, square | 7.10e-4 | 2.00 | 1.11e-3 | 1.99 |
+| 1 × 2 | 128 × 128, 1:2 | 7.27e-4 | 2.00 | 1.63e-3 | 2.00 |
+
+The generic solution converges at the same rates (orders 1.99–2.00). An independent check: the
+slowest Stokes decay rate of the 2:1 rectangle, 38.7228 by the Rayleigh–Ritz method (which gives
+52.3447 for the unit square), comes out as 38.2248 and 38.5005 on 32 × 16 and 48 × 24 cells and as
+38.5929 on 32 × 32, converging at second order. With the walls at rest, exchanging x and y maps
+every operator, and whole runs, on `Lx × Ly` to their transposes on `Ly × Lx`, to rounding. On
+square grids the generalized kernels repeat the earlier arithmetic bit for bit, so every result
+above is unchanged.
+
+On a 2:1 rectangle the steady manufactured flows are stable only at moderate Re: the default one
+loses linear stability at Re ≈ 40 in either orientation and the generic one at Re ≈ 17 on 2 × 1
+(≈ 19 on 1 × 2), while on the unit square both are stable up to Re = 400 at least. Above the threshold a steady run can settle on another steady
+state, with its residual below `tol` and no warning: the generic solution at Re = 20 ends with a
+velocity error of 2.5 on 32 × 16 cells, against 0.22 at Re = 10. (The default solution's
+symmetric start keeps the unstable mode at rounding level for a while, so unperturbed runs of it
+often settle on it up to about Re = 70 anyway.) Hence Re = 10 here.
+
 The studies behind these numbers run from the `studies` environment:
 
 ```bash
 julia --project=studies -e 'using Pkg; Pkg.instantiate()'   # once
-julia --project=studies studies/mms.jl                # manufactured-solution orders in space and time, MAC2 and MAC4
+julia --project=studies studies/mms.jl                # manufactured-solution orders in space and time, MAC2 (also on rectangles) and MAC4
 julia --project=studies studies/temporal_order.jl     # temporal order on the cavity (Euler, AB2, RK3, RK3-CN)
 julia --project=studies studies/convergence.jl        # spatial self-convergence on the cavity (~2nd order)
-julia --project=studies studies/stokes_eigenvalue.jl  # slowest Stokes decay rate, MAC2 and MAC4 vs 52.3447
+julia --project=studies studies/stokes_eigenvalue.jl  # slowest Stokes decay rate, MAC2 and MAC4 vs 52.3447, and on a 2:1 rectangle
+julia --project=studies studies/mms_stability.jl      # Re at which the steady manufactured flow loses stability, square and 2:1
 ```
 
 ## Performance
@@ -170,7 +207,7 @@ The code separates what is solved, how space is discretized, and how time advanc
 | Role | Abstract type | Available | Where |
 |---|---|---|---|
 | Problem | `Problem` | `LidDrivenCavity`, `ManufacturedSolution` | [src/problems.jl](src/problems.jl) |
-| Spatial discretization | `Discretization` | `MAC2`: second-order staggered finite volumes; `MAC4`: fourth-order staggered finite differences | [src/mac/](src/mac/) |
+| Spatial discretization | `Discretization` | `MAC2`: second-order staggered finite volumes, any rectangle; `MAC4`: fourth-order staggered finite differences, unit square | [src/mac/](src/mac/) |
 | Time scheme | `TimeScheme` | `Euler`, `AB2`, `RK3`, `RK3CN` | [src/timestepping.jl](src/timestepping.jl) |
 
 `simulate(problem, discretization, timescheme; tol, maxit, dt, tend)` runs any combination. The
@@ -202,8 +239,15 @@ Conventions a discretization must respect:
 - A steady run stops when the change of the first velocity component per unit time falls below
   `tol`, and never before the problem's `ramp_time`.
 - A new problem subtypes `Problem` and defines `viscosity(pb)`, `velocity_scale(pb)` (used for the
-  default step) and `lid_speed(pb, t)`, plus, if it has them, `forcing` / `has_forcing`,
-  `initial_velocity` / `has_initial_velocity` and `exact_solution` / `has_exact_solution`.
+  default step) and `lid_speed(pb, t)`, plus, if it has them, `domain` (`(Lx, Ly)`, when not the
+  unit square), `forcing` / `has_forcing`, `initial_velocity` / `has_initial_velocity` and
+  `exact_solution` / `has_exact_solution`. Outside the package, extend them by their qualified
+  names, as in `IncompressibleCFD.domain(pb::MyProblem) = (2.0, 1.0)`: an unqualified definition
+  creates a new function that the solver never calls, and for the optional methods nothing would
+  complain (the run would use the unit square, or no forcing).
+- The problem owns the domain and the discretization the resolution. A discretization that covers
+  more than the unit square says so with `supports_domain` (MAC2: any rectangle); for the others
+  `simulate` refuses any other domain instead of solving on the unit square.
 
 ## Adding a discretization (e.g. DGSEM)
 
@@ -238,8 +282,8 @@ it shares MAC2's state layout but has its own operators and solvers.
 
 3. Implement the interface. A missing method fails with an error naming it. Only `d` needs a
    type (as in `IncompressibleCFD.convection!(C, d::MyScheme, ws, st, pb, t)`); the other
-   arguments may be left untyped. The problem data comes from `lid_speed(pb, t)`, `viscosity(pb)`,
-   `velocity_scale(pb)`, `forcing(pb, x, y, t)`, `initial_velocity(pb, x, y)` and
+   arguments may be left untyped. The problem data comes from `domain(pb)`, `lid_speed(pb, t)`,
+   `viscosity(pb)`, `velocity_scale(pb)`, `forcing(pb, x, y, t)`, `initial_velocity(pb, x, y)` and
    `exact_solution(pb, x, y, t)`. Code included from `src/IncompressibleCFD.jl` sees all these
    names directly; code outside the package (a prototype script, say) writes them as
    `IncompressibleCFD.name`, which is also how the snippet above extends `velocity` and `pressure`.
@@ -257,9 +301,10 @@ it shares MAC2's state layout but has its own operators and solvers.
    | `update_pressure!(d, ws, st, nu_cn)` | p += φ − (nu_cn/2)∇·u* | pointwise | done: pointwise, as velocity and pressure share the nodes |
    | `implicit_viscous!(d, ws, st, c, pb, t)` | u ← (I − cL)⁻¹u, boundary data at `t`; RK3CN uses three values of c per step | direct sine-transform solve | to write: SIPG Helmholtz solve with preconditioned CG, one preconditioner per c |
    | `stable_dt(d, pb, ts)` | default step for the time scheme | CFL and viscous limits, measured safety factors | done as an estimate, h/(p+1)² and h²/(p+1)⁴ scalings: tune the factors |
-   | `centerlines(d, st)` | u along x = 0.5 and v along y = 0.5, at increasing points strictly inside (0, 1) | face values | done: traces averaged on element faces or interpolated, wall nodes left out |
+   | `centerlines(d, st)` | u along x = Lx/2 and v along y = Ly/2, at increasing points strictly inside the domain | face values | done: traces averaged on element faces or interpolated, wall nodes left out |
    | `max_divergence(d, ws, st)` | largest discrete divergence | per cell | to write: per element, including normal-velocity jumps |
    | `velocity_error`, `pressure_error` | max error against `exact_solution` | faces and cell centres | done: at the nodes, quadrature-weighted pressure mean |
+   | `supports_domain(d, Lx, Ly)` | optional: true for the domains `[0, Lx] × [0, Ly]` it handles; without it, the unit square only | any rectangle: the grid is built from `domain(pb)` | the default, unit square (the mesh would scale with `domain(pb)`) |
 
 4. Verify it with the same calls used for MAC2, and add them to `test/` the way
    [test/test_interface.jl](test/test_interface.jl) does (for the DGSEM,
@@ -296,12 +341,12 @@ Useful references: Kopriva, *Implementing Spectral Methods for Partial Different
 |------|------|
 | [src/IncompressibleCFD.jl](src/IncompressibleCFD.jl) | module: includes and exports |
 | [src/interface.jl](src/interface.jl) | `Problem` / `Discretization` / `TimeScheme` and the interface contract |
-| [src/problems.jl](src/problems.jl) | `LidDrivenCavity`, `ManufacturedSolution` |
+| [src/problems.jl](src/problems.jl) | `LidDrivenCavity`, `ManufacturedSolution`, the problem contract (domain, data) |
 | [src/timestepping.jl](src/timestepping.jl) | `Euler` / `AB2` / `RK3` / `RK3CN`, written against the interface |
 | [src/driver.jl](src/driver.jl) | `simulate`, `solve_cavity` |
 | [src/verification.jl](src/verification.jl) | `mms_convergence`, `mms_temporal_order` |
 | [src/mac/mac2.jl](src/mac/mac2.jl) | `MAC2`: the interface on the staggered grid, and the methods it shares with `MAC4` |
-| [src/mac/grid.jl](src/mac/grid.jl) | MAC grid, `Grid` / `Params` / `Fields` |
+| [src/mac/grid.jl](src/mac/grid.jl) | MAC grid on a rectangle (`Grid`), `Params`, `Fields` (the state and its grid) |
 | [src/mac/boundary.jl](src/mac/boundary.jl) | no-slip walls and moving lid via ghost cells |
 | [src/mac/convection.jl](src/mac/convection.jl) | convective fluxes (central / blend / TVD limiters) |
 | [src/mac/diffusion.jl](src/mac/diffusion.jl) | viscous Laplacian |
@@ -336,7 +381,10 @@ julia --project=test test/runtests.jl
 Unit tests cover the pressure solves (CG and DCT), the Helmholtz solve, convection schemes and
 limiters, time-stepping coefficients and temporal order, full cavity solves, the interface
 (`simulate` against `solve_cavity`, method ambiguities, manufactured-solution orders in space and
-time), MAC4 (stencil weights, exactness of its operators up to the walls, its direct solves and
+time), rectangles (MAC2's solvers inverting its operators with Δx ≠ Δy, every operator and whole
+runs commuting with the exchange of x and y, second order on 2:1 rectangles in both orientations,
+diagnostics reading every face and cell, default steps following the cells, other discretizations
+refusing other domains), MAC4 (stencil weights, exactness of its operators up to the walls, its direct solves and
 divergence-free projection, fourth-order convergence, temporal orders with time-dependent forcing
 and with a ramped lid), and the DGSEM skeleton's basis and plumbing, with its order checks waiting
 for the operators. The suite then runs every example's check, `examples/<case>/test.jl`: for the
