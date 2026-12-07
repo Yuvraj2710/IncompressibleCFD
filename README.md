@@ -164,12 +164,13 @@ julia --project=studies studies/mms_stability.jl      # Re at which the steady m
 ## Performance
 
 The pressure solve is a direct cosine transform, so the cost of a run is set by how many steps
-it takes. Each scheme has a default step (`stable_dt`). RK3-CN takes the viscous terms implicitly
-and its step is limited by the CFL condition alone, with safety factors measured on the cavity;
-one of its steps costs five (van Leer) to seven (central) AB2 steps. AB2's default is half its
-viscous limit h²/8ν at low Re, close to where it really goes unstable, but at Re = 1000 it is a
-conservative `dt = 5e-4`, at least 6 times (N = 128) to 48 times (N = 32) below the limit
-measured with van Leer. Wall time to a steady state at the default steps:
+it takes. Each scheme has a default step (`stable_dt`); where it is not positive and finite, as
+for RK3-CN when the velocity scale is zero, `simulate` asks for `dt`. RK3-CN takes the viscous
+terms implicitly and its step is limited by the CFL condition alone, with safety factors measured
+on the cavity; one of its steps costs five (van Leer) to seven (central) AB2 steps. AB2's default
+is half its viscous limit h²/8ν at low Re, close to where it really goes unstable, but at
+Re = 1000 it is a conservative `dt = 5e-4`, at least 6 times (N = 128) to 48 times (N = 32) below
+the limit measured with van Leer. Wall time to a steady state at the default steps:
 
 | Case | AB2 | RK3 | RK3-CN |
 |---|---|---|---|

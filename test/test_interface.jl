@@ -58,6 +58,29 @@ end
     @test_throws ArgumentError solve_cavity(N = 16, Re = 100.0, tend = 0.0)
 end
 
+@testset "simulate refuses a time step that is not positive and finite" begin
+    # A zero velocity scale makes RK3CN's default step Inf, and a cavity whose lid is at rest also
+    # has ν = |ulid| / Re = 0, which makes AB2's NaN.
+    mms0, rest = ManufacturedSolution(A = 0.0, transient = true), LidDrivenCavity(ulid = 0.0)
+    @test errmsg(() -> simulate(mms0, MAC2(8), RK3CN(); tend = 0.1)) ==
+          "the default time step of RK3CN on MAC2 is Inf for this problem (velocity scale 0.0, viscosity 0.01); pass dt explicitly"
+    @test occursin("default time step of AB2 on MAC2 is NaN", errmsg(() -> simulate(rest, MAC2(8), AB2())))
+    @test occursin("default time step of RK3CN on MAC4 is Inf", errmsg(() -> simulate(rest, MAC4(8), RK3CN())))
+    @test occursin("default time step of RK3CN on DGSEM is Inf", errmsg(() -> simulate(rest, DGSEM(2, 2), RK3CN())))
+    @test occursin("default time step of AB2 on MAC2 is 0.0", errmsg(() -> simulate(LidDrivenCavity(Re = 0.0), MAC2(8), AB2())))
+    for dt in (0.0, -0.0, -1e-3, Inf, -Inf, NaN)
+        @test_throws ArgumentError simulate(LidDrivenCavity(), MAC2(8); dt)
+    end
+    for tend in (Inf, NaN)
+        @test_throws ArgumentError simulate(LidDrivenCavity(), MAC2(8); tend)
+    end
+    # with an explicit step both run
+    s = simulate(mms0, MAC2(8), RK3CN(); dt = 0.01, tend = 0.1)
+    @test s.t ≈ 0.1 && s.iters == 10
+    s = simulate(rest, MAC2(8), AB2(); dt = 0.01)
+    @test s.iters == 1 && s.residual == 0 && iszero(s.state.U)
+end
+
 @testset "a second discretization written as the README describes" begin
     @test isempty(Test.detect_ambiguities(IncompressibleCFD, Main))
     a = simulate(LidDrivenCavity(Re = 100.0), MAC2(16), RK3CN(); tol = 1e-6)

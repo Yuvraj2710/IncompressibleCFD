@@ -10,9 +10,9 @@ function simulate(pb::Problem, d::Discretization, ts::TimeScheme = AB2();
               "the time schemes update them in place")
     ws = workspace(d, pb, ts)
     tw = TimeWorkspace(velocity(st))
-    dt_ = dt === nothing ? stable_dt(d, pb, ts) : float(dt)
+    dt_ = time_step(d, pb, ts, dt)
     if tend !== nothing                  # end exactly at tend: shrink dt to a whole number of steps
-        tend > 0 || throw(ArgumentError("tend must be positive"))
+        isfinite(tend) && tend > 0 || throw(ArgumentError("tend must be positive and finite; got $tend"))
         n = tend / dt_
         if n < 0.5 || abs(n - round(n)) > 1e-9 * n
             dt_ = tend / ceil(Int, n)
@@ -21,6 +21,22 @@ function simulate(pb::Problem, d::Discretization, ts::TimeScheme = AB2();
     it, t, res = run!(st, tw, ws, d, pb, ts, dt_, tol, maxit, tend, verbose)
     return (; centerlines(d, st)..., iters = it, residual = res, dt = dt_, t = t,
               divmax = max_divergence(d, ws, st), discretization = d, state = st)
+end
+
+# dt if given, else the time scheme's default on this discretization; either must be positive and
+# finite. A zero velocity scale makes some defaults Inf, and NaN when the viscosity is zero too (a
+# cavity whose lid is at rest has ν = |ulid| / Re = 0).
+function time_step(d, pb, ts, dt)
+    if dt !== nothing
+        dt_ = float(dt)
+        isfinite(dt_) && dt_ > 0 || throw(ArgumentError("dt must be positive and finite; got $dt"))
+        return dt_
+    end
+    dt_ = stable_dt(d, pb, ts)
+    isfinite(dt_) && dt_ > 0 ||
+        error("the default time step of $(nameof(typeof(ts))) on $(nameof(typeof(d))) is $dt_ for this problem ",
+              "(velocity scale $(velocity_scale(pb)), viscosity $(viscosity(pb))); pass dt explicitly")
+    return dt_
 end
 
 # The time loop, behind a function barrier so it compiles for the concrete workspace type.
