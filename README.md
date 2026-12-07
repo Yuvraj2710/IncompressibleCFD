@@ -1,5 +1,8 @@
 # IncompressibleCFD.jl
 
+[![CI](https://github.com/Yuvraj2710/IncompressibleCFD/actions/workflows/CI.yml/badge.svg?branch=master)](https://github.com/Yuvraj2710/IncompressibleCFD/actions/workflows/CI.yml)
+[![codecov](https://codecov.io/gh/Yuvraj2710/IncompressibleCFD/graph/badge.svg)](https://codecov.io/gh/Yuvraj2710/IncompressibleCFD)
+
 A Julia framework for 2D incompressible flow, growing from a lid-driven cavity solver into a
 collection of flow models (heat transfer, turbulence, multiphase) that each ship with
 verification and validation. So far it solves the **lid-driven cavity**, validated against
