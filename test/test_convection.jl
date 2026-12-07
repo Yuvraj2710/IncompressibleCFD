@@ -68,7 +68,7 @@ end
     g = Grid(N)
     U = [sin(1.3i + 0.7j) + 0.3cos(2.1i * j / N) for i in 1:N+1, j in 1:N+2]      # no symmetry
     V = [cos(0.9i - 1.1j) + 0.2sin(1.7i + 0.4j^2 / N) for i in 1:N+2, j in 1:N+1]
-    IncompressibleCFD.apply_bc!(U, V, g, 0.0)
+    IncompressibleCFD.apply_bc!(U, V, g, walls(), 0.0)
     for s in (Central(), Blend(0.5), VanLeer(), Koren(), Minmod(), Superbee(), MC())
         Cu, Cv = zero(U), zero(V)
         IncompressibleCFD.convection!(Cu, Cv, U, V, g, s)

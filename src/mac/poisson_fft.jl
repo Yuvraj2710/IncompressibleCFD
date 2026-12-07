@@ -9,9 +9,6 @@ struct FFTSolver{F}
     D::Matrix{Float64}          # div(u*)
 end
 
-const _NOSLIP_BCS = (south = NoSlip(), east = NoSlip(), north = NoSlip(), west = NoSlip())
-FFTSolver(g::Grid) = FFTSolver(g, _NOSLIP_BCS)
-
 function FFTSolver(g::Grid, bcs)
     px = FFTLine(g.Nx, g.dx, :cell, pressure_end(bcs.west), pressure_end(bcs.east))
     py = FFTLine(g.Ny, g.dy, :cell, pressure_end(bcs.south), pressure_end(bcs.north))

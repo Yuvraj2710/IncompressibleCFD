@@ -26,8 +26,6 @@ function face_range(n, left, right)
     return start:stop
 end
 
-Helmholtz(g::Grid) = Helmholtz(g, _NOSLIP_BCS)
-
 function Helmholtz(g::Grid, bcs)
     Nx, Ny, dx, dy = g.Nx, g.Ny, g.dx, g.dy
     ux_left, ux_right = normal_end(bcs.west), normal_end(bcs.east)
@@ -57,11 +55,6 @@ function helmholtz!(U, V, hz::Helmholtz, g::Grid, c, bcs::NamedTuple, t)
     extract_and_solve_u!(U, hz, g, c, bcs, t)
     extract_and_solve_v!(V, hz, g, c, bcs, t)
     return nothing
-end
-
-function helmholtz!(U, V, hz::Helmholtz, g::Grid, c, ulid::Real)
-    bcs = (south = NoSlip(), east = NoSlip(), north = NoSlip(ulid), west = NoSlip())
-    helmholtz!(U, V, hz, g, c, bcs, 0.0)
 end
 
 function extract_and_solve_u!(U, hz, g, c, bcs, t)

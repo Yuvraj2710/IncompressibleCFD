@@ -15,6 +15,9 @@ CountingTestSet(desc; kw...) = CountingTestSet(Test.DefaultTestSet(desc; kw...),
 Test.record(ts::CountingTestSet, t) = (ts.count += 1; Test.record(ts.inner, t))
 Test.finish(ts::CountingTestSet) = Test.finish(ts.inner)
 
+# The cavity's walls with the north one sliding at ulid, for the MAC2 kernels.
+walls(ulid = 0.0) = (south = NoSlip(), east = NoSlip(), north = NoSlip(ulid), west = NoSlip())
+
 @testset "IncompressibleCFD" begin
     include("test_pressure.jl")
     include("test_solvers.jl")

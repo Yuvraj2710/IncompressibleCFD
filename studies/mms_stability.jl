@@ -14,8 +14,9 @@ function stability_matrices(Nx, Ny, Lx, Ly; generic = false)
     pb = ManufacturedSolution(Re = 1.0, Lx = Lx, Ly = Ly, generic = generic)
     st = ICFD.initial_state(MAC2(Nx, Ny), pb)
     g, U, V = st.grid, st.U, st.V
-    ICFD.apply_bc!(U, V, g, 0.0)
-    ICFD.project!(U, V, zeros(Nx, Ny), ICFD.FFTSolver(g), g, 1.0, 0.0)
+    bcs = ICFD.boundary_conditions(pb)
+    ICFD.apply_bc!(U, V, g, bcs, 0.0)
+    ICFD.project!(U, V, zeros(Nx, Ny), ICFD.FFTSolver(g, bcs), g, 1.0, bcs, 0.0)
     iu = [CartesianIndex(i, j) for j in 2:Ny+1 for i in 2:Nx]       # interior faces
     iv = [CartesianIndex(i, j) for j in 2:Ny for i in 2:Nx+1]
     unknowns = [[(U, I) for I in iu]; [(V, I) for I in iv]]
@@ -29,13 +30,13 @@ function stability_matrices(Nx, Ny, Lx, Ly; generic = false)
         F = map((1e-3, -1e-3)) do ε
             U .= U0; V .= V0
             A[I] += ε
-            ICFD.apply_bc!(U, V, g, 0.0)
+            ICFD.apply_bc!(U, V, g, bcs, 0.0)
             ICFD.convection!(Cu, Cv, U, V, g, Central())
             -pack(Cu, Cv)
         end
         Jc[:, k] = (F[1] - F[2]) / 2e-3
         U .= 0; V .= 0; A[I] = 1.0
-        ICFD.apply_bc!(U, V, g, 0.0)
+        ICFD.apply_bc!(U, V, g, bcs, 0.0)
         ICFD.laplacian!(Lu, Lv, U, V, g)
         Jl[:, k] = pack(Lu, Lv)
         ICFD.divergence!(D, U, V, g)
