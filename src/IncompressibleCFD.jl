@@ -11,6 +11,7 @@ include("mac/boundary.jl")
 include("mac/convection.jl")
 include("mac/diffusion.jl")
 include("mac/pressure.jl")
+include("mac/solvers.jl")        # the solver layer: line solvers and fast diagonalization
 include("mac/poisson_fft.jl")
 include("mac/helmholtz.jl")
 include("mac/stepsize.jl")

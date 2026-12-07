@@ -45,14 +45,18 @@ merge.
   Rayleigh–Ritz value), and by exchanging x and y, which, with the walls at rest, maps every
   operator and whole runs to their transposes to rounding. MAC4 and the DGSEM keep the unit square
   (`supports_domain`).
+- Step 3, solver layer: [src/mac/solvers.jl](src/mac/solvers.jl). A line solver diagonalizes a 1D
+  operator once: `FFTLine` with the FFTW transform that matches where the unknowns sit (cell
+  centres or faces) and how each end closes (Neumann, Dirichlet, periodic), nine cases tabulated
+  in the file; `DenseLine` with a dense eigendecomposition, for any operator with real eigenvalues.
+  `FastDiag` combines two lines, fast or dense, into exact Poisson and Helmholtz solves (fast
+  diagonalization). MAC2's cosine and sine transforms and MAC4's dense solves now run on it, MAC2
+  bit for bit as before and MAC4 to rounding. Verified: each line reproduces its operator assembled
+  from the closures, and all 100 pairs of lines, in the four fast and dense mixes, invert L and
+  I − cL to rounding, singular pairs included.
 
 ## Phase 1: examples, domains, boundary conditions
 
-3. **Solver layer.** One per-direction 1D eigen-solver behind the pressure and Crank–Nicolson
-   solves: an FFTW transform chosen from each direction's pair of boundary conditions (table in
-   [Notes](#notes-for-implementers)), or a dense eigendecomposition for a stretched direction.
-   MAC4's fast diagonalization moves onto it. *Verify:* every boundary pair inverts its operator
-   to rounding.
 4. **Boundary conditions per side.** Moving no-slip wall on any side (time-dependent), free-slip,
    periodic, inflow profile, outflow. *Verify against exact solutions:* Couette flow; Poiseuille
    flow (periodic with a pressure gradient, and inflow/outflow); the Taylor–Green vortex (periodic,
@@ -148,28 +152,14 @@ merge.
 
 ## Notes for implementers
 
-**FFTW transforms for the solver layer** (step 3), each checked to rounding against the
-three-point second difference with its boundary closure. "Cell" unknowns sit at cell centres
-(pressure, and a velocity component tangential to the boundaries); "face" unknowns sit on the faces
-normal to the direction (the normal velocity). N = Neumann, D = Dirichlet; n cells; eigenvalues
-−(2 − 2 cos θ)/h².
-
-| Unknowns | Boundaries | Forward / inverse | θ |
-|---|---|---|---|
-| cell | N–N | REDFT10 / REDFT01 | πk/n, k = 0…n−1 (one zero mode) |
-| cell | D–D | RODFT10 / RODFT01 | π(k+1)/n |
-| cell | N–D | REDFT11 / REDFT11 | π(k+½)/n |
-| cell | D–N | RODFT11 / RODFT11 | π(k+½)/n |
-| face | D–D | RODFT00 / RODFT00 | π(k+1)/n, k = 0…n−2 |
-| face | D–N | RODFT01 / RODFT10 | π(k+½)/n |
-| face | N–D | REDFT01 / REDFT10 | π(k+½)/n |
-| face | N–N | REDFT00 / REDFT00 | πk/n, k = 0…n (one zero mode) |
-| either | periodic | R2HC / HC2R | 2πk/n (one zero mode) |
-
-FFTW's transforms are unnormalized: a forward–inverse pair multiplies by 2n (n for periodic).
-A Dirichlet pressure at an outlet removes the pressure null space. On a stretched grid MAC2's 1D
+**The solver layer** (step 3). The FFTW transform of each pair of boundary conditions is tabulated
+in [src/mac/solvers.jl](src/mac/solvers.jl): "cell" unknowns sit at cell centres (pressure, and a
+velocity component tangential to the boundaries), "face" unknowns on the faces normal to the
+direction (the normal velocity). For step 4, each side's condition picks, for the pressure and each
+velocity component along each direction, the cell or face line and its closure at that end. A
+Dirichlet pressure at an outlet removes the pressure null space. On a stretched grid MAC2's 1D
 operator is similar to a symmetric matrix, so its spectrum stays real (eigenvector condition
-number about 2 in a test) and the dense branch is safe.
+number about 2 in a test) and the dense branch (`DenseLine`) is safe.
 
 **Exact solutions and wall closures.** MAC2's ghost-cell no-slip walls shift the discrete
 Poiseuille profile by exactly G h²/(8ν), so Poiseuille flow tests second-order convergence, not

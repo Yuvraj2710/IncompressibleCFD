@@ -119,7 +119,7 @@ end
         b = similar(P0)
         IncompressibleCFD.neglap!(b, P0, g)
         Φ = zeros(Nx, Ny)
-        IncompressibleCFD.solve_fft!(Φ, b, IncompressibleCFD.FFTPoisson(g))
+        IncompressibleCFD.solve_poisson!(Φ, -b, IncompressibleCFD.FFTSolver(g).fd)     # lap = -neglap
         @test maximum(abs, Φ .- P0) < 1e-12
         ws = IncompressibleCFD.PressureWS(g)
         ws.b .= b
@@ -178,8 +178,8 @@ end
         IncompressibleCFD.neglap!(At, T(P), gt)
         @test same(At, T(A))
         Φ, Φt = zeros(Nx, Ny), zeros(Ny, Nx)
-        IncompressibleCFD.solve_fft!(Φ, P, IncompressibleCFD.FFTPoisson(g))
-        IncompressibleCFD.solve_fft!(Φt, T(P), IncompressibleCFD.FFTPoisson(gt))
+        IncompressibleCFD.solve_poisson!(Φ, P, IncompressibleCFD.FFTSolver(g).fd)
+        IncompressibleCFD.solve_poisson!(Φt, T(P), IncompressibleCFD.FFTSolver(gt).fd)
         @test same(Φt, T(Φ))
         W, X, Wt, Xt = copy(U), copy(V), copy(Ut), copy(Vt)
         IncompressibleCFD.helmholtz!(W, X, IncompressibleCFD.Helmholtz(g), g, 0.07, 0.0)

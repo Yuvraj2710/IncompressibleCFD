@@ -17,6 +17,7 @@ Test.finish(ts::CountingTestSet) = Test.finish(ts.inner)
 
 @testset "IncompressibleCFD" begin
     include("test_pressure.jl")
+    include("test_solvers.jl")
     include("test_convection.jl")
     include("test_timestepping.jl")
     include("test_cavity.jl")
