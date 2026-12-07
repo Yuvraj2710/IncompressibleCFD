@@ -25,17 +25,19 @@ MAC2(N::Int; kw...) = MAC2(N, N; kw...)
 grid(d::MAC2, pb::Problem) = Grid(d.Nx, d.Ny, domain(pb)...)
 supports_domain(::MAC2, Lx, Ly) = true
 
-struct MACWorkspace{S, H}
+struct MACWorkspace{S, H, BC}
     solver::S                   # FFTSolver or PressureWS; project! leaves div(u*) in solver.D
     hz::H                       # Helmholtz for implicit viscosity, otherwise nothing
     Φ::Matrix{Float64}          # pressure increment, kept between steps (CG warm-starts from it)
+    bcs::BC                     # boundary conditions from the problem
 end
 
 function workspace(d::MAC2, pb::Problem, ts::TimeScheme)
     g = grid(d, pb)
-    solver = d.psolver === :fft ? FFTSolver(g) : PressureWS(g)
-    hz = uses_implicit_viscous(ts) ? Helmholtz(g) : nothing
-    return MACWorkspace(solver, hz, zeros(g.Nx, g.Ny))
+    bcs = validate_bcs(boundary_conditions(pb))
+    solver = d.psolver === :fft ? FFTSolver(g, bcs) : PressureWS(g)
+    hz = uses_implicit_viscous(ts) ? Helmholtz(g, bcs) : nothing
+    return MACWorkspace(solver, hz, zeros(g.Nx, g.Ny), bcs)
 end
 
 velocity(f::Fields) = (f.U, f.V)
@@ -59,7 +61,7 @@ function initial_state(d::AbstractMAC, pb::Problem)
     return f
 end
 
-apply_bc!(d::MAC2, st::Fields, pb::Problem, t) = apply_bc!(st.U, st.V, st.grid, lid_speed(pb, t))
+apply_bc!(d::MAC2, st::Fields, pb::Problem, t) = apply_bc!(st.U, st.V, st.grid, boundary_conditions(pb), t)
 convection!(C::Tuple, d::MAC2, ws, st::Fields, pb::Problem, t) = convection!(C[1], C[2], st.U, st.V, st.grid, d.scheme)
 laplacian!(L::Tuple, d::MAC2, ws, st::Fields, pb::Problem, t) = laplacian!(L[1], L[2], st.U, st.V, st.grid)
 
@@ -78,7 +80,7 @@ end
 add_pressure_gradient!(d::MAC2, st::Fields, c) = add_pressure_gradient!(st.U, st.V, st.P, st.grid, c)
 
 function project!(d::MAC2, ws::MACWorkspace, st::Fields, dt, pb::Problem, t)
-    project!(st.U, st.V, ws.Φ, ws.solver, st.grid, dt, lid_speed(pb, t))
+    project!(st.U, st.V, ws.Φ, ws.solver, st.grid, dt, ws.bcs, t)
     return nothing
 end
 
@@ -92,7 +94,7 @@ function update_pressure!(d::MAC2, ws::MACWorkspace, st::Fields, nu_cn)
 end
 
 implicit_viscous!(d::MAC2, ws::MACWorkspace, st::Fields, c, pb::Problem, t) =
-    helmholtz!(st.U, st.V, ws.hz, st.grid, c, lid_speed(pb, t))
+    helmholtz!(st.U, st.V, ws.hz, st.grid, c, ws.bcs, t)
 
 function stable_dt(d::MAC2, pb::Problem, ts::TimeScheme)
     U, nu = velocity_scale(pb), viscosity(pb)

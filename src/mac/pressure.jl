@@ -72,11 +72,11 @@ function add_pressure_gradient!(U, V, P, g::Grid, c)
 end
 
 # Solve lap(Φ) = div(u*)/dt, then u = u* - dt*grad(Φ).
-function project!(U, V, Φ, ws::PressureWS, g::Grid, dt, ulid)
+function project!(U, V, Φ, ws::PressureWS, g::Grid, dt, bcs, t)
     divergence!(ws.D, U, V, g)
     ws.b .= .-ws.D ./ dt
     iters = cg!(Φ, ws, g)
     add_pressure_gradient!(U, V, Φ, g, -dt)
-    apply_bc!(U, V, g, ulid)
+    apply_bc!(U, V, g, bcs, t)
     return iters
 end
