@@ -1,11 +1,13 @@
 # Boundary conditions on the MAC2 grid. Each side sets the normal velocity on the wall face and the
 # tangential velocity's ghost cell; the type of condition determines what goes there.
 
+# The order of the sides shows only in the four corner ghosts, which no operator reads: with the x
+# sides first, the south and north ghosts at the corners see the wall faces' values.
 function apply_bc!(U::AbstractMatrix, V::AbstractMatrix, g::Grid, bcs::NamedTuple, t)
-    apply_south!(U, V, g, bcs.south, t)
-    apply_north!(U, V, g, bcs.north, t)
     apply_west!(U, V, g, bcs.west, t)
     apply_east!(U, V, g, bcs.east, t)
+    apply_south!(U, V, g, bcs.south, t)
+    apply_north!(U, V, g, bcs.north, t)
     return nothing
 end
 
