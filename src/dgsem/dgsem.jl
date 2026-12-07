@@ -39,9 +39,15 @@ field(d::DGSEM) = zeros(d.p + 1, d.p + 1, d.K, d.K)
 node_x(d::DGSEM, i, e) = (e - 1 + (d.ξ[i] + 1) / 2) * d.h           # coordinate of node i in element e
 nodexy(d::DGSEM, i, j, ex, ey) = (node_x(d, i, ex), node_x(d, j, ey))
 
-workspace(d::DGSEM, pb, ts) = DGWorkspace(field(d), field(d))
+# The mesh covers the unit square only (the default of supports_domain): the methods here that take
+# the problem refuse any other domain, as simulate does, and the operators rely on that check.
+function workspace(d::DGSEM, pb, ts)
+    check_domain(d, pb)
+    return DGWorkspace(field(d), field(d))
+end
 
 function initial_state(d::DGSEM, pb)
+    check_domain(d, pb)
     st = DGState(field(d), field(d), field(d))
     if has_initial_velocity(pb)
         for I in CartesianIndices(st.U)
@@ -52,6 +58,7 @@ function initial_state(d::DGSEM, pb)
 end
 
 function add_forcing!(F, d::DGSEM, ws, pb, t)
+    check_domain(d, pb)
     for I in CartesianIndices(F[1])
         fu, fv = forcing(pb, nodexy(d, Tuple(I)...)..., t)
         F[1][I] += fu
@@ -63,6 +70,7 @@ end
 # Rough estimates with the usual DG scalings, h / (p + 1)² for convection and h² / (p + 1)⁴ for
 # explicit viscosity; tune the factors with a stability sweep like studies/rk3_stability.jl.
 function stable_dt(d::DGSEM, pb, ts)
+    check_domain(d, pb)
     U, nu = velocity_scale(pb), viscosity(pb)
     dt = 0.5 * d.h / ((d.p + 1)^2 * U)
     uses_implicit_viscous(ts) || (dt = min(dt, 0.1 * d.h^2 / ((d.p + 1)^4 * nu)))
@@ -106,6 +114,7 @@ end
 
 function velocity_error(d::DGSEM, st::DGState, pb, t)
     check_exact(pb)
+    check_domain(d, pb)
     e = 0.0
     for I in CartesianIndices(st.U)
         u, v, _ = exact_solution(pb, nodexy(d, Tuple(I)...)..., t)
@@ -126,6 +135,7 @@ end
 
 function pressure_error(d::DGSEM, st::DGState, pb, t)
     check_exact(pb)
+    check_domain(d, pb)
     pex = similar(st.P)
     for I in CartesianIndices(pex)
         pex[I] = exact_solution(pb, nodexy(d, Tuple(I)...)..., t)[3]

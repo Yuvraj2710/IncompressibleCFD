@@ -106,6 +106,17 @@ end
     @test occursin("MAC4 does not support the domain 0.5 × 1.0", errmsg(() -> IncompressibleCFD.initial_state(MAC4(8), rect)))
     @test occursin("MAC4 does not support", errmsg(() -> IncompressibleCFD.workspace(MAC4(8), rect, RK3())))
     @test occursin("MAC4 does not support", errmsg(() -> IncompressibleCFD.stable_dt(MAC4(8), rect, RK3())))
+    # and so does the DGSEM, whose state does not record its domain
+    dg, sq, wide = DGSEM(2, 2), ManufacturedSolution(), ManufacturedSolution(Lx = 2.0)
+    dst, dws = IncompressibleCFD.initial_state(dg, sq), IncompressibleCFD.workspace(dg, sq, RK3())
+    for f in (() -> IncompressibleCFD.initial_state(dg, wide),
+              () -> IncompressibleCFD.workspace(dg, wide, RK3()),
+              () -> IncompressibleCFD.stable_dt(dg, wide, RK3()),
+              () -> IncompressibleCFD.add_forcing!(map(zero, IncompressibleCFD.velocity(dst)), dg, dws, wide, 0.0),
+              () -> IncompressibleCFD.velocity_error(dg, dst, wide, 0.0),
+              () -> IncompressibleCFD.pressure_error(dg, dst, wide, 0.0))
+        @test occursin("DGSEM does not support the domain 2.0 × 1.0", errmsg(f))
+    end
 end
 
 @testset "the manufactured forcing balances Navier–Stokes for the exact solution" begin
