@@ -18,6 +18,9 @@ Test.finish(ts::CountingTestSet) = Test.finish(ts.inner)
 # The cavity's walls with the north one sliding at ulid, for the MAC2 kernels.
 walls(ulid = 0.0) = (south = NoSlip(), east = NoSlip(), north = NoSlip(ulid), west = NoSlip())
 
+# Bytes allocated by f(args...) once compiled. The time loop must not allocate (interface.jl).
+allocs(f, args...) = (f(args...); @allocated f(args...))
+
 @testset "IncompressibleCFD" begin
     include("test_pressure.jl")
     include("test_solvers.jl")
