@@ -37,17 +37,21 @@ ramp_time(pb::LidDrivenCavity) = pb.tramp
 #   u = a sin(kx) cos(ky),  v = -a cos(kx) sin(ky),  p = (a²/4)(cos 2kx + cos 2ky),
 # with k = π/L and a = U0 exp(-2νk²t). Its convective term is a gradient, balanced by the pressure,
 # so it solves Navier–Stokes without forcing. On every wall the normal velocity and the shear of the
-# tangential one vanish, so it is exact under free-slip walls as in a periodic box. Re = U0 / (k ν).
-struct TaylorGreenVortex <: Problem
+# tangential one vanish, so it is exact under free-slip walls as in a periodic box: with
+# periodic = true it fills the periodic box [0, 2L]², four cells of it. Re = U0 / (k ν).
+# Whether it is periodic is the type parameter P, so the type of its boundary conditions follows
+# from the problem's type and the time loop does not allocate; so for PoiseuilleFlow.
+struct TaylorGreenVortex{P} <: Problem
     Re::Float64
     U0::Float64
     L::Float64
 end
-TaylorGreenVortex(; Re = 100.0, U0 = 1.0, L = π) = TaylorGreenVortex(Re, U0, L)
-domain(pb::TaylorGreenVortex) = (pb.L, pb.L)
+TaylorGreenVortex(; Re = 100.0, U0 = 1.0, L = π, periodic::Bool = false) = TaylorGreenVortex{periodic}(Re, U0, L)
+is_periodic(::TaylorGreenVortex{P}) where {P} = P
+domain(pb::TaylorGreenVortex) = is_periodic(pb) ? (2pb.L, 2pb.L) : (pb.L, pb.L)
 viscosity(pb::TaylorGreenVortex) = abs(pb.U0) * pb.L / (π * pb.Re)
 velocity_scale(pb::TaylorGreenVortex) = abs(pb.U0)
-boundary_conditions(::TaylorGreenVortex) = (south = FreeSlip(), east = FreeSlip(), north = FreeSlip(), west = FreeSlip())
+boundary_conditions(pb::TaylorGreenVortex) = is_periodic(pb) ? all_sides(Periodic()) : all_sides(FreeSlip())
 has_initial_velocity(::TaylorGreenVortex) = true
 has_exact_solution(::TaylorGreenVortex) = true
 initial_velocity(pb::TaylorGreenVortex, x, y) = exact_solution(pb, x, y, 0.0)[1:2]
@@ -56,6 +60,128 @@ function exact_solution(pb::TaylorGreenVortex, x, y, t)
     ξ, η = x / pb.L, y / pb.L
     a = pb.U0 * exp(-2 * viscosity(pb) * (π / pb.L)^2 * t)
     return (a * sinpi(ξ) * cospi(η), -a * cospi(ξ) * sinpi(η), a^2 / 4 * (cospi(2ξ) + cospi(2η)))
+end
+
+# The exact velocity of pb on one side, as an Inflow's velocity(s, t): the side then prescribes it.
+struct SideVelocity{P}
+    pb::P
+    side::Symbol
+    function SideVelocity(pb::P, side::Symbol) where {P}
+        side in SIDES || throw(ArgumentError("the sides are $(join(SIDES, ", ")); got $side"))
+        return new{P}(pb, side)
+    end
+end
+function (f::SideVelocity)(s, t)
+    Lx, Ly = domain(f.pb)
+    x, y = f.side === :south ? (s, 0.0) : f.side === :north ? (s, Ly) : f.side === :west ? (0.0, s) : (Lx, s)
+    u, v = exact_solution(f.pb, x, y, t)
+    return (u, v)
+end
+exact_inflow(pb, side) = Inflow(SideVelocity(pb, side))
+
+# Plane Couette flow in the channel [0, L] x [0, H], periodic along x, between a wall at rest at
+# y = 0 and one sliding at U at y = H, with a decaying sine mode on the linear profile:
+#   u = U y/H + A sin(πy/H) exp(-π²νt/H²),  v = 0,  p = 0.
+# Convection vanishes (u depends on y only, and v = 0), so this solves Navier–Stokes. With A = 0 it
+# is the steady flow, which second-order schemes reproduce exactly. Re = |U| H / ν.
+struct CouetteFlow <: Problem
+    Re::Float64
+    U::Float64
+    A::Float64
+    H::Float64
+    L::Float64
+end
+CouetteFlow(; Re = 10.0, U = 1.0, A = 0.5, H = 1.0, L = 1.0) = CouetteFlow(Re, U, A, H, L)
+domain(pb::CouetteFlow) = (pb.L, pb.H)
+viscosity(pb::CouetteFlow) = abs(pb.U) * pb.H / pb.Re
+velocity_scale(pb::CouetteFlow) = abs(pb.U) + abs(pb.A)
+boundary_conditions(pb::CouetteFlow) = (south = NoSlip(), east = Periodic(), north = NoSlip(pb.U), west = Periodic())
+has_initial_velocity(::CouetteFlow) = true
+has_exact_solution(::CouetteFlow) = true
+initial_velocity(pb::CouetteFlow, x, y) = exact_solution(pb, x, y, 0.0)[1:2]
+exact_solution(pb::CouetteFlow, x, y, t) =
+    (pb.U * y / pb.H + pb.A * sinpi(y / pb.H) * exp(-π^2 * viscosity(pb) * t / pb.H^2), 0.0, 0.0)
+
+# Plane Poiseuille flow in the channel [0, L] x [0, H] between walls at rest at y = 0 and y = H:
+#   u = 4U (y/H)(1 - y/H),  v = 0,  p = G (L - x),  G = 8νU/H²,
+# U being the centreline velocity. With periodic = true the channel is periodic along x and a body
+# force G along x stands in for the pressure gradient (p = 0); otherwise the parabola flows in
+# through the west side and out through the east one, an outflow (where p = 0). Steady, and started
+# from itself. Re = |U| H / ν.
+struct PoiseuilleFlow{P} <: Problem                # P: periodic, as in TaylorGreenVortex
+    Re::Float64
+    U::Float64
+    H::Float64
+    L::Float64
+end
+PoiseuilleFlow(; Re = 10.0, U = 1.0, H = 1.0, L = 2.0, periodic::Bool = true) = PoiseuilleFlow{periodic}(Re, U, H, L)
+is_periodic(::PoiseuilleFlow{P}) where {P} = P
+domain(pb::PoiseuilleFlow) = (pb.L, pb.H)
+viscosity(pb::PoiseuilleFlow) = abs(pb.U) * pb.H / pb.Re
+velocity_scale(pb::PoiseuilleFlow) = abs(pb.U)
+pressure_gradient(pb::PoiseuilleFlow) = 8 * viscosity(pb) * pb.U / pb.H^2          # G = -dp/dx
+boundary_conditions(::PoiseuilleFlow{true}) =(south = NoSlip(), east = Periodic(), north = NoSlip(), west = Periodic())
+boundary_conditions(pb::PoiseuilleFlow{false}) = (south = NoSlip(), east = Outflow(), north = NoSlip(), west = exact_inflow(pb, :west))
+has_forcing(pb::PoiseuilleFlow) = is_periodic(pb)
+forcing(pb::PoiseuilleFlow, x, y, t) = (pressure_gradient(pb), 0.0)
+has_initial_velocity(::PoiseuilleFlow) = true
+has_exact_solution(::PoiseuilleFlow) = true
+initial_velocity(pb::PoiseuilleFlow, x, y) = exact_solution(pb, x, y, 0.0)[1:2]
+function exact_solution(pb::PoiseuilleFlow, x, y, t)
+    η = y / pb.H
+    return (4pb.U * η * (1 - η), 0.0, is_periodic(pb) ? 0.0 : pressure_gradient(pb) * (pb.L - x))
+end
+
+# Kovasznay flow (1948), the steady flow behind a row of cylinders, on [-1/2, 1] x [-1/2, 3/2]
+# shifted to [0, 3/2] x [0, 2]: with x' = x - 1/2 and y' = y - 1/2,
+#   u = 1 - e^{λx'} cos 2πy',  v = (λ/2π) e^{λx'} sin 2πy',  p = (1 - e^{2λx'})/2,
+# λ = Re/2 - √(Re²/4 + 4π²). As usual its velocity is prescribed on every side. Re = 1/ν, 40 by
+# default.
+struct KovasznayFlow <: Problem
+    Re::Float64
+end
+KovasznayFlow(; Re = 40.0) = KovasznayFlow(Re)
+domain(::KovasznayFlow) = (1.5, 2.0)
+viscosity(pb::KovasznayFlow) = 1 / pb.Re
+kovasznay_λ(pb::KovasznayFlow) = pb.Re / 2 - sqrt(pb.Re^2 / 4 + 4π^2)
+velocity_scale(pb::KovasznayFlow) = 1 + exp(-kovasznay_λ(pb) / 2)                   # max |u|, at x' = -1/2
+boundary_conditions(pb::KovasznayFlow) = (south = exact_inflow(pb, :south), east = exact_inflow(pb, :east),
+                                          north = exact_inflow(pb, :north), west = exact_inflow(pb, :west))
+has_initial_velocity(::KovasznayFlow) = true
+has_exact_solution(::KovasznayFlow) = true
+initial_velocity(pb::KovasznayFlow, x, y) = exact_solution(pb, x, y, 0.0)[1:2]
+function exact_solution(pb::KovasznayFlow, x, y, t)
+    λ, x′, y′ = kovasznay_λ(pb), x - 0.5, y - 0.5
+    e = exp(λ * x′)
+    return (1 - e * cospi(2y′), λ / 2π * e * sinpi(2y′), (1 - e^2) / 2)
+end
+
+# Stokes' second problem: the wall y = 0 oscillates along itself, u = U cos ωt, under the layer
+# [0, L] x [0, H], periodic along x, whose side y = H is free-slip. Its time-periodic state, from
+# which it starts, is exact: with δ = √(2ν/ω) the depth of the Stokes layer and k = (1 + i)/δ,
+#   u = U Re[e^{iωt} cosh(k(H - y)) / cosh(kH)],  v = 0,  p = 0.
+# Re = |U| H / ν.
+struct StokesSecondProblem <: Problem
+    Re::Float64
+    U::Float64
+    ω::Float64
+    H::Float64
+    L::Float64
+end
+StokesSecondProblem(; Re = 10.0, U = 1.0, ω = 2π, H = 1.0, L = 1.0) = StokesSecondProblem(Re, U, ω, H, L)
+domain(pb::StokesSecondProblem) = (pb.L, pb.H)
+viscosity(pb::StokesSecondProblem) = abs(pb.U) * pb.H / pb.Re
+velocity_scale(pb::StokesSecondProblem) = abs(pb.U)
+stokes_depth(pb::StokesSecondProblem) = sqrt(2viscosity(pb) / pb.ω)
+boundary_conditions(pb::StokesSecondProblem) =
+    (south = NoSlip((s, t) -> pb.U * cos(pb.ω * t)), east = Periodic(), north = FreeSlip(), west = Periodic())
+has_initial_velocity(::StokesSecondProblem) = true
+has_exact_solution(::StokesSecondProblem) = true
+initial_velocity(pb::StokesSecondProblem, x, y) = exact_solution(pb, x, y, 0.0)[1:2]
+function exact_solution(pb::StokesSecondProblem, x, y, t)
+    k, H = (1 + im) / stokes_depth(pb), pb.H
+    f = (exp(-k * y) + exp(-k * (2H - y))) / (1 + exp(-2k * H))      # cosh(k(H - y)) / cosh(kH)
+    return (pb.U * real(cis(pb.ω * t) * f), 0.0, 0.0)
 end
 
 # Manufactured solution on [0, Lx] x [0, Ly] (the unit square by default) with no-slip on all four
