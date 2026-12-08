@@ -105,6 +105,7 @@ of its own under [examples/](examples/):
 |---|---|---|---|
 | [Lid-driven cavity](examples/lid_driven_cavity/) | steady centreline profiles at Re = 100 and 1000, MAC2 and MAC4 | Ghia, Ghia & Shin (1982); Botella & Peyret (1998) | at Re = 1000, centreline errors (u, v) of 1.24e-3 and 2.10e-3 with MAC2 (N = 256, second order), 1.66e-4 and 2.07e-4 with MAC4 (N = 128, fourth order) |
 | [Flows with exact solutions](examples/exact_solutions/) | Taylor–Green (free-slip and periodic), Couette, Poiseuille (periodic, and inflow with outflow), Kovasznay and Stokes' second problem, MAC2: every kind of side | the exact solutions | second order in velocity for all seven (orders 1.90–2.00 from n = 64 to 128); in pressure too, except within a few cells of the corners where an inflow meets another side, where it is first order |
+| [Backward-facing step](examples/backward_facing_step/) | Gartling's (1990) step at Re = 800: separation and reattachment points, eddy-centre ψ and ω, outlet sensitivity | Gartling (1990); Gresho et al. (1993); Keskar & Lyn (1999); profiles from Erturk (2008) | eddy points converge at second order toward the references; outlet position (L = 15 to 40) has no measurable effect upstream of x = 10 |
 
 The full studies run from the `examples` environment:
 
@@ -112,6 +113,7 @@ The full studies run from the `examples` environment:
 julia --project=examples -e 'using Pkg; Pkg.instantiate()'           # once
 julia --project=examples examples/lid_driven_cavity/botella_re1000.jl
 julia --project=examples examples/exact_solutions/convergence.jl
+julia --project=examples examples/backward_facing_step/gartling_re800.jl 64   # about 12 min
 ```
 
 [ROADMAP.md](ROADMAP.md) lists the examples to come. A new example is a folder with a `README.md`
