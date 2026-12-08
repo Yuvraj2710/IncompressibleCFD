@@ -214,7 +214,7 @@ The code separates what is solved, how space is discretized, and how time advanc
 
 | Role | Abstract type | Available | Where |
 |---|---|---|---|
-| Problem | `Problem` | `LidDrivenCavity`, `ManufacturedSolution` | [src/problems.jl](src/problems.jl) |
+| Problem | `Problem` | `LidDrivenCavity`, `TaylorGreenVortex`, `ManufacturedSolution` | [src/problems.jl](src/problems.jl) |
 | Spatial discretization | `Discretization` | `MAC2`: second-order staggered finite volumes, any rectangle; `MAC4`: fourth-order staggered finite differences, unit square | [src/mac/](src/mac/) |
 | Time scheme | `TimeScheme` | `Euler`, `AB2`, `RK3`, `RK3CN` | [src/timestepping.jl](src/timestepping.jl) |
 
@@ -366,7 +366,7 @@ Useful references: Kopriva, *Implementing Spectral Methods for Partial Different
 |------|------|
 | [src/IncompressibleCFD.jl](src/IncompressibleCFD.jl) | module: includes and exports |
 | [src/interface.jl](src/interface.jl) | `Problem` / `Discretization` / `TimeScheme` and the interface contract |
-| [src/problems.jl](src/problems.jl) | `LidDrivenCavity`, `ManufacturedSolution`, the problem contract (domain, data) |
+| [src/problems.jl](src/problems.jl) | `LidDrivenCavity`, `TaylorGreenVortex`, `ManufacturedSolution`, the problem contract (domain, data) |
 | [src/timestepping.jl](src/timestepping.jl) | `Euler` / `AB2` / `RK3` / `RK3CN`, written against the interface |
 | [src/driver.jl](src/driver.jl) | `simulate`, `solve_cavity` |
 | [src/verification.jl](src/verification.jl) | `mms_convergence`, `mms_temporal_order` |
