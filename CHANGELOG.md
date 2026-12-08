@@ -13,6 +13,15 @@ the release notes.
 
 ## [Unreleased]
 
+### Added
+
+- `BackwardFacingStep` problem: Gartling's (1990) backward-facing step at Re = 800, the standard
+  test of an outflow condition. The steady flow's separation and reattachment points, eddy-centre
+  stream functions and vorticities converge toward the values reported by Gartling (1990), Gresho
+  et al. (1993), Keskar & Lyn (1999) and Grigoriev & Dargush (1999).
+- `examples/backward_facing_step/`: the grid-convergence study, profiles against Erturk (2008),
+  outlet-position sensitivity, and a CI check at N = 16 (480 × 16 cells, about 10 s).
+
 ### Fixed
 
 - An outflow where the flow leaving is not yet fully developed no longer lets a checkerboard grow

@@ -67,13 +67,18 @@ merge, and each is released as a new minor version ([CHANGELOG.md](CHANGELOG.md)
     through each kind of side. All converge at second order, except the pressure within a few cells
     of the corners where an inflow meets another side, which is first order (see the notes below).
   - **Other discretizations.** MAC4 and the DGSEM refuse any but the cavity's walls.
-
-## Phase 1: examples, domains, boundary conditions
-
-5. **Laminar backward-facing step** (Gartling 1990, Re = 800): the channel [0, 30] × [−0.5, 0.5]
-   with a parabolic inflow on the upper half of the inlet. *Validate:* separation and reattachment
-   lengths and velocity profiles against Gartling (1990) and Erturk (2008). This is the test of
-   the outflow condition.
+- Step 5, laminar backward-facing step (Gartling 1990, Re = 800):
+  [examples/backward_facing_step/](examples/backward_facing_step/). The outflow condition was the
+  main test: an instability in the convective fluxes' mirror closure at the outflow was found and
+  fixed (they now continue the velocity linearly beyond it; the viscous fluxes keep the mirror).
+  - **Validation.** The separation and reattachment points (x₁, x₂, x₃), the eddy-centre stream
+    functions and vorticities converge at second order toward Gartling (1990), Gresho et al. (1993),
+    Keskar & Lyn (1999) and Grigoriev & Dargush (1999). Profiles are compared against Erturk
+    (2008), who uses an inlet channel that makes his eddies about 3% shorter; Gartling's own
+    profile table is in his paywalled paper.
+  - **Outlet sensitivity.** Moving the outflow from x = 40 to x = 15 changes the velocity upstream
+    of x = 10 by at most 3e-6, and the eddy diagnostics not at all in the digits shown. L = 30 is
+    more than sufficient.
 
 ## Phase 2: scalars and heat transfer
 
