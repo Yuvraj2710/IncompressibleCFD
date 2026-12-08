@@ -13,6 +13,14 @@ the release notes.
 
 ## [Unreleased]
 
+### Fixed
+
+- An outflow where the flow leaving is not yet fully developed no longer lets a checkerboard grow
+  there until the run diverges (at Re = 800 behind a backward-facing step, within 15 time units).
+  MAC2's convective fluxes now continue the velocity normal to an outflow linearly beyond it, where
+  they took its mirror image, so the control volume of a face on the outflow balances mass as the
+  cells inside do. Results with walls, inflows and periodic sides are unchanged bit for bit.
+
 ## [0.2.0] - 2026-12-08
 
 Boundary conditions per side (roadmap step 4): each side of the domain takes its own condition,

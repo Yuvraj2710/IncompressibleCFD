@@ -161,6 +161,43 @@ end
     @test V[1, 1] == V[2, 1]
 end
 
+# Central differences are exact on a linear, divergence-free flow, and so must they be at an
+# outflow: the faces beyond it continue linearly, so the outflow face's control volume balances mass
+# as the cell inside it does (convected_u and convected_v, boundary.jl). Taken as the mirror image
+# there, they lost u ∂u/∂x on the outflow faces, and at Re = 800 a checkerboard grew at the outflow
+# (examples/backward_facing_step/). The limiters, second order on smooth flows, are exact there too.
+@testset "convection is exact on a linear flow at an outflow" begin
+    Nx, Ny, Lx, Ly = 10, 8, 2.0, 1.0
+    a, b, c, d = 1.0, 0.3, -0.4, 0.2
+    for (cy, bcs) in ((0.0, sides(Outflow(), Outflow(), Outflow(), Outflow())), (c, :inflow_but_east))
+        q(x, y) = (a + b * x + cy * y, d - b * y)                         # ∂u/∂x + ∂v/∂y = 0
+        on(side) = Inflow((s, t) -> side === :west ? q(0.0, s) : side === :south ? q(s, 0.0) : q(s, Ly))
+        bcs === :inflow_but_east && (bcs = sides(on(:south), Outflow(), on(:north), on(:west)))
+        g = grid_for(bcs, Nx, Ny, Lx, Ly)
+        U, V = zeros(Nx + 1, Ny + 2), zeros(Nx + 2, Ny + 1)
+        iu, iv = IncompressibleCFD.u_unknowns(g), IncompressibleCFD.v_unknowns(g)
+        for j in 2:Ny+1, i in iu
+            U[i, j] = q(IncompressibleCFD.uface(g, i, j)...)[1]
+        end
+        for j in iv, i in 2:Nx+1
+            V[i, j] = q(IncompressibleCFD.vface(g, i, j)...)[2]
+        end
+        IncompressibleCFD.apply_bc!(U, V, g, bcs, 0.0)
+        exact_u(i, j) = ((u, v) = q(IncompressibleCFD.uface(g, i, j)...); u * b + v * cy)   # (u·∇)u
+        exact_v(i, j) = -b * q(IncompressibleCFD.vface(g, i, j)...)[2]                     # (u·∇)v
+        Cu, Cv = zero(U), zero(V)
+        IncompressibleCFD.convection!(Cu, Cv, U, V, g, Central())
+        @test maximum(abs(Cu[i, j] - exact_u(i, j)) for j in 2:Ny+1, i in iu) < 1e-13
+        @test maximum(abs(Cv[i, j] - exact_v(i, j)) for j in iv, i in 2:Nx+1) < 1e-13
+        @test iu[end] == Nx + 1                                           # the outflow faces were checked
+        for s in (VanLeer(), Koren(), Minmod(), Superbee(), MC())          # away from the closed sides
+            IncompressibleCFD.convection!(Cu, Cv, U, V, g, s)
+            @test maximum(abs(Cu[Nx+1, j] - exact_u(Nx + 1, j)) for j in 3:Ny) < 1e-13
+            @test maximum(abs(Cv[Nx+1, j] - exact_v(Nx + 1, j)) for j in 3:Ny-1) < 1e-13
+        end
+    end
+end
+
 # How a grid ends follows from its conditions, and the solvers refuse a grid that ends otherwise.
 @testset "a grid ends as its sides' conditions say" begin
     E = IncompressibleCFD

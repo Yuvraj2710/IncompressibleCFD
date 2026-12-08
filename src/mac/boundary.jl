@@ -32,6 +32,26 @@ v_unknowns(g::Grid) = unknown_faces(g.ends.south, g.ends.north, g.Ny)   # the j 
 @inline beyond(::Open, i, mirror, wrapped) = mirror
 @inline beyond(::Wrapped, i, mirror, wrapped) = wrapped
 
+# U at face i of row j along x, and V at face j of column i along y, as the convective fluxes read
+# them (convection.jl). Across an open end the faces continue linearly from the two next to it,
+# not as the mirror image the viscous fluxes take (∂u/∂n = 0): then the control volume of the face
+# on the side, half of it beyond, balances mass as the cell inside it does, and the fluxes' divergence
+# form conserves kinetic energy there as everywhere else. With the mirror image it did not, and at
+# Re = 800 a checkerboard grew at the outflow. Across a wrapped end, a period away; across a closed
+# end, NaN, which the limiters read as absent.
+Base.@propagate_inbounds function convected_u(U, g::Grid, i, j)
+    n, lo, hi = g.Nx, g.ends.west, g.ends.east
+    i < 1 && return lo isa Open ? U[1, j] + (1 - i) * (U[1, j] - U[2, j]) : lo isa Wrapped ? U[i+n, j] : NaN
+    i > n + 1 && return hi isa Open ? U[n+1, j] + (i - n - 1) * (U[n+1, j] - U[n, j]) : hi isa Wrapped ? U[i-n, j] : NaN
+    return U[i, j]
+end
+Base.@propagate_inbounds function convected_v(V, g::Grid, i, j)
+    n, lo, hi = g.Ny, g.ends.south, g.ends.north
+    j < 1 && return lo isa Open ? V[i, 1] + (1 - j) * (V[i, 1] - V[i, 2]) : lo isa Wrapped ? V[i, j+n] : NaN
+    j > n + 1 && return hi isa Open ? V[i, n+1] + (j - n - 1) * (V[i, n+1] - V[i, n]) : hi isa Wrapped ? V[i, j-n] : NaN
+    return V[i, j]
+end
+
 # The ends of the solver layer's lines (solvers.jl). The normal velocity and the pressure end as the
 # grid does, the pressure being 0 on an outflow; the tangential velocity as its condition says.
 normal_end(::Closed) = :dirichlet
