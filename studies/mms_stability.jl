@@ -16,7 +16,7 @@ function stability_matrices(Nx, Ny, Lx, Ly; generic = false)
     g, U, V = st.grid, st.U, st.V
     bcs = ICFD.boundary_conditions(pb)
     ICFD.apply_bc!(U, V, g, bcs, 0.0)
-    ICFD.project!(U, V, zeros(Nx, Ny), ICFD.FFTSolver(g, bcs), g, 1.0, bcs, 0.0)
+    ICFD.project!(U, V, zeros(Nx, Ny), ICFD.FFTSolver(g), g, 1.0, bcs, 0.0)
     iu = [CartesianIndex(i, j) for j in 2:Ny+1 for i in 2:Nx]       # interior faces
     iv = [CartesianIndex(i, j) for j in 2:Ny for i in 2:Nx+1]
     unknowns = [[(U, I) for I in iu]; [(V, I) for I in iv]]

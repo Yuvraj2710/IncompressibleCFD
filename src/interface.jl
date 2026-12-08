@@ -66,8 +66,8 @@ function check_boundary_conditions(d::Discretization, pb)
     supports_boundary_conditions(d, pb) ||
         error("$(nameof(typeof(d))) does not impose the boundary conditions of $(nameof(typeof(pb))): a discretization ",
               "imposes only the cavity's walls (no-slip, at rest except the north wall sliding at lid_speed), unless ",
-              "it extends IncompressibleCFD.supports_boundary_conditions (MAC2 imposes no-slip walls, moving or not, ",
-              "and free-slip walls)")
+              "it extends IncompressibleCFD.supports_boundary_conditions (MAC2 imposes every condition, but with ",
+              "psolver = :cg only walls and inflow)")
     return nothing
 end
 

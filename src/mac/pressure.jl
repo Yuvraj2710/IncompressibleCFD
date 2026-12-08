@@ -59,7 +59,8 @@ function cg!(P, ws::PressureWS, g::Grid; tol = 1e-10, maxit = 5000)
     return k
 end
 
-# U += c * dp/dx, V += c * dp/dy on interior faces.
+# U += c * dp/dx, V += c * dp/dy on the unknown faces: the interior ones, and those on an open side,
+# where p = 0 (beyond it p is -p of the cell inside), or a wrapped one.
 function add_pressure_gradient!(U, V, P, g::Grid, c)
     Nx, Ny, dx, dy = g.Nx, g.Ny, g.dx, g.dy
     @inbounds for j in 2:Ny+1, i in 2:Nx
@@ -67,6 +68,17 @@ function add_pressure_gradient!(U, V, P, g::Grid, c)
     end
     @inbounds for j in 2:Ny, i in 2:Nx+1
         V[i, j] += c * (P[i-1, j] - P[i-1, j-1]) / dy
+    end
+    (; west, east, south, north) = g.ends
+    @inbounds for j in 2:Ny+1
+        west isa Open && (U[1, j] += c * 2 * P[1, j-1] / dx)
+        east isa Open && (U[Nx+1, j] -= c * 2 * P[Nx, j-1] / dx)
+        east isa Wrapped && (U[Nx+1, j] += c * (P[1, j-1] - P[Nx, j-1]) / dx)
+    end
+    @inbounds for i in 2:Nx+1
+        south isa Open && (V[i, 1] += c * 2 * P[i-1, 1] / dy)
+        north isa Open && (V[i, Ny+1] -= c * 2 * P[i-1, Ny] / dy)
+        north isa Wrapped && (V[i, Ny+1] += c * (P[i-1, 1] - P[i-1, Ny]) / dy)
     end
     return nothing
 end

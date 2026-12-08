@@ -1,9 +1,55 @@
-# Boundary conditions on the MAC2 grid. Each side sets the normal velocity on the wall face and the
-# tangential velocity's ghost cell; the type of condition determines what goes there.
+# Boundary conditions on the MAC2 grid. Each side's condition ends the grid in one of three ways
+# (grid.jl): walls and inflow fix the normal velocity on the side's faces (Closed), an outflow leaves
+# it unknown (Open), and periodic sides wrap the grid around (Wrapped). apply_bc! sets what the
+# condition fixes: the known normal faces, the tangential velocity's ghosts, and the copies of a
+# wrapped grid.
 
-# The order of the sides shows only in the four corner ghosts, which no operator reads: with the x
-# sides first, the south and north ghosts at the corners see the wall faces' values.
+grid_end(::Union{NoSlip, FreeSlip, Inflow}) = Closed()
+grid_end(::Outflow) = Open()
+grid_end(::Periodic) = Wrapped()
+grid_ends(bcs) = (west = grid_end(bcs.west), east = grid_end(bcs.east), south = grid_end(bcs.south), north = grid_end(bcs.north))
+
+function check_ends(g::Grid, bcs)
+    g.ends === grid_ends(bcs) ||
+        throw(ArgumentError("the grid ends as $(g.ends), but the boundary conditions end it as $(grid_ends(bcs))"))
+    return nothing
+end
+
+# The unknown faces of a line of n cells (faces 1 … n+1) between the ends lo and hi: all but the
+# face of a closed end and face 1 of a wrapped line, a copy of face n+1.
+unknown_faces(lo::GridEnd, hi::GridEnd, n) = (lo isa Open ? 1 : 2):(hi isa Closed ? n : n + 1)
+u_unknowns(g::Grid) = unknown_faces(g.ends.west, g.ends.east, g.Nx)     # the i of the unknown U[i, j]
+v_unknowns(g::Grid) = unknown_faces(g.ends.south, g.ends.north, g.Ny)   # the j of the unknown V[i, j]
+
+# Where a stencil finds face i of such a line when i lies beyond it: across an open end, at its
+# mirror image (no normal derivative); across a wrapped end, a period away; across a closed end
+# nowhere, which nanread (convection.jl) reads as NaN. Within the line, at i.
+@inline face_index(lo, hi, n, i) = i < 1 ? beyond(lo, i, 2 - i, i + n) : i > n + 1 ? beyond(hi, i, 2n + 2 - i, i - n) : i
+# Likewise for cell i of a line of n cells with a ghost at either end (cells 1 … n+2), the side
+# lying halfway between a ghost and the cell next to it.
+@inline cell_index(lo, hi, n, i) = i < 1 ? beyond(lo, i, 3 - i, i + n) : i > n + 2 ? beyond(hi, i, 2n + 3 - i, i - n) : i
+@inline beyond(::Closed, i, mirror, wrapped) = i
+@inline beyond(::Open, i, mirror, wrapped) = mirror
+@inline beyond(::Wrapped, i, mirror, wrapped) = wrapped
+
+# The ends of the solver layer's lines (solvers.jl). The normal velocity and the pressure end as the
+# grid does, the pressure being 0 on an outflow; the tangential velocity as its condition says.
+normal_end(::Closed) = :dirichlet
+normal_end(::Open) = :neumann
+normal_end(::Wrapped) = :periodic
+pressure_end(::Closed) = :neumann
+pressure_end(::Open) = :dirichlet
+pressure_end(::Wrapped) = :periodic
+tangential_end(::Union{NoSlip, Inflow}) = :dirichlet
+tangential_end(::Union{FreeSlip, Outflow}) = :neumann
+tangential_end(::Periodic) = :periodic
+
+# The x sides go first: a south or north condition then sets U's ghosts beyond the west and east
+# faces, from these faces' values. V's ghosts beyond the west and east sides in the south and north
+# rows (the four corners of V) are read only beyond an open or wrapped side, where they continue the
+# row as the side's condition does.
 function apply_bc!(U::AbstractMatrix, V::AbstractMatrix, g::Grid, bcs::NamedTuple, t)
+    check_ends(g, bcs)
     apply_west!(U, V, g, bcs.west, t)
     apply_east!(U, V, g, bcs.east, t)
     apply_south!(U, V, g, bcs.south, t)
@@ -11,14 +57,22 @@ function apply_bc!(U::AbstractMatrix, V::AbstractMatrix, g::Grid, bcs::NamedTupl
     return nothing
 end
 
+# V's ghosts beyond an open or a wrapped west and east side in row j, once the row is set.
+@inline function continue_row!(V, g::Grid, j)
+    Nx, west, east = g.Nx, g.ends.west, g.ends.east
+    west isa Open && (V[1, j] = V[2, j])
+    west isa Wrapped && (V[1, j] = V[Nx+1, j])
+    east isa Open && (V[Nx+2, j] = V[Nx+1, j])
+    east isa Wrapped && (V[Nx+2, j] = V[2, j])
+    return nothing
+end
+
 # --- South (y = 0): V is normal, U is tangential -------------------------------------------
 
 function apply_south!(U, V, g::Grid, bc::NoSlip, t)
-    Nx, Ny = g.Nx, g.Ny
     @inbounds V[:, 1] .= 0.0
-    @inbounds for i in 1:Nx+1
-        u_wall = bc.wall_velocity((i - 1) * g.dx, t)
-        U[i, 1] = 2 * u_wall - U[i, 2]
+    @inbounds for i in 1:g.Nx+1
+        U[i, 1] = 2 * bc.wall_velocity((i - 1) * g.dx, t) - U[i, 2]
     end
 end
 
@@ -30,33 +84,27 @@ function apply_south!(U, V, g::Grid, ::FreeSlip, t)
 end
 
 function apply_south!(U, V, g::Grid, bc::Inflow, t)
-    Nx, Ny = g.Nx, g.Ny
-    @inbounds for i in 2:Nx+1
-        u, v = bc.velocity((i - 1.5) * g.dx, t)
-        V[i, 1] = v
+    @inbounds for i in 2:g.Nx+1
+        V[i, 1] = bc.velocity((i - 1.5) * g.dx, t)[2]
     end
-    @inbounds for i in 1:Nx+1
-        u, _ = bc.velocity((i - 1) * g.dx, t)
-        U[i, 1] = 2 * u - U[i, 2]
+    @inbounds continue_row!(V, g, 1)
+    @inbounds for i in 1:g.Nx+1
+        U[i, 1] = 2 * bc.velocity((i - 1) * g.dx, t)[1] - U[i, 2]
     end
 end
 
-function apply_south!(U, V, g::Grid, ::Outflow, t)
-    Nx, Ny = g.Nx, g.Ny
-    @inbounds for i in 2:Nx+1
-        V[i, 1] = V[i, 2]
-    end
-    @inbounds for i in 1:Nx+1
+function apply_south!(U, V, g::Grid, ::Outflow, t)               # V[:, 1] is unknown
+    @inbounds for i in 1:g.Nx+1
         U[i, 1] = U[i, 2]
     end
 end
 
-function apply_south!(U, V, g::Grid, ::Periodic, t)
-    Nx, Ny = g.Nx, g.Ny
-    @inbounds for i in 1:Nx+1
+function apply_south!(U, V, g::Grid, ::Periodic, t)              # V[:, Ny+1] is unknown, V[:, 1] its copy
+    Ny = g.Ny
+    @inbounds for i in 1:g.Nx+1
         U[i, 1] = U[i, Ny+1]
     end
-    @inbounds for i in 1:Nx+2
+    @inbounds for i in 1:g.Nx+2
         V[i, 1] = V[i, Ny+1]
     end
 end
@@ -64,62 +112,51 @@ end
 # --- North (y = Ly): V is normal, U is tangential ------------------------------------------
 
 function apply_north!(U, V, g::Grid, bc::NoSlip, t)
-    Nx, Ny = g.Nx, g.Ny
+    Ny = g.Ny
     @inbounds V[:, Ny+1] .= 0.0
-    @inbounds for i in 1:Nx+1
-        u_wall = bc.wall_velocity((i - 1) * g.dx, t)
-        U[i, Ny+2] = 2 * u_wall - U[i, Ny+1]
+    @inbounds for i in 1:g.Nx+1
+        U[i, Ny+2] = 2 * bc.wall_velocity((i - 1) * g.dx, t) - U[i, Ny+1]
     end
 end
 
 function apply_north!(U, V, g::Grid, ::FreeSlip, t)
-    Nx, Ny = g.Nx, g.Ny
+    Ny = g.Ny
     @inbounds V[:, Ny+1] .= 0.0
-    @inbounds for i in 1:Nx+1
+    @inbounds for i in 1:g.Nx+1
         U[i, Ny+2] = U[i, Ny+1]
     end
 end
 
 function apply_north!(U, V, g::Grid, bc::Inflow, t)
-    Nx, Ny = g.Nx, g.Ny
-    @inbounds for i in 2:Nx+1
-        _, v = bc.velocity((i - 1.5) * g.dx, t)
-        V[i, Ny+1] = v
+    Ny = g.Ny
+    @inbounds for i in 2:g.Nx+1
+        V[i, Ny+1] = bc.velocity((i - 1.5) * g.dx, t)[2]
     end
-    @inbounds for i in 1:Nx+1
-        u, _ = bc.velocity((i - 1) * g.dx, t)
-        U[i, Ny+2] = 2 * u - U[i, Ny+1]
+    @inbounds continue_row!(V, g, Ny + 1)
+    @inbounds for i in 1:g.Nx+1
+        U[i, Ny+2] = 2 * bc.velocity((i - 1) * g.dx, t)[1] - U[i, Ny+1]
     end
 end
 
-function apply_north!(U, V, g::Grid, ::Outflow, t)
-    Nx, Ny = g.Nx, g.Ny
-    @inbounds for i in 2:Nx+1
-        V[i, Ny+1] = V[i, Ny]
-    end
-    @inbounds for i in 1:Nx+1
+function apply_north!(U, V, g::Grid, ::Outflow, t)               # V[:, Ny+1] is unknown
+    Ny = g.Ny
+    @inbounds for i in 1:g.Nx+1
         U[i, Ny+2] = U[i, Ny+1]
     end
 end
 
 function apply_north!(U, V, g::Grid, ::Periodic, t)
-    Nx, Ny = g.Nx, g.Ny
-    @inbounds for i in 1:Nx+1
-        U[i, Ny+2] = U[i, 2]
-    end
-    @inbounds for i in 1:Nx+2
-        V[i, Ny+1] = V[i, 1]
+    @inbounds for i in 1:g.Nx+1
+        U[i, g.Ny+2] = U[i, 2]
     end
 end
 
 # --- West (x = 0): U is normal, V is tangential --------------------------------------------
 
 function apply_west!(U, V, g::Grid, bc::NoSlip, t)
-    Nx, Ny = g.Nx, g.Ny
     @inbounds U[1, :] .= 0.0
-    @inbounds for j in 1:Ny+1
-        v_wall = bc.wall_velocity((j - 1) * g.dy, t)
-        V[1, j] = 2 * v_wall - V[2, j]
+    @inbounds for j in 1:g.Ny+1
+        V[1, j] = 2 * bc.wall_velocity((j - 1) * g.dy, t) - V[2, j]
     end
 end
 
@@ -131,33 +168,26 @@ function apply_west!(U, V, g::Grid, ::FreeSlip, t)
 end
 
 function apply_west!(U, V, g::Grid, bc::Inflow, t)
-    Nx, Ny = g.Nx, g.Ny
-    @inbounds for j in 2:Ny+1
-        u, _ = bc.velocity((j - 1.5) * g.dy, t)
-        U[1, j] = u
+    @inbounds for j in 2:g.Ny+1
+        U[1, j] = bc.velocity((j - 1.5) * g.dy, t)[1]
     end
-    @inbounds for j in 1:Ny+1
-        _, v = bc.velocity((j - 1) * g.dy, t)
-        V[1, j] = 2 * v - V[2, j]
+    @inbounds for j in 1:g.Ny+1
+        V[1, j] = 2 * bc.velocity((j - 1) * g.dy, t)[2] - V[2, j]
     end
 end
 
-function apply_west!(U, V, g::Grid, ::Outflow, t)
-    Nx, Ny = g.Nx, g.Ny
-    @inbounds for j in 2:Ny+1
-        U[1, j] = U[2, j]
-    end
-    @inbounds for j in 1:Ny+1
+function apply_west!(U, V, g::Grid, ::Outflow, t)                # U[1, :] is unknown
+    @inbounds for j in 1:g.Ny+1
         V[1, j] = V[2, j]
     end
 end
 
-function apply_west!(U, V, g::Grid, ::Periodic, t)
-    Nx, Ny = g.Nx, g.Ny
-    @inbounds for j in 1:Ny+2
+function apply_west!(U, V, g::Grid, ::Periodic, t)               # U[Nx+1, :] is unknown, U[1, :] its copy
+    Nx = g.Nx
+    @inbounds for j in 2:g.Ny+1
         U[1, j] = U[Nx+1, j]
     end
-    @inbounds for j in 1:Ny+1
+    @inbounds for j in 1:g.Ny+1
         V[1, j] = V[Nx+1, j]
     end
 end
@@ -165,50 +195,41 @@ end
 # --- East (x = Lx): U is normal, V is tangential -------------------------------------------
 
 function apply_east!(U, V, g::Grid, bc::NoSlip, t)
-    Nx, Ny = g.Nx, g.Ny
+    Nx = g.Nx
     @inbounds U[Nx+1, :] .= 0.0
-    @inbounds for j in 1:Ny+1
-        v_wall = bc.wall_velocity((j - 1) * g.dy, t)
-        V[Nx+2, j] = 2 * v_wall - V[Nx+1, j]
+    @inbounds for j in 1:g.Ny+1
+        V[Nx+2, j] = 2 * bc.wall_velocity((j - 1) * g.dy, t) - V[Nx+1, j]
     end
 end
 
 function apply_east!(U, V, g::Grid, ::FreeSlip, t)
-    Nx, Ny = g.Nx, g.Ny
+    Nx = g.Nx
     @inbounds U[Nx+1, :] .= 0.0
-    @inbounds for j in 1:Ny+1
+    @inbounds for j in 1:g.Ny+1
         V[Nx+2, j] = V[Nx+1, j]
     end
 end
 
 function apply_east!(U, V, g::Grid, bc::Inflow, t)
-    Nx, Ny = g.Nx, g.Ny
-    @inbounds for j in 2:Ny+1
-        u, _ = bc.velocity((j - 1.5) * g.dy, t)
-        U[Nx+1, j] = u
+    Nx = g.Nx
+    @inbounds for j in 2:g.Ny+1
+        U[Nx+1, j] = bc.velocity((j - 1.5) * g.dy, t)[1]
     end
-    @inbounds for j in 1:Ny+1
-        _, v = bc.velocity((j - 1) * g.dy, t)
-        V[Nx+2, j] = 2 * v - V[Nx+1, j]
+    @inbounds for j in 1:g.Ny+1
+        V[Nx+2, j] = 2 * bc.velocity((j - 1) * g.dy, t)[2] - V[Nx+1, j]
     end
 end
 
-function apply_east!(U, V, g::Grid, ::Outflow, t)
-    Nx, Ny = g.Nx, g.Ny
-    @inbounds for j in 2:Ny+1
-        U[Nx+1, j] = U[Nx, j]
-    end
-    @inbounds for j in 1:Ny+1
+function apply_east!(U, V, g::Grid, ::Outflow, t)                # U[Nx+1, :] is unknown
+    Nx = g.Nx
+    @inbounds for j in 1:g.Ny+1
         V[Nx+2, j] = V[Nx+1, j]
     end
 end
 
 function apply_east!(U, V, g::Grid, ::Periodic, t)
-    Nx, Ny = g.Nx, g.Ny
-    @inbounds for j in 1:Ny+2
-        U[Nx+1, j] = U[1, j]
-    end
-    @inbounds for j in 1:Ny+1
+    Nx = g.Nx
+    @inbounds for j in 1:g.Ny+1
         V[Nx+2, j] = V[2, j]
     end
 end

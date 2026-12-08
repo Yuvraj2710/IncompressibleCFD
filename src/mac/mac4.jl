@@ -30,7 +30,7 @@
 # D u* is orthogonal: D G φ = D u* is always solvable, and the projected velocity is discretely
 # divergence-free.
 struct MAC4{O} <: AbstractMAC
-    grid::Grid
+    grid::Grid{typeof(CLOSED)}
     ops::O
 end
 
