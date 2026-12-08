@@ -95,7 +95,6 @@ end
 
 # The time loop must not allocate (interface.jl), and the solves run in it.
 @testset "the solves do not allocate" begin
-    allocs(f, args...) = (f(args...); @allocated f(args...))
     Ax, Ay = line_operator(8, 0.5, :cell, :neumann, :neumann), line_operator(6, 0.25, :face, :dirichlet, :neumann)
     fx, fy = IncompressibleCFD.FFTLine(8, 0.5, :cell, :neumann, :neumann), IncompressibleCFD.FFTLine(6, 0.25, :face, :dirichlet, :neumann)
     dx, dy = IncompressibleCFD.DenseLine(Ax; singular = true), IncompressibleCFD.DenseLine(Ay)
