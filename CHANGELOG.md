@@ -13,7 +13,11 @@ the release notes.
 
 ## [Unreleased]
 
-Boundary conditions per side (roadmap step 4).
+## [0.2.0] - 2026-12-08
+
+Boundary conditions per side (roadmap step 4): each side of the domain takes its own condition,
+which MAC2 imposes, verified against seven flows with exact solutions. Requires Julia 1.10 or
+later.
 
 ### Added
 
@@ -70,5 +74,6 @@ later.
   Botella & Peyret (1998) at Re = 1000, with its reference data and a CI check; numerical studies
   in `studies/`.
 
-[Unreleased]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Yuvraj2710/IncompressibleCFD/releases/tag/v0.1.0
