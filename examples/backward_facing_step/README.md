@@ -45,7 +45,9 @@ MAC2 with central convection (the default), RK3CN, converged to a residual of 1e
 | 32 (960 × 32) | 5.929 | 4.495 | 10.334 |
 | 64 (1920 × 64) | 6.065 | 4.723 | 10.488 |
 
-The points converge at close to second order. The 128-cell values are within 1% of Gartling's.
+The points converge at second order or better: from N = 16 to 64 the observed orders are 2.4
+(x₁), 2.0 (x₂) and 3.1 (x₃), and Richardson extrapolation gives 6.11, 4.80 and 10.54, within
+0.5% of Gartling's.
 
 ### Eddy centres
 
