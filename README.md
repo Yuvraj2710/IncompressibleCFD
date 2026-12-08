@@ -8,18 +8,22 @@ collection of flow models (heat transfer, turbulence, multiphase) that each ship
 verification and validation. So far it solves the **lid-driven cavity**, validated against
 Ghia, Ghia & Shin (1982) at Re = 100 and the spectral benchmark of Botella & Peyret (1998) at
 Re = 1000, and verified against a manufactured solution at second and fourth order in the unit
-square, and at second order on 2:1 rectangles in both orientations. Problems, spatial
-discretizations and time schemes are separate modules behind a small interface, so a new
-discretization (a DGSEM, say) plugs into the existing time schemes and verification
-([Architecture](#architecture)). [ROADMAP.md](ROADMAP.md) sets out what comes next, step by step:
-general domains and boundary conditions, heat transfer, k-ε and other turbulence models,
-multiphase flow, each with its validation cases.
+square, and at second order on 2:1 rectangles in both orientations. Each side of the domain takes
+its own **boundary condition**: a no-slip wall (moving along itself, in time too), a free-slip
+wall, periodic, an inflow or an outflow. These are verified against seven flows with exact
+solutions (Taylor–Green, Couette, Poiseuille, Kovasznay, Stokes' second problem) and manufactured
+flows through each kind of side. Problems, spatial discretizations and time schemes are separate
+modules behind a small interface, so a new discretization (a DGSEM, say) plugs into the existing
+time schemes and verification ([Architecture](#architecture)). [ROADMAP.md](ROADMAP.md) sets out
+what comes next, step by step: the backward-facing step, heat transfer, k-ε and other turbulence
+models, multiphase flow, each with its validation cases.
 
 The scheme is a **projection (fractional-step) method** on a **staggered MAC grid**:
 
 - staggered layout — pressure at cell centres, `u`/`v` on faces — to avoid pressure–velocity decoupling
-- time integration: forward **Euler**, 2nd-order **Adams–Bashforth (AB2)**, 3rd-order low-storage **Runge–Kutta (RK3)**, or **RK3-CN**, which treats viscosity implicitly (Crank–Nicolson) through a direct sine-transform Helmholtz solve
-- incremental pressure correction; pressure-Poisson solved exactly by a **fast cosine transform** (FFTW DCT, homogeneous Neumann BC), with matrix-free **conjugate gradients** kept as an option (`psolver = :cg`)
+- time integration: forward **Euler**, 2nd-order **Adams–Bashforth (AB2)**, 3rd-order low-storage **Runge–Kutta (RK3)**, or **RK3-CN**, which treats viscosity implicitly (Crank–Nicolson) through a direct Helmholtz solve by fast transforms
+- incremental pressure correction; pressure-Poisson solved exactly by **fast transforms** matched to the sides (FFTW: cosine transforms between walls, sine or quarter-wave transforms where an outflow fixes the pressure, real FFTs across periodic sides), with matrix-free **conjugate gradients** kept as an option for walls and inflows (`psolver = :cg`)
+- **boundary conditions per side**: `NoSlip` walls moving along themselves in time, `FreeSlip` walls, `Periodic` sides, `Inflow` with any velocity profile, and `Outflow` (MAC2)
 - selectable convection: 2nd-order **central**, a central/upwind **blend**, or flux-limited **TVD** schemes (`VanLeer`, `Koren`, `Minmod`, `Superbee`, `MC`) that stay bounded at high Reynolds number
 - a **fourth-order** discretization of the same grid (`MAC4`): fourth-order differences and interpolations inside, one-sided closures at the walls that need no pressure boundary condition, and the resulting non-symmetric pressure and viscous systems inverted exactly by **fast diagonalization** (both are separable, with nearly normal 1D factors)
 - runs to **steady state** (iterate until the velocity residual drops below `tol`) or as a **transient** to `tend` with a smooth lid ramp-up
@@ -58,6 +62,34 @@ discretization its resolution: `MAC2(Nx, Ny)` has `Nx × Ny` cells of `Lx/Nx` by
 `MAC2(N)` is `MAC2(N, N)`. `solve_cavity` takes `Nx`, `Ny`, `Lx` and `Ly` as well. MAC4 and the
 DGSEM cover the unit square only and refuse other domains.
 
+The problem also sets one boundary condition per side, `south`, `east`, `north` and `west`, by
+default the cavity's walls. The data of a condition are functions of `(s, t)`, `s` being the
+coordinate along the side (x on south and north, y on west and east):
+
+| Condition | Imposes |
+|---|---|
+| `NoSlip()`, `NoSlip(u)`, `NoSlip((s, t) -> u)` | a wall: no normal velocity, the tangential velocity of the wall (at rest, constant, or varying along it and in time) |
+| `FreeSlip()` | a wall without shear: no normal velocity, no normal derivative of the tangential one |
+| `Periodic()` | on two opposite sides together: what leaves through one comes back through the other |
+| `Inflow((s, t) -> (u, v))` | the velocity, both components |
+| `Outflow()` | no normal derivative of either velocity component, and p = 0 |
+
+A new problem declares them by extending `boundary_conditions`, here a channel fed by a parabola:
+
+```julia
+struct Channel <: Problem end
+IncompressibleCFD.domain(::Channel) = (4.0, 1.0)
+IncompressibleCFD.viscosity(::Channel) = 0.01
+IncompressibleCFD.velocity_scale(::Channel) = 1.0
+IncompressibleCFD.boundary_conditions(::Channel) =
+    (south = NoSlip(), east = Outflow(), north = NoSlip(), west = Inflow((y, t) -> (4y * (1 - y), 0.0)))
+c = simulate(Channel(), MAC2(128, 32), RK3CN(); tol = 1e-8)       # steady Poiseuille flow, in 2 s
+k = simulate(KovasznayFlow(), MAC2(48, 64), RK3CN(); tol = 1e-10)  # a flow with an exact solution
+```
+
+MAC2 imposes every condition (with `psolver = :cg`, walls and inflows only); MAC4 and the DGSEM
+impose the cavity's walls only and refuse the others.
+
 ## Examples
 
 Each example is a flow with reference data (an exact solution or a published benchmark) in a folder
@@ -65,19 +97,21 @@ of its own under [examples/](examples/):
 
 - `README.md`: the setup, the source of the reference data, and the results;
 - scripts that run the full study and print its tables;
-- `data/`: the reference data;
+- `data/`: the reference data of a published benchmark;
 - `test.jl`: a coarse version of the comparison that runs with the test suite, so CI checks every
   example.
 
 | Example | Checks | Reference | Result |
 |---|---|---|---|
 | [Lid-driven cavity](examples/lid_driven_cavity/) | steady centreline profiles at Re = 100 and 1000, MAC2 and MAC4 | Ghia, Ghia & Shin (1982); Botella & Peyret (1998) | at Re = 1000, centreline errors (u, v) of 1.24e-3 and 2.10e-3 with MAC2 (N = 256, second order), 1.66e-4 and 2.07e-4 with MAC4 (N = 128, fourth order) |
+| [Flows with exact solutions](examples/exact_solutions/) | Taylor–Green (free-slip and periodic), Couette, Poiseuille (periodic, and inflow with outflow), Kovasznay and Stokes' second problem, MAC2: every kind of side | the exact solutions | second order in velocity for all seven (orders 1.90–2.00 from n = 64 to 128); in pressure too, except within a few cells of the corners where an inflow meets another side, where it is first order |
 
 The full studies run from the `examples` environment:
 
 ```bash
 julia --project=examples -e 'using Pkg; Pkg.instantiate()'           # once
 julia --project=examples examples/lid_driven_cavity/botella_re1000.jl
+julia --project=examples examples/exact_solutions/convergence.jl
 ```
 
 [ROADMAP.md](ROADMAP.md) lists the examples to come. A new example is a folder with a `README.md`
@@ -157,6 +191,37 @@ velocity error of 2.5 on 32 × 16 cells, against 0.22 at Re = 10. (The default s
 symmetric start keeps the unstable mode at rounding level for a while, so unperturbed runs of it
 often settle on it up to about Re = 70 anyway.) Hence Re = 10 here.
 
+**Boundary conditions (MAC2).** Each kind of side is verified on its own by a manufactured flow
+that is periodic in the other direction, so that no corner interferes. Its stream function is
+ψ = U0 y + A cos t X(x) Y(y), with factors chosen for the sides: zero on a wall, without first
+and second derivatives at an outflow. The forcing makes it exact
+([test/test_boundary_conditions.jl](test/test_boundary_conditions.jl)). With central convection
+and RK3-CN, from n = 16 to 64:
+
+| Sides | velocity orders | pressure orders |
+|---|---|---|
+| an inflow and an outflow, periodic across | 2.03, 2.00 | 1.68, 1.81 (1.88 from n = 64 to 128) |
+| a moving no-slip wall and a free-slip wall, periodic across | 1.97, 2.00 | 1.83, 1.92 |
+
+Exchanging x and y gives the same errors to rounding. The tests also check MAC2's operators
+directly:
+
+- Its direct pressure and viscous solves invert their operators to rounding under ten combinations
+  of sides.
+- The projection leaves no divergence. On a grid closed all round, only the net inflow is left,
+  spread uniformly.
+- On a periodic grid, every operator commutes with translations.
+- Under every combination of sides, every operator commutes with the exchange of x and y.
+- A time step allocates nothing.
+
+The seven flows with exact solutions in [examples/exact_solutions/](examples/exact_solutions/)
+converge at second order in velocity. They converge at second order in pressure too, except within
+a few cells of the corners where an inflow meets another side. There the ghost cells leave an
+O(h²) jump in the velocity, which makes the pressure first order. The example's README explains
+this, and why TVD limiters lose an order next to an inflow. With the cavity's walls, the
+generalized kernels repeat the earlier arithmetic, so every result above is unchanged bit for
+bit.
+
 The studies behind these numbers run from the `studies` environment:
 
 ```bash
@@ -214,7 +279,8 @@ The code separates what is solved, how space is discretized, and how time advanc
 
 | Role | Abstract type | Available | Where |
 |---|---|---|---|
-| Problem | `Problem` | `LidDrivenCavity`, `TaylorGreenVortex`, `ManufacturedSolution` | [src/problems.jl](src/problems.jl) |
+| Problem | `Problem` | `LidDrivenCavity`, `ManufacturedSolution`, and with exact solutions `TaylorGreenVortex`, `CouetteFlow`, `PoiseuilleFlow`, `KovasznayFlow`, `StokesSecondProblem` | [src/problems.jl](src/problems.jl) |
+| Boundary condition | `BoundaryCondition` | `NoSlip`, `FreeSlip`, `Periodic`, `Inflow`, `Outflow`, one per side | [src/boundary_conditions.jl](src/boundary_conditions.jl) |
 | Spatial discretization | `Discretization` | `MAC2`: second-order staggered finite volumes, any rectangle; `MAC4`: fourth-order staggered finite differences, unit square | [src/mac/](src/mac/) |
 | Time scheme | `TimeScheme` | `Euler`, `AB2`, `RK3`, `RK3CN` | [src/timestepping.jl](src/timestepping.jl) |
 
@@ -238,9 +304,11 @@ L = A_x ⊗ I + I ⊗ A_y, so each 1D operator is diagonalized once, and a solve
 the eigenvalues and transforms back (fast diagonalization, `FastDiag`). A 1D operator is
 diagonalized either by the FFTW transform that matches where its unknowns sit and how its two ends
 close (`FFTLine`: Neumann, Dirichlet or periodic, on cell centres or on faces) or by a dense
-eigendecomposition (`DenseLine`, for any operator with real eigenvalues). MAC2's pressure solve
-runs on Neumann cell lines (cosine transforms), its viscous solve on Dirichlet lines (sine
-transforms), and MAC4 on dense lines of its fourth-order operators.
+eigendecomposition (`DenseLine`, for any operator with real eigenvalues). MAC2's lines close as
+the sides' conditions say: its pressure is Neumann at a wall or an inflow, Dirichlet at an outflow
+and periodic across periodic sides, and each velocity component closes likewise. Between the
+cavity's walls these are the cosine (pressure) and sine (viscous) transforms. MAC4 runs on dense
+lines of its fourth-order operators.
 
 Conventions a discretization must respect:
 
@@ -270,8 +338,12 @@ Conventions a discretization must respect:
 - The problem owns its boundary conditions too: `boundary_conditions(pb)` gives one per side
   (`south`, `east`, `north`, `west`), by default the cavity's walls (`NoSlip`, at rest except the
   north wall sliding at `lid_speed(pb, t)`). A discretization that imposes other conditions says so
-  with `supports_boundary_conditions` (MAC2: `NoSlip` walls, moving or not, and `FreeSlip` walls);
-  for the others `simulate` refuses them instead of running with the cavity's walls.
+  with `supports_boundary_conditions` (MAC2: every condition, but with `psolver = :cg` only walls
+  and inflows, as its conjugate-gradient operator has a Neumann end on every side); for the others
+  `simulate` refuses them instead of running with the cavity's walls. `boundary_conditions(pb)` is
+  called every step, so the type of what it returns must follow from the problem's type, or the
+  time loop allocates. A problem that offers a choice between kinds of side makes the choice a
+  type parameter, as `TaylorGreenVortex(periodic = true)` does.
 
 ## Adding a discretization (e.g. DGSEM)
 
@@ -306,30 +378,31 @@ it shares MAC2's state layout and solver layer but has its own operators.
 
 3. Implement the interface. A missing method fails with an error naming it. Only `d` needs a
    type (as in `IncompressibleCFD.convection!(C, d::MyScheme, ws, st, pb, t)`); the other
-   arguments may be left untyped. The problem data comes from `domain(pb)`, `lid_speed(pb, t)`,
-   `viscosity(pb)`, `velocity_scale(pb)`, `forcing(pb, x, y, t)`, `initial_velocity(pb, x, y)` and
-   `exact_solution(pb, x, y, t)`. Code included from `src/IncompressibleCFD.jl` sees all these
-   names directly; code outside the package (a prototype script, say) writes them as
-   `IncompressibleCFD.name`, which is also how the snippet above extends `velocity` and `pressure`.
+   arguments may be left untyped. The problem data comes from `domain(pb)`,
+   `boundary_conditions(pb)`, `lid_speed(pb, t)`, `viscosity(pb)`, `velocity_scale(pb)`,
+   `forcing(pb, x, y, t)`, `initial_velocity(pb, x, y)` and `exact_solution(pb, x, y, t)`. Code
+   included from `src/IncompressibleCFD.jl` sees all these names directly; code outside the
+   package (a prototype script, say) writes them as `IncompressibleCFD.name`, which is also how
+   the snippet above extends `velocity` and `pressure`.
 
    | Method | Must | MAC2 | DGSEM ([src/dgsem/](src/dgsem/)) |
    |---|---|---|---|
    | `workspace(d, pb, ts)` | allocate buffers and solvers once | pressure solver, Helmholtz solver for RK3CN, increment φ | done: φ and ∇·u* buffers; add the SIPG operators and preconditioners |
    | `initial_state(d, pb)` | velocity from `initial_velocity(pb, x, y)`, pressure 0 | values on faces | done: values at the LGL nodes |
-   | `apply_bc!(d, st, pb, t)` | impose the wall velocity at `t` (lid: `lid_speed(pb, t)`) | wall faces and ghost cells, each side from `boundary_conditions(pb)` | done: nothing, the conditions are weak, in the fluxes |
+   | `apply_bc!(d, st, pb, t)` | impose the boundary data at `t`, each side from `boundary_conditions(pb)` | the known faces on the sides, the ghost cells, and the copies across periodic sides | done: nothing, the conditions are weak, in the fluxes |
    | `convection!(C, d, ws, st, pb, t)` | C = ∇·(u⊗u) | flux form, central / blend / TVD face values | to write: split form with a Lax–Friedrichs flux, lid speed in the boundary flux |
    | `laplacian!(L, d, ws, st, pb, t)` | L = ∇²u | five-point stencil | to write: SIPG, penalty ∝ (p+1)²/h |
    | `add_forcing!(F, d, ws, pb, t)` | F += body force at `t` | at face centres | done: at the nodes |
    | `add_pressure_gradient!(d, st, c)` | u += c∇p | differences across faces | to write: DG gradient with a central flux |
-   | `project!(d, ws, st, dt, pb, t)` | make u divergence-free, keep φ and ∇·u* | DCT (or CG) Neumann Poisson solve | to write: SIPG Poisson solve with preconditioned CG and the mean removed, then the divergence and continuity penalty step |
+   | `project!(d, ws, st, dt, pb, t)` | make u divergence-free, keep φ and ∇·u* | Poisson solve by fast transforms matched to the sides (or CG, with walls and inflows) | to write: SIPG Poisson solve with preconditioned CG and the mean removed, then the divergence and continuity penalty step |
    | `update_pressure!(d, ws, st, nu_cn)` | p += φ − (nu_cn/2)∇·u* | pointwise | done: pointwise, as velocity and pressure share the nodes |
-   | `implicit_viscous!(d, ws, st, c, pb, t)` | u ← (I − cL)⁻¹u, boundary data at `t`; RK3CN uses three values of c per step | direct sine-transform solve | to write: SIPG Helmholtz solve with preconditioned CG, one preconditioner per c |
+   | `implicit_viscous!(d, ws, st, c, pb, t)` | u ← (I − cL)⁻¹u, boundary data at `t`; RK3CN uses three values of c per step | direct solve by fast transforms matched to the sides | to write: SIPG Helmholtz solve with preconditioned CG, one preconditioner per c |
    | `stable_dt(d, pb, ts)` | default step for the time scheme | CFL and viscous limits, measured safety factors | done as an estimate, h/(p+1)² and h²/(p+1)⁴ scalings: tune the factors |
    | `centerlines(d, st)` | u along x = Lx/2 and v along y = Ly/2, at increasing points strictly inside the domain | face values | done: traces averaged on element faces or interpolated, wall nodes left out |
    | `max_divergence(d, ws, st)` | largest discrete divergence | per cell | to write: per element, including normal-velocity jumps |
    | `velocity_error`, `pressure_error` | max error against `exact_solution` | faces and cell centres | done: at the nodes, quadrature-weighted pressure mean |
    | `supports_domain(d, Lx, Ly)` | optional: true for the domains `[0, Lx] × [0, Ly]` it handles; without it, the unit square only | any rectangle: the grid is built from `domain(pb)` | the default, unit square (the mesh would scale with `domain(pb)`) |
-   | `supports_boundary_conditions(d, pb)` | optional: true if it imposes `boundary_conditions(pb)`; without it, the cavity's walls only | no-slip walls, moving or not, and free-slip walls | the default, the cavity's walls |
+   | `supports_boundary_conditions(d, pb)` | optional: true if it imposes `boundary_conditions(pb)`; without it, the cavity's walls only | every condition; with `psolver = :cg`, walls and inflows | the default, the cavity's walls |
 
 4. Verify it with the same calls used for MAC2, and add them to `test/` the way
    [test/test_interface.jl](test/test_interface.jl) does (for the DGSEM,
@@ -366,19 +439,20 @@ Useful references: Kopriva, *Implementing Spectral Methods for Partial Different
 |------|------|
 | [src/IncompressibleCFD.jl](src/IncompressibleCFD.jl) | module: includes and exports |
 | [src/interface.jl](src/interface.jl) | `Problem` / `Discretization` / `TimeScheme` and the interface contract |
-| [src/problems.jl](src/problems.jl) | `LidDrivenCavity`, `TaylorGreenVortex`, `ManufacturedSolution`, the problem contract (domain, data) |
+| [src/problems.jl](src/problems.jl) | `LidDrivenCavity`, the flows with exact solutions, `ManufacturedSolution`, the problem contract (domain, data) |
+| [src/boundary_conditions.jl](src/boundary_conditions.jl) | the boundary conditions, one per side, and the cavity's walls as every problem's default |
 | [src/timestepping.jl](src/timestepping.jl) | `Euler` / `AB2` / `RK3` / `RK3CN`, written against the interface |
 | [src/driver.jl](src/driver.jl) | `simulate`, `solve_cavity` |
 | [src/verification.jl](src/verification.jl) | `mms_convergence`, `mms_temporal_order` |
 | [src/mac/mac2.jl](src/mac/mac2.jl) | `MAC2`: the interface on the staggered grid, and the methods it shares with `MAC4` |
-| [src/mac/grid.jl](src/mac/grid.jl) | MAC grid on a rectangle (`Grid`), `Params`, `Fields` (the state and its grid) |
-| [src/mac/boundary.jl](src/mac/boundary.jl) | no-slip walls and moving lid via ghost cells |
+| [src/mac/grid.jl](src/mac/grid.jl) | MAC grid on a rectangle (`Grid`) and how each side ends it (closed, open or wrapped around), `Params`, `Fields` (the state and its grid) |
+| [src/mac/boundary.jl](src/mac/boundary.jl) | each side's condition on the grid: which faces are unknowns, where stencils find values beyond the arrays, and `apply_bc!` (known faces, ghost cells, periodic copies) |
 | [src/mac/convection.jl](src/mac/convection.jl) | convective fluxes (central / blend / TVD limiters) |
 | [src/mac/diffusion.jl](src/mac/diffusion.jl) | viscous Laplacian |
 | [src/mac/pressure.jl](src/mac/pressure.jl) | divergence, Poisson operator, CG, projection |
 | [src/mac/solvers.jl](src/mac/solvers.jl) | the solver layer: 1D line solvers (`FFTLine` for each pair of boundary conditions, `DenseLine`) and fast diagonalization (`FastDiag`) |
-| [src/mac/poisson_fft.jl](src/mac/poisson_fft.jl) | direct pressure solve on the solver layer, cosine transforms (the default) |
-| [src/mac/helmholtz.jl](src/mac/helmholtz.jl) | direct solve of the implicit viscous step on the solver layer, sine transforms |
+| [src/mac/poisson_fft.jl](src/mac/poisson_fft.jl) | direct pressure solve on the solver layer, its lines closed as the sides say (the default) |
+| [src/mac/helmholtz.jl](src/mac/helmholtz.jl) | direct solve of the implicit viscous step on the solver layer, its lines closed as the sides say |
 | [src/mac/stepsize.jl](src/mac/stepsize.jl) | default time steps on the MAC grid |
 | [src/mac/mac4.jl](src/mac/mac4.jl) | `MAC4`: fourth-order operators, wall closures, fast-diagonalization pressure and viscous solves |
 | [src/mac/stencils.jl](src/mac/stencils.jl) | Fornberg finite-difference weights, 1D operators with wall closures |
@@ -415,11 +489,18 @@ limiters, time-stepping coefficients and temporal order, full cavity solves, the
 time), rectangles (MAC2's solvers inverting its operators with Δx ≠ Δy, every operator and whole
 runs commuting with the exchange of x and y, second order on 2:1 rectangles in both orientations,
 diagnostics reading every face and cell, default steps following the cells, other discretizations
-refusing other domains), MAC4 (stencil weights, exactness of its operators up to the walls, its direct solves and
+refusing other domains), boundary conditions (each discretization refusing those it does not
+impose; MAC2 setting walls, periodic sides, inflow and outflow face by face, its direct solves and
+projection under ten combinations of sides, its operators commuting with translations on periodic
+grids and with the exchange of x and y under every combination, steps that allocate nothing, the
+exact solutions solving Navier–Stokes and meeting their sides' conditions, and second order on
+manufactured flows through each kind of side), MAC4 (stencil weights, exactness of its operators up to the walls, its direct solves and
 divergence-free projection, fourth-order convergence, temporal orders with time-dependent forcing
 and with a ramped lid), and the DGSEM skeleton's basis and plumbing, with its order checks waiting
 for the operators. The suite then runs every example's check, `examples/<case>/test.jl`: for the
 cavity, Ghia et al. at Re = 100 and, against Botella & Peyret at Re = 1000, an accuracy and
-convergence-order gate for MAC2 and an accuracy check for MAC4. CI runs it on Julia LTS and stable
+convergence-order gate for MAC2 and an accuracy check for MAC4; for the flows with exact
+solutions, their orders of convergence and three exact properties (steady Couette flow, the
+periodic Poiseuille profile's offset, the free-slip vortex as a quarter of the periodic one). CI runs it on Julia LTS and stable
 across Linux and macOS, and one job uploads the coverage of `src/` to Codecov, whose project and
 patch checks ([codecov.yml](codecov.yml)) report on pull requests.

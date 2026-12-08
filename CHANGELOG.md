@@ -13,6 +13,35 @@ the release notes.
 
 ## [Unreleased]
 
+Boundary conditions per side (roadmap step 4).
+
+### Added
+
+- Boundary conditions per side. A problem gives one for each side with `boundary_conditions(pb)`:
+  - `NoSlip`: a wall, moving along itself, in time too;
+  - `FreeSlip`;
+  - `Periodic`;
+  - `Inflow`, with any velocity profile;
+  - `Outflow`.
+
+  MAC2 imposes them all, except that its conjugate-gradient pressure solver (`psolver = :cg`)
+  takes walls and inflows only. MAC4 and the DGSEM refuse any but the cavity's walls.
+- Problems with exact solutions:
+  - `TaylorGreenVortex`, with free-slip walls or periodic;
+  - `CouetteFlow`;
+  - `PoiseuilleFlow`, periodic with a body force, or between an inflow and an outflow;
+  - `KovasznayFlow`;
+  - `StokesSecondProblem`.
+- The example `examples/exact_solutions/`: MAC2's convergence to each of these flows, with a CI
+  check.
+
+### Changed
+
+- MAC2's grid records how each side ends it: closed, open at an outflow, or wrapped around a
+  periodic pair. From that come its unknowns, its stencils beyond the arrays and the solver
+  layer's lines. With the cavity's walls the kernels repeat the earlier arithmetic, so the
+  cavity's results are unchanged bit for bit.
+
 ## [0.1.0] - 2026-12-07
 
 First release: the lid-driven cavity, verified and validated, behind an interface that separates
