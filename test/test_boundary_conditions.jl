@@ -357,7 +357,8 @@ end
         return @allocated IncompressibleCFD.advance!(st, tw, ws, d, pb, ts, 2, 1e-3, 1e-3)
     end
     for pb in (LidDrivenCavity(), ManufacturedSolution(transient = true), TaylorGreenVortex(), TaylorGreenVortex(periodic = true),
-               CouetteFlow(), PoiseuilleFlow(), PoiseuilleFlow(periodic = false), KovasznayFlow(), StokesSecondProblem())
+               CouetteFlow(), PoiseuilleFlow(), PoiseuilleFlow(periodic = false), KovasznayFlow(), StokesSecondProblem(),
+               BackwardFacingStep(L = 2.0))
         @test (@inferred IncompressibleCFD.boundary_conditions(pb)) isa NamedTuple   # their type follows from pb's
         for (scheme, ts) in ((Central(), RK3CN()), (VanLeer(), AB2()))
             @test step_allocs(pb, MAC2(8; scheme), ts) == 0
@@ -441,6 +442,23 @@ end
         @test abs(q(pb, 0.4, 0.9 + e, t)[1] - q(pb, 0.4, 0.9 - e, t)[1]) < 1e-12
     end
     @test bcs.north isa FreeSlip && E.stokes_depth(pb) ≈ sqrt(2 * 0.12 / 5.0)
+end
+
+# Gartling's step: the parabola through the upper half of the inlet, of mean 1 and maximum 3/2 at its
+# middle (Simpson's rule integrates it exactly), the step's face below it and the channel's walls at
+# rest, and an outflow.
+@testset "the backward-facing step is Gartling's" begin
+    E = IncompressibleCFD
+    pb = BackwardFacingStep()
+    @test E.domain(pb) == (30.0, 1.0) && E.viscosity(pb) == 1 / 800
+    @test E.domain(BackwardFacingStep(L = 15.0)) == (15.0, 1.0) && E.viscosity(BackwardFacingStep(Re = 400.0)) == 1 / 400
+    bcs = E.boundary_conditions(pb)
+    @test bcs.south == bcs.north == NoSlip() && bcs.east isa Outflow
+    inflow(y) = bcs.west.velocity(y, 0.7)
+    @test all(inflow(y) == (0.0, 0.0) for y in (0.0, 0.3, 0.5, 1.0))
+    @test inflow(0.75) == (1.5, 0.0) == (E.velocity_scale(pb), 0.0)
+    @test (inflow(0.5)[1] + 4inflow(0.75)[1] + inflow(1.0)[1]) / 6 * 0.5 == 0.5        # the flux through the inlet
+    @test !E.has_initial_velocity(pb) && !E.has_forcing(pb) && !E.has_exact_solution(pb)
 end
 
 # The ghost-cell closure of a no-slip wall has an O(1) truncation error in the first row of faces,

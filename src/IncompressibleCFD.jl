@@ -4,7 +4,7 @@ using FFTW
 
 include("interface.jl")          # Problem / Discretization / TimeScheme and the interface contract
 include("boundary_conditions.jl") # NoSlip, FreeSlip, Periodic, Inflow, Outflow
-include("problems.jl")           # the cavity, flows with exact solutions, the manufactured solution
+include("problems.jl")           # the cavity, the backward-facing step, exact and manufactured solutions
 include("timestepping.jl")       # Euler, AB2, RK3, RK3CN, written against the interface
 
 include("mac/grid.jl")           # MAC2: second-order staggered finite volumes
@@ -27,7 +27,8 @@ include("dgsem/operators.jl")
 include("driver.jl")             # simulate, solve_cavity
 include("verification.jl")       # manufactured-solution checks for any discretization
 
-export Problem, LidDrivenCavity, TaylorGreenVortex, CouetteFlow, PoiseuilleFlow, KovasznayFlow, StokesSecondProblem
+export Problem, LidDrivenCavity, BackwardFacingStep
+export TaylorGreenVortex, CouetteFlow, PoiseuilleFlow, KovasznayFlow, StokesSecondProblem
 export ManufacturedSolution
 export BoundaryCondition, NoSlip, FreeSlip, Periodic, Inflow, Outflow
 export Discretization, MAC2, MAC4, DGSEM
