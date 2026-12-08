@@ -33,6 +33,31 @@ velocity_scale(pb::LidDrivenCavity) = abs(pb.ulid)
 lid_speed(pb::LidDrivenCavity, t) = pb.tramp > 0 ? pb.ulid * sin(0.5π * min(t / pb.tramp, 1.0))^2 : pb.ulid
 ramp_time(pb::LidDrivenCavity) = pb.tramp
 
+# Taylor–Green vortex on [0, L]² (L = π by default) with free-slip walls: the decaying cellular flow
+#   u = a sin(kx) cos(ky),  v = -a cos(kx) sin(ky),  p = (a²/4)(cos 2kx + cos 2ky),
+# with k = π/L and a = U0 exp(-2νk²t). Its convective term is a gradient, balanced by the pressure,
+# so it solves Navier–Stokes without forcing. On every wall the normal velocity and the shear of the
+# tangential one vanish, so it is exact under free-slip walls as in a periodic box. Re = U0 / (k ν).
+struct TaylorGreenVortex <: Problem
+    Re::Float64
+    U0::Float64
+    L::Float64
+end
+TaylorGreenVortex(; Re = 100.0, U0 = 1.0, L = π) = TaylorGreenVortex(Re, U0, L)
+domain(pb::TaylorGreenVortex) = (pb.L, pb.L)
+viscosity(pb::TaylorGreenVortex) = abs(pb.U0) * pb.L / (π * pb.Re)
+velocity_scale(pb::TaylorGreenVortex) = abs(pb.U0)
+boundary_conditions(::TaylorGreenVortex) = (south = FreeSlip(), east = FreeSlip(), north = FreeSlip(), west = FreeSlip())
+has_initial_velocity(::TaylorGreenVortex) = true
+has_exact_solution(::TaylorGreenVortex) = true
+initial_velocity(pb::TaylorGreenVortex, x, y) = exact_solution(pb, x, y, 0.0)[1:2]
+
+function exact_solution(pb::TaylorGreenVortex, x, y, t)
+    ξ, η = x / pb.L, y / pb.L
+    a = pb.U0 * exp(-2 * viscosity(pb) * (π / pb.L)^2 * t)
+    return (a * sinpi(ξ) * cospi(η), -a * cospi(ξ) * sinpi(η), a^2 / 4 * (cospi(2ξ) + cospi(2η)))
+end
+
 # Manufactured solution on [0, Lx] x [0, Ly] (the unit square by default) with no-slip on all four
 # walls (lid at rest). In the scaled coordinates ξ = x / Lx and η = y / Ly, the stream function
 # ψ = A g(t) S(ξ) S(η) with S(s) = sin²(πs) gives u = ψ_y and v = -ψ_x, which vanish on every wall,

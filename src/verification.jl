@@ -1,15 +1,19 @@
-# Verification against the manufactured solution (problems.jl), for any discretization: the helpers
-# build discretizations with `make(n)` (n = cells per side, or elements per side for a DGSEM) and use
-# only the interface, so the same calls check every discretization (see the README).
+# Verification against the manufactured solution (problems.jl), or any problem with an exact
+# solution, for any discretization: the helpers build discretizations with `make(n)` (n = cells per
+# side, or elements per side for a DGSEM) and use only the interface, so the same calls check every
+# discretization (see the README).
 
 order_of(e, ns) = [log(e[k-1] / e[k]) / log(ns[k] / ns[k-1]) for k in 2:length(ns)]
 
-# Steady manufactured solution for each n: max velocity and pressure errors and observed orders.
-function mms_convergence(make, ns; pb = ManufacturedSolution(), ts = RK3CN(), tol = 1e-10, maxit = 400_000)
+# Max velocity and pressure errors for each n and the observed orders, at the steady state or, with
+# tend, at that time (with steps dt if given; keep them small enough for the spatial error to dominate).
+function mms_convergence(make, ns; pb = ManufacturedSolution(), ts = RK3CN(), tol = 1e-10, maxit = 400_000,
+                         tend = nothing, dt = nothing)
     errs = map(ns) do n
         d = make(n)
-        s = simulate(pb, d, ts; tol, maxit)
-        s.residual <= tol || @warn "n = $n stopped at residual $(s.residual) > tol = $tol; its errors include iteration error"
+        s = simulate(pb, d, ts; tol, maxit, tend, dt)
+        tend === nothing && s.residual > tol &&
+            @warn "n = $n stopped at residual $(s.residual) > tol = $tol; its errors include iteration error"
         (velocity_error(d, s.state, pb, s.t), pressure_error(d, s.state, pb, s.t))
     end
     eu, ep = first.(errs), last.(errs)

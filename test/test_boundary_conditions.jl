@@ -20,6 +20,14 @@ sides(south, east, north, west) = (; south, east, north, west)
 const FREE = sides(FreeSlip(), FreeSlip(), FreeSlip(), FreeSlip())
 sliding(a) = NoSlip((s, t) -> a * (1 + s^2) * sin(1 + t))       # varies along the wall and in time
 
+# No-slip walls sliding at the vortex's own tangential velocity, which varies along each wall and
+# decays in time.
+function sliding_walls(pb::TaylorGreenVortex)
+    L, q = pb.L, (x, y, t) -> IncompressibleCFD.exact_solution(pb, x, y, t)
+    return sides(NoSlip((x, t) -> q(x, 0.0, t)[1]), NoSlip((y, t) -> q(L, y, t)[2]),
+                 NoSlip((x, t) -> q(x, L, t)[1]), NoSlip((y, t) -> q(0.0, y, t)[2]))
+end
+
 @testset "the cavity's walls are every problem's default" begin
     pb = LidDrivenCavity(ulid = 2.0, tramp = 1.0)
     bcs = IncompressibleCFD.boundary_conditions(pb)
@@ -101,4 +109,45 @@ end
         @test maximum(abs, W[2:Nx, 2:Ny+1] .- U[2:Nx, 2:Ny+1]) < 1e-12
         @test maximum(abs, X[2:Nx+1, 2:Ny] .- V[2:Nx+1, 2:Ny]) < 1e-12
     end
+end
+
+@testset "the Taylor–Green vortex solves Navier–Stokes under free-slip walls" begin
+    pb = TaylorGreenVortex(Re = 37.0, U0 = 1.3, L = 2.0)
+    ν, e = IncompressibleCFD.viscosity(pb), 1e-3                       # differencing step
+    q(x, y, t) = IncompressibleCFD.exact_solution(pb, x, y, t)        # (u, v, p)
+    for (x, y, t) in ((0.31, 0.77, 0.4), (1.8, 0.12, 1.7), (0.05, 1.5, 2.9))
+        Q(a, b, c) = q(x + a, y + b, t + c)
+        D(a, b, c) = (.-Q(2a, 2b, 2c) .+ 8 .* Q(a, b, c) .- 8 .* Q(-a, -b, -c) .+ Q(-2a, -2b, -2c)) ./ 12e
+        D2(a, b) = (.-Q(2a, 2b, 0) .+ 16 .* Q(a, b, 0) .- 30 .* Q(0, 0, 0) .+ 16 .* Q(-a, -b, 0) .- Q(-2a, -2b, 0)) ./ 12e^2
+        (u, v, _), qt, qx, qy, lap = Q(0, 0, 0), D(0, 0, e), D(e, 0, 0), D(0, e, 0), D2(e, 0) .+ D2(0, e)
+        @test abs(qt[1] + u * qx[1] + v * qy[1] + qx[3] - ν * lap[1]) < 1e-6
+        @test abs(qt[2] + u * qx[2] + v * qy[2] + qy[3] - ν * lap[2]) < 1e-6
+        @test abs(qx[1] + qy[2]) < 1e-8
+    end
+    for s in (0.3, 1.1, 1.9), t in (0.0, 0.8), w in (0.0, 2.0)        # no normal velocity, no shear
+        @test q(w, s, t)[1] == 0 && q(s, w, t)[2] == 0
+        @test abs(q(w + e, s, t)[2] - q(w - e, s, t)[2]) < 1e-12 && abs(q(s, w + e, t)[1] - q(s, w - e, t)[1]) < 1e-12
+    end
+    @test IncompressibleCFD.velocity_scale(pb) == q(1.0, 0.0, 0.0)[1] == 1.3            # U0, at (L/2, 0)
+    @test IncompressibleCFD.domain(TaylorGreenVortex()) == (1.0π, 1.0π)
+    @test IncompressibleCFD.viscosity(TaylorGreenVortex(Re = 50.0)) ≈ 1 / 50       # Re = U0 / (k ν), k = 1
+end
+
+# The pressure is first order in time (ROADMAP), so the steps are small enough for the spatial error
+# to dominate it.
+@testset "MAC2 is second order on the Taylor–Green vortex with free-slip walls" begin
+    for ts in (RK3CN(), AB2())
+        r = mms_convergence(n -> MAC2(n), (16, 32, 64); pb = TaylorGreenVortex(Re = 100.0), ts, tend = 1.0, dt = 2.5e-3)
+        @test all(>(1.9), r.order_u) && all(>(1.9), r.order_p)        # 1.98-2.09 observed
+    end
+end
+
+# The ghost-cell closure of a no-slip wall has an O(1) truncation error in the first row of faces,
+# which spreads into a layer of thickness √(νt): the order shows once the grid resolves it (at
+# Re = 100 and t = 1 it is still 1.7 from N = 32 to 64). With walls that move, the pressure's time
+# error is larger, hence the smaller step.
+@testset "MAC2 is second order with no-slip walls moving on every side" begin
+    tg = TaylorGreenVortex(Re = 10.0)
+    r = mms_convergence(n -> MAC2(n), (16, 32); pb = WithBCs(tg, sliding_walls(tg)), tend = 2.0, dt = 2.0 / 3200)
+    @test r.order_u[1] > 1.9 && r.order_p[1] > 1.9                    # 1.95 and 2.03 observed
 end
