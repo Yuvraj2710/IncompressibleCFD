@@ -54,14 +54,22 @@ merge, and each is released as a new minor version ([CHANGELOG.md](CHANGELOG.md)
   bit for bit as before and MAC4 to rounding. Verified: each line reproduces its operator assembled
   from the closures, and all 100 pairs of lines, in the four fast and dense mixes, invert L and
   I − cL to rounding, singular pairs included.
+- Step 4, boundary conditions per side: a problem gives one per side, `boundary_conditions(pb)`,
+  from `NoSlip` (a wall moving along itself, in time too), `FreeSlip`, `Periodic`, `Inflow` and
+  `Outflow`.
+  - **How MAC2 imposes them.** Each side ends MAC2's grid as closed, open (an outflow, whose
+    normal faces are unknowns) or wrapped around (periodic). From that come the unknown faces,
+    where the stencils read beyond the arrays, and how the solver layer's lines close. With the
+    cavity's walls the kernels repeat the earlier arithmetic bit for bit.
+  - **Verification.** Seven exact solutions in [examples/exact_solutions/](examples/exact_solutions/):
+    the Taylor–Green vortex (periodic and with free-slip walls), Couette, Poiseuille (periodic, and
+    inflow with outflow), Kovasznay at Re = 40 and Stokes' second problem. Also manufactured flows
+    through each kind of side. All converge at second order, except the pressure within a few cells
+    of the corners where an inflow meets another side, which is first order (see the notes below).
+  - **Other discretizations.** MAC4 and the DGSEM refuse any but the cavity's walls.
 
 ## Phase 1: examples, domains, boundary conditions
 
-4. **Boundary conditions per side.** Moving no-slip wall on any side (time-dependent), free-slip,
-   periodic, inflow profile, outflow. *Verify against exact solutions:* Couette flow; Poiseuille
-   flow (periodic with a pressure gradient, and inflow/outflow); the Taylor–Green vortex (periodic,
-   and on [0, π]² with free-slip walls, where it is also exact); Kovasznay flow at Re = 40; Stokes'
-   second problem (oscillating wall); manufactured solutions with each boundary type.
 5. **Laminar backward-facing step** (Gartling 1990, Re = 800): the channel [0, 30] × [−0.5, 0.5]
    with a parabolic inflow on the upper half of the inlet. *Validate:* separation and reattachment
    lengths and velocity profiles against Gartling (1990) and Erturk (2008). This is the test of
@@ -146,6 +154,9 @@ merge, and each is released as a new minor version ([CHANGELOG.md](CHANGELOG.md)
 ## Any time
 
 - Rotational pressure correction: today the pressure is only first order in time.
+- TVD limiters next to an inflow and a free-slip wall: they fall back to upwind there. A closure
+  from the boundary data (the inflow's values, the free-slip wall's mirror image) would keep them
+  at second order.
 - Newton–Krylov steady solver and linear stability analysis: faster steady states, and the Hopf
   point of step 21 computed directly.
 - Documentation site (Documenter.jl), Aqua.jl checks, registration in Julia's General registry.
@@ -155,9 +166,10 @@ merge, and each is released as a new minor version ([CHANGELOG.md](CHANGELOG.md)
 **The solver layer** (step 3). The FFTW transform of each pair of boundary conditions is tabulated
 in [src/mac/solvers.jl](src/mac/solvers.jl): "cell" unknowns sit at cell centres (pressure, and a
 velocity component tangential to the boundaries), "face" unknowns on the faces normal to the
-direction (the normal velocity). For step 4, each side's condition picks, for the pressure and each
-velocity component along each direction, the cell or face line and its closure at that end. A
-Dirichlet pressure at an outlet removes the pressure null space. On a stretched grid MAC2's 1D
+direction (the normal velocity). Each side's condition picks, for the pressure and each velocity
+component along each direction, the cell or face line and its closure at that end
+([src/mac/boundary.jl](src/mac/boundary.jl)). A Dirichlet pressure at an outlet removes the
+pressure null space. On a stretched grid MAC2's 1D
 operator is similar to a symmetric matrix, so its spectrum stays real (eigenvector condition
 number about 2 in a test) and the dense branch (`DenseLine`) is safe.
 
@@ -168,6 +180,15 @@ exactness. The steady manufactured flows lose linear stability at Re ≈ 40 (def
 above that a steady run can settle on another steady state without any warning, so steady
 manufactured-solution runs on elongated domains use Re = 10. Check the threshold whenever a new
 domain or boundary condition gets a manufactured solution.
+
+**Corners with an inflow** (step 4). The ghost cells impose a side's velocity with an O(h²) slip.
+Where two walls meet, the slip vanishes at the corner. Where an inflow with a curved profile meets
+another side it does not, and the jump it leaves makes the pressure first order within a few cells
+of that corner ([examples/exact_solutions/](examples/exact_solutions/)). So measure pressure orders
+away from such corners, as the example does, and expect the same at the backward-facing step's
+inlet. The TVD limiters fall back to upwind next to every closed side, for want of a value beyond
+it. Next to an inflow that makes the pressure first order there too, so the cases with an inflow
+use central convection where they can.
 
 **Bit-identical cavity results.** Write a generalized kernel as (f_e − f_w + r f_n − r f_s)/Δx with
 r = Δx/Δy, multiplying term by term and keeping the left-to-right order; with r = 1.0 it repeats
