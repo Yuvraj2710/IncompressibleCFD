@@ -7,7 +7,7 @@ abstract type AbstractMAC <: Discretization end
 # The second-order staggered (MAC) finite-volume discretization behind the Discretization interface
 # (interface.jl), with Nx x Ny cells on the problem's domain [0, Lx] x [0, Ly] (domain(pb)), so its
 # cells are Lx/Nx by Ly/Ny. Its state is Fields (U, V, P with one ghost layer, grid.jl); boundary
-# conditions are imposed strongly on the wall faces and through ghost cells (boundary.jl).
+# conditions are imposed strongly on the known faces and through ghost cells (boundary.jl).
 struct MAC2{S<:ConvectionScheme} <: AbstractMAC
     Nx::Int                     # cells along x
     Ny::Int                     # cells along y
@@ -22,9 +22,11 @@ function MAC2(Nx::Int, Ny::Int; scheme::ConvectionScheme = Central(), psolver::S
 end
 MAC2(N::Int; kw...) = MAC2(N, N; kw...)
 
-grid(d::MAC2, pb::Problem) = Grid(d.Nx, d.Ny, domain(pb)...)
+grid(d::MAC2, pb::Problem) = Grid(d.Nx, d.Ny, domain(pb)..., grid_ends(boundary_conditions(pb)))
 supports_domain(::MAC2, Lx, Ly) = true
-supports_boundary_conditions(::MAC2, pb) = all(bc -> bc isa Union{NoSlip, FreeSlip}, boundary_conditions(pb))
+# Every condition, but the conjugate-gradient solver's operator (neglap!) has a Neumann end on every
+# side, so with it walls and inflow only.
+supports_boundary_conditions(d::MAC2, pb) = d.psolver === :fft || all(e -> e isa Closed, grid_ends(boundary_conditions(pb)))
 
 struct MACWorkspace{S, H, BC}
     solver::S                   # FFTSolver or PressureWS; project! leaves div(u*) in solver.D
@@ -37,7 +39,7 @@ function workspace(d::MAC2, pb::Problem, ts::TimeScheme)
     check_boundary_conditions(d, pb)
     g = grid(d, pb)
     bcs = boundary_conditions(pb)
-    solver = d.psolver === :fft ? FFTSolver(g, bcs) : PressureWS(g)
+    solver = d.psolver === :fft ? FFTSolver(g) : PressureWS(g)
     hz = uses_implicit_viscous(ts) ? Helmholtz(g, bcs) : nothing
     return MACWorkspace(solver, hz, zeros(g.Nx, g.Ny), bcs)
 end
@@ -52,11 +54,10 @@ function initial_state(d::AbstractMAC, pb::Problem)
     g = grid(d, pb)
     f = Fields(g)
     if has_initial_velocity(pb)
-        Nx, Ny = g.Nx, g.Ny
-        for j in 2:Ny+1, i in 2:Nx
+        for j in 2:g.Ny+1, i in u_unknowns(g)
             f.U[i, j] = initial_velocity(pb, uface(g, i, j)...)[1]
         end
-        for j in 2:Ny, i in 2:Nx+1
+        for j in v_unknowns(g), i in 2:g.Nx+1
             f.V[i, j] = initial_velocity(pb, vface(g, i, j)...)[2]
         end
     end
@@ -69,11 +70,10 @@ laplacian!(L::Tuple, d::MAC2, ws, st::Fields, pb::Problem, t) = laplacian!(L[1],
 
 function add_forcing!(F::Tuple, d::AbstractMAC, ws, pb::Problem, t)
     g = grid(d, pb)
-    Nx, Ny = g.Nx, g.Ny
-    @inbounds for j in 2:Ny+1, i in 2:Nx
+    @inbounds for j in 2:g.Ny+1, i in u_unknowns(g)
         F[1][i, j] += forcing(pb, uface(g, i, j)..., t)[1]
     end
-    @inbounds for j in 2:Ny, i in 2:Nx+1
+    @inbounds for j in v_unknowns(g), i in 2:g.Nx+1
         F[2][i, j] += forcing(pb, vface(g, i, j)..., t)[2]
     end
     return nothing
@@ -131,12 +131,11 @@ function velocity_error(d::AbstractMAC, st::Fields, pb::Problem, t)
     check_exact(pb)
     check_state_domain(st, pb)
     g = st.grid
-    Nx, Ny = g.Nx, g.Ny
     e = 0.0
-    for j in 2:Ny+1, i in 2:Nx
+    for j in 2:g.Ny+1, i in u_unknowns(g)
         e = max(e, abs(st.U[i, j] - exact_solution(pb, uface(g, i, j)..., t)[1]))
     end
-    for j in 2:Ny, i in 2:Nx+1
+    for j in v_unknowns(g), i in 2:g.Nx+1
         e = max(e, abs(st.V[i, j] - exact_solution(pb, vface(g, i, j)..., t)[2]))
     end
     return e
