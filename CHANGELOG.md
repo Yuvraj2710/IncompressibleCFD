@@ -13,6 +13,11 @@ the release notes.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-09
+
+The laminar backward-facing step (roadmap step 5): Gartling's (1990) step at Re = 800, validated
+by a grid-convergence study, and a fix for the outflow instability it exposed.
+
 ### Added
 
 - `BackwardFacingStep` problem: Gartling's (1990) backward-facing step at Re = 800, the standard
@@ -92,6 +97,7 @@ later.
   Botella & Peyret (1998) at Re = 1000, with its reference data and a CI check; numerical studies
   in `studies/`.
 
-[Unreleased]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Yuvraj2710/IncompressibleCFD/releases/tag/v0.1.0
