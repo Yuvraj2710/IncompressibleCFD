@@ -71,11 +71,15 @@ merge, and each is released as a new minor version ([CHANGELOG.md](CHANGELOG.md)
   [examples/backward_facing_step/](examples/backward_facing_step/). The outflow condition was the
   main test: an instability in the convective fluxes' mirror closure at the outflow was found and
   fixed (they now continue the velocity linearly beyond it; the viscous fluxes keep the mirror).
-  - **Validation.** The separation and reattachment points (x₁, x₂, x₃), the eddy-centre stream
-    functions and vorticities converge at second order toward Gartling (1990), Gresho et al. (1993),
-    Keskar & Lyn (1999) and Grigoriev & Dargush (1999). Profiles are compared against Erturk
-    (2008), who uses an inlet channel that makes his eddies about 3% shorter; Gartling's own
-    profile table is in his paywalled paper.
+  - **Validation.** On grids of 16 to 128 cells across the channel, the separation and
+    reattachment points (x₁, x₂, x₃) and the eddy-centre stream functions converge at observed
+    orders of 1.6 to 3.7. Extrapolated, x₁ and x₃ are within 0.25% of Gartling's (1990) and x₂ is
+    0.5% short, where Gresho et al. (1993), Keskar & Lyn (1999) and Grigoriev & Dargush (1999)
+    agree with Gartling's to 0.2%. The vorticity at the eddy centres converges to values 1% and
+    13% smaller than Gartling's; it changes steeply across each eddy, and at his reported centres
+    ours is within 0.3% of his. Profiles are compared against Erturk (2008), who uses an inlet
+    channel that makes his eddies about 3% shorter; Gartling's own profile table is in his
+    paywalled paper.
   - **Outlet sensitivity.** Moving the outflow from x = 40 to x = 15 changes the velocity upstream
     of x = 10 by at most 3e-6, and the eddy diagnostics not at all in the digits shown. L = 30 is
     more than sufficient.
