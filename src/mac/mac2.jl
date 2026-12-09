@@ -6,19 +6,23 @@ abstract type AbstractMAC <: Discretization end
 
 # The second-order staggered (MAC) finite-volume discretization behind the Discretization interface
 # (interface.jl), with Nx x Ny cells on the problem's domain [0, Lx] x [0, Ly] (domain(pb)), so its
-# cells are Lx/Nx by Ly/Ny. Its state is Fields (U, V, P with one ghost layer, grid.jl); boundary
-# conditions are imposed strongly on the known faces and through ghost cells (boundary.jl).
-struct MAC2{S<:ConvectionScheme} <: AbstractMAC
+# cells are Lx/Nx by Ly/Ny. Its state is Fields (U, V, P with one ghost layer and the transported
+# scalars, grid.jl); boundary conditions are imposed strongly on the known faces and through ghost
+# cells (boundary.jl, scalar_transport.jl). The scalars are convected with scalar_scheme, by
+# default the velocity's scheme.
+struct MAC2{S<:ConvectionScheme, T<:ConvectionScheme} <: AbstractMAC
     Nx::Int                     # cells along x
     Ny::Int                     # cells along y
     scheme::S
+    scalar_scheme::T
     psolver::Symbol             # :fft (DCT direct solve) or :cg
 end
 
-function MAC2(Nx::Int, Ny::Int; scheme::ConvectionScheme = Central(), psolver::Symbol = :fft)
+function MAC2(Nx::Int, Ny::Int; scheme::ConvectionScheme = Central(), scalar_scheme::ConvectionScheme = scheme,
+              psolver::Symbol = :fft)
     psolver in (:fft, :cg) || throw(ArgumentError("psolver must be :fft (DCT direct) or :cg (conjugate gradient)"))
     Grid(Nx, Ny)                # checks the cell counts
-    return MAC2(Nx, Ny, scheme, psolver)
+    return MAC2(Nx, Ny, scheme, scalar_scheme, psolver)
 end
 MAC2(N::Int; kw...) = MAC2(N, N; kw...)
 
@@ -27,38 +31,55 @@ supports_domain(::MAC2, Lx, Ly) = true
 # Every condition, but the conjugate-gradient solver's operator (neglap!) has a Neumann end on every
 # side, so with it walls and inflow only.
 supports_boundary_conditions(d::MAC2, pb) = d.psolver === :fft || all(e -> e isa Closed, grid_ends(boundary_conditions(pb)))
+supports_scalars(::MAC2, pb) = true
 
-struct MACWorkspace{S, H, BC}
+struct MACWorkspace{S, H, BC, SC, SH}
     solver::S                   # FFTSolver or PressureWS; project! leaves div(u*) in solver.D
     hz::H                       # Helmholtz for implicit viscosity, otherwise nothing
     Φ::Matrix{Float64}          # pressure increment, kept between steps (CG warm-starts from it)
     bcs::BC                     # boundary conditions from the problem
+    scalars::SC                 # the problem's scalars
+    shz::SH                     # each scalar's FastDiag for implicit diffusion, otherwise nothing
+    sr::Matrix{Float64}         # right-hand side and solution of a scalar's implicit diffusion
 end
 
 function workspace(d::MAC2, pb::Problem, ts::TimeScheme)
     check_boundary_conditions(d, pb)
+    check_scalars(d, pb)
     g = grid(d, pb)
     bcs = boundary_conditions(pb)
     solver = d.psolver === :fft ? FFTSolver(g) : PressureWS(g)
     hz = uses_implicit_viscous(ts) ? Helmholtz(g, bcs) : nothing
-    return MACWorkspace(solver, hz, zeros(g.Nx, g.Ny), bcs)
+    sc = scalars(pb)
+    implicit = uses_implicit_viscous(ts) && !isempty(sc)
+    shz = implicit ? map(s -> scalar_fastdiag(g, s.bcs), sc) : nothing
+    return MACWorkspace(solver, hz, zeros(g.Nx, g.Ny), bcs, sc, shz, implicit ? zeros(g.Nx, g.Ny) : zeros(0, 0))
 end
 
 velocity(f::Fields) = (f.U, f.V)
 pressure(f::Fields) = f.P
+scalar_fields(f::Fields) = f.C
 
 uface(g::Grid, i, j) = ((i - 1) * g.dx, (j - 1.5) * g.dy)      # position of U[i, j]
 vface(g::Grid, i, j) = ((i - 1.5) * g.dx, (j - 1) * g.dy)      # position of V[i, j]
+centre(g::Grid, i, j) = ((i - 1.5) * g.dx, (j - 1.5) * g.dy)   # position of C[i, j], a scalar
 
 function initial_state(d::AbstractMAC, pb::Problem)
     g = grid(d, pb)
-    f = Fields(g)
+    sc = scalars(pb)
+    f = Fields(g, keys(sc))
     if has_initial_velocity(pb)
         for j in 2:g.Ny+1, i in u_unknowns(g)
             f.U[i, j] = initial_velocity(pb, uface(g, i, j)...)[1]
         end
         for j in v_unknowns(g), i in 2:g.Nx+1
             f.V[i, j] = initial_velocity(pb, vface(g, i, j)...)[2]
+        end
+    end
+    for (C, s) in zip(f.C, sc)
+        s.initial === nothing && continue
+        for j in 2:g.Ny+1, i in 2:g.Nx+1
+            C[i, j] = s.initial(centre(g, i, j)...)
         end
     end
     return f
@@ -98,9 +119,17 @@ end
 implicit_viscous!(d::MAC2, ws::MACWorkspace, st::Fields, c, pb::Problem, t) =
     helmholtz!(st.U, st.V, ws.hz, st.grid, c, ws.bcs, t)
 
+# The velocity's step, and each scalar's with its diffusivity and convection scheme, whichever is
+# smallest. A small diffusivity can bind as well as a large one: Euler and AB2 with central
+# convection need diffusion to be stable, dt <= 2κ/U² and κ/U².
 function stable_dt(d::MAC2, pb::Problem, ts::TimeScheme)
     U, nu = velocity_scale(pb), viscosity(pb)
-    return stable_dt(grid(d, pb), Params(U / nu, U, nu), ts, d.scheme)
+    g = grid(d, pb)
+    dt = stable_dt(g, Params(U / nu, U, nu), ts, d.scheme)
+    for κ in diffusivities(pb)
+        dt = min(dt, stable_dt(g, Params(U / κ, U, κ), ts, d.scalar_scheme))
+    end
+    return dt
 end
 
 # u along x = Lx/2 and v along y = Ly/2, which are grid lines because Nx and Ny are even.

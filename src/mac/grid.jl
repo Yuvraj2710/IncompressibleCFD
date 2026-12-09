@@ -55,12 +55,17 @@ end
 
 Params(; Re::Real = 100.0, ulid::Real = 1.0) = Params(Re, ulid, abs(ulid) / Re)  # Re = |U| L / ν, L = 1
 
-# The state of a MAC discretization, and the grid it lives on.
-struct Fields{G<:Grid}
+# The state of a MAC discretization, and the grid it lives on. The transported scalars, named as
+# in scalars(pb), sit at the cell centres with one ghost layer: C.name[i+1, j+1] is the value at
+# the centre of cell (i, j), each array (Nx+2) x (Ny+2).
+struct Fields{G<:Grid, S<:NamedTuple}
     U::Matrix{Float64}
     V::Matrix{Float64}
     P::Matrix{Float64}
+    C::S
     grid::G
 end
 
-Fields(g::Grid) = Fields(zeros(g.Nx + 1, g.Ny + 2), zeros(g.Nx + 2, g.Ny + 1), zeros(g.Nx, g.Ny), g)
+Fields(g::Grid, names::Tuple = ()) =
+    Fields(zeros(g.Nx + 1, g.Ny + 2), zeros(g.Nx + 2, g.Ny + 1), zeros(g.Nx, g.Ny),
+           NamedTuple{names}(ntuple(_ -> zeros(g.Nx + 2, g.Ny + 2), length(names))), g)

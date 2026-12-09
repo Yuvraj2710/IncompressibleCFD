@@ -18,6 +18,7 @@ include("mac/poisson_fft.jl")
 include("mac/helmholtz.jl")
 include("mac/stepsize.jl")
 include("mac/mac2.jl")
+include("mac/scalar_transport.jl")
 include("mac/stencils.jl")       # MAC4: fourth-order staggered finite differences
 include("mac/mac4.jl")
 
