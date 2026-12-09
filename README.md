@@ -12,11 +12,14 @@ square, and at second order on 2:1 rectangles in both orientations. Each side of
 its own **boundary condition**: a no-slip wall (moving along itself, in time too), a free-slip
 wall, periodic, an inflow or an outflow. These are verified against seven flows with exact
 solutions (Taylor–Green, Couette, Poiseuille, Kovasznay, Stokes' second problem) and manufactured
-flows through each kind of side. Problems, spatial discretizations and time schemes are separate
-modules behind a small interface, so a new discretization (a DGSEM, say) plugs into the existing
-time schemes and verification ([Architecture](#architecture)). [ROADMAP.md](ROADMAP.md) sets out
-what comes next, step by step: the backward-facing step, heat transfer, k-ε and other turbulence
-models, multiphase flow, each with its validation cases.
+flows through each kind of side, and validated on the **backward-facing step** at Re = 800 against
+Gartling (1990). Any number of **transported scalars** (a temperature, a concentration) ride on
+the flow, each with its own diffusivity, sources and boundary conditions, verified at second order
+against manufactured solutions through every kind of side. Problems, spatial discretizations and
+time schemes are separate modules behind a small interface, so a new discretization (a DGSEM, say)
+plugs into the existing time schemes and verification ([Architecture](#architecture)).
+[ROADMAP.md](ROADMAP.md) sets out what comes next, step by step: buoyancy-driven flows, variable
+properties, k-ε and other turbulence models, multiphase flow, each with its validation cases.
 
 The scheme is a **projection (fractional-step) method** on a **staggered MAC grid**:
 
@@ -25,8 +28,9 @@ The scheme is a **projection (fractional-step) method** on a **staggered MAC gri
 - incremental pressure correction; pressure-Poisson solved exactly by **fast transforms** matched to the sides (FFTW: cosine transforms between walls, sine or quarter-wave transforms where an outflow fixes the pressure, real FFTs across periodic sides), with matrix-free **conjugate gradients** kept as an option for walls and inflows (`psolver = :cg`)
 - **boundary conditions per side**: `NoSlip` walls moving along themselves in time, `FreeSlip` walls, `Periodic` sides, `Inflow` with any velocity profile, and `Outflow` (MAC2)
 - selectable convection: 2nd-order **central**, a central/upwind **blend**, or flux-limited **TVD** schemes (`VanLeer`, `Koren`, `Minmod`, `Superbee`, `MC`) that stay bounded at high Reynolds number
+- **transported scalars** (MAC2): any number, each with its own diffusivity, source and `Dirichlet`, `Neumann` or `Periodic` sides, convected in flux form by any of these schemes (the TVD ones keep a front within its bounds) and diffused explicitly or, with RK3-CN, implicitly by a direct solve by fast transforms
 - a **fourth-order** discretization of the same grid (`MAC4`): fourth-order differences and interpolations inside, one-sided closures at the walls that need no pressure boundary condition, and the resulting non-symmetric pressure and viscous systems inverted exactly by **fast diagonalization** (both are separable, with nearly normal 1D factors)
-- runs to **steady state** (iterate until the velocity residual drops below `tol`) or as a **transient** to `tend` with a smooth lid ramp-up
+- runs to **steady state** (iterate until the residual of the velocity, and of every scalar, drops below `tol`) or as a **transient** to `tend` with a smooth lid ramp-up
 - **rectangular domains**: a problem is posed on `Lx × Ly`, and `MAC2(Nx, Ny)` covers it with `Nx × Ny` cells, which need not be square
 
 ## Quick start
@@ -89,6 +93,34 @@ k = simulate(KovasznayFlow(), MAC2(48, 64), RK3CN(); tol = 1e-10)  # a flow with
 
 MAC2 imposes every condition (with `psolver = :cg`, walls and inflows only); MAC4 and the DGSEM
 impose the cavity's walls only and refuse the others.
+
+A problem can also carry **transported scalars**, each obeying ∂c/∂t + ∇·(u c) = κ∇²c + s with
+its own diffusivity κ, source s and boundary conditions. `WithScalars` adds them to any problem,
+here heat to the channel above, entering cold, with its lower wall hot and its upper wall
+insulated:
+
+```julia
+heat = Scalar(diffusivity = 0.01, bcs = (south = Dirichlet(1.0), east = Neumann(), north = Neumann(), west = Dirichlet(0.0)))
+h = simulate(WithScalars(Channel(), (; T = heat)), MAC2(128, 32), RK3CN(); tol = 1e-8)   # 2 s
+h.state.C.T      # the temperature at the cell centres, with a layer of ghost cells around them
+```
+
+`Scalar` also takes a `source`, `(x, y, t) -> s`, an `initial` value, `(x, y) -> c` (zero by
+default), and an `exact` solution, `(x, y, t) -> c`. A problem of your own declares its scalars by
+extending `IncompressibleCFD.scalars(pb)` to return such a NamedTuple. Their conditions, one per
+side, take functions of `(s, t)` as the velocity's do:
+
+| Condition | Imposes |
+|---|---|
+| `Dirichlet(c)`, `Dirichlet((s, t) -> c)` | the scalar's value on the side |
+| `Neumann()`, `Neumann(q)`, `Neumann((s, t) -> q)` | its derivative along the outward normal: zero unless given (an insulated wall, or an outflow the scalar leaves unchanged) |
+| `Periodic()` | where the flow is periodic, and only there |
+
+The scalars are passive: the flow is the same, bit for bit, with them or without. MAC2 convects
+them with its velocity's scheme or with another (`MAC2(n; scalar_scheme = VanLeer())`), and
+diffuses them implicitly with RK3-CN and explicitly with the other schemes; the default step
+accounts for each one's diffusivity, and a steady run waits for them too. MAC4 and the DGSEM refuse
+problems with scalars.
 
 ## Examples
 
@@ -224,6 +256,32 @@ this, and why TVD limiters lose an order next to an inflow. With the cavity's wa
 generalized kernels repeat the earlier arithmetic, so every result above is unchanged bit for
 bit.
 
+**Transported scalars (MAC2).** `manufactured_scalar(pb; diffusivity, sides)` builds a smooth
+scalar with no symmetry about any side, carried by a flow whose velocity is exact; its source
+makes it exact, and its data on each side are its own (value or outward derivative). From the
+exact scalar at t = 0 to t = 0.25 with RK3-CN and κ = 0.02, MAC2 converges at second order through
+every kind of side (errors at N = 128, orders from N = 64):
+
+| Flow | Scalar's sides | central | order | van Leer | order |
+|---|---|---|---|---|---|
+| generic manufactured solution | Dirichlet | 6.09e-4 | 2.00 | 4.44e-4 | 2.36 |
+| generic manufactured solution | Neumann on three | 7.98e-4 | 2.00 | 5.77e-4 | 2.10 |
+| Poiseuille, inflow and outflow (256 × 128) | Dirichlet in, Neumann out, one of each on the walls | 1.42e-4 | 1.96 | 1.42e-4 | 1.95 |
+| Taylor–Green, periodic | periodic | 1.02e-4 | 2.00 | 2.41e-4 | 2.32 |
+| Couette, periodic across | Neumann and Dirichlet walls | 3.32e-4 | 2.00 | 2.30e-4 | 2.21 |
+
+The limiters stay second order up to every side, because their far neighbours there are the
+ghost cells, which carry the side's condition; the velocity's limiters fall back to upwind next to
+a closed side, for want of such a value. With a source varying in time, the time schemes keep their
+orders on the scalar (N = 16): Euler 1.05, AB2 2.00, RK3 3.11, RK3-CN 1.99. A front between 0 and
+1 carried around the cavity without diffusion stays within [0, 1] to 6e-14 with every limiter and
+with upwinding (N = 64, t = 1), where central differences overshoot to −0.41 and 1.8. The tests
+also check MAC2's scalar operators directly. The ghosts reproduce linear fields under every
+combination of Dirichlet and Neumann sides, and quadratic ones next to Neumann sides. Under all 25
+combinations of Dirichlet, Neumann and periodic sides, the fluxes of a solenoidal flow cancel
+between cells and carry each side's own value through it, and the implicit diffusion solve
+inverts I − c∇² to rounding.
+
 The studies behind these numbers run from the `studies` environment:
 
 ```bash
@@ -233,6 +291,7 @@ julia --project=studies studies/temporal_order.jl     # temporal order on the ca
 julia --project=studies studies/convergence.jl        # spatial self-convergence on the cavity (~2nd order)
 julia --project=studies studies/stokes_eigenvalue.jl  # slowest Stokes decay rate, MAC2 and MAC4 vs 52.3447, and on a 2:1 rectangle
 julia --project=studies studies/mms_stability.jl      # Re at which the steady manufactured flow loses stability, square and 2:1
+julia --project=studies studies/scalar_mms.jl         # transported scalars: orders in space through every kind of side and in time, a front's bounds
 ```
 
 ## Performance
@@ -281,8 +340,9 @@ The code separates what is solved, how space is discretized, and how time advanc
 
 | Role | Abstract type | Available | Where |
 |---|---|---|---|
-| Problem | `Problem` | `LidDrivenCavity`, `ManufacturedSolution`, and with exact solutions `TaylorGreenVortex`, `CouetteFlow`, `PoiseuilleFlow`, `KovasznayFlow`, `StokesSecondProblem` | [src/problems.jl](src/problems.jl) |
+| Problem | `Problem` | `LidDrivenCavity`, `BackwardFacingStep`, `ManufacturedSolution`, and with exact solutions `TaylorGreenVortex`, `CouetteFlow`, `PoiseuilleFlow`, `KovasznayFlow`, `StokesSecondProblem` | [src/problems.jl](src/problems.jl) |
 | Boundary condition | `BoundaryCondition` | `NoSlip`, `FreeSlip`, `Periodic`, `Inflow`, `Outflow`, one per side | [src/boundary_conditions.jl](src/boundary_conditions.jl) |
+| Transported scalar | `Scalar`, its conditions `ScalarCondition` | `Dirichlet` and `Neumann`, or `Periodic` where the flow is, one per side; `WithScalars` adds scalars to any problem | [src/scalars.jl](src/scalars.jl) |
 | Spatial discretization | `Discretization` | `MAC2`: second-order staggered finite volumes, any rectangle; `MAC4`: fourth-order staggered finite differences, unit square | [src/mac/](src/mac/) |
 | Time scheme | `TimeScheme` | `Euler`, `AB2`, `RK3`, `RK3CN` | [src/timestepping.jl](src/timestepping.jl) |
 
@@ -295,9 +355,11 @@ Every step, or every Runge–Kutta substep, follows the same incremental-project
 
 ```
 explicit terms     convection!, laplacian!, add_forcing!         at the (sub)step's start time
-predictor          u += dt·(explicit terms), add_pressure_gradient!(-dt) with the old pressure
-implicit viscosity implicit_viscous!                             RK3CN only, at the end time
-projection         apply_bc!, project!, update_pressure!         at the end time
+                   scalar_convection!, scalar_laplacian!, add_scalar_sources!   (scalars)
+predictor          u += dt·(explicit terms), add_pressure_gradient!(-dt) with the old pressure;
+                   each scalar c += dt·(its explicit terms)
+implicit viscosity implicit_viscous!, implicit_scalar_diffusion! RK3CN only, at the end time
+projection         apply_bc!, apply_scalar_bc!, project!, update_pressure!   at the end time
 ```
 
 MAC2 and MAC4 take their direct solves from one solver layer,
@@ -325,7 +387,7 @@ Conventions a discretization must respect:
 - `workspace` allocates everything up front; the time loop itself allocates nothing.
 - A prescribed initial velocity is projected once before the first step.
 - A steady run stops when the change of the first velocity component per unit time falls below
-  `tol`, and never before the problem's `ramp_time`.
+  `tol`, and that of every scalar too, and never before the problem's `ramp_time`.
 - A new problem subtypes `Problem` and defines `viscosity(pb)`, `velocity_scale(pb)` (used for the
   default step) and, with the cavity's walls, `lid_speed(pb, t)`, plus, if it has them, `domain`
   (`(Lx, Ly)`, when not the unit square), `boundary_conditions` (when not the cavity's walls),
@@ -346,6 +408,10 @@ Conventions a discretization must respect:
   called every step, so the type of what it returns must follow from the problem's type, or the
   time loop allocates. A problem that offers a choice between kinds of side makes the choice a
   type parameter, as `TaylorGreenVortex(periodic = true)` does.
+- Transported scalars are optional. A discretization that transports them says so with
+  `supports_scalars` (MAC2); for the others `simulate` refuses a problem with scalars instead of
+  ignoring them. `scalar_fields(state)` returns the state's scalar arrays, named and ordered as in
+  `scalars(pb)`, and the scalar methods mirror the velocity's, one array or coefficient per scalar.
 
 ## Adding a discretization (e.g. DGSEM)
 
@@ -405,6 +471,7 @@ it shares MAC2's state layout and solver layer but has its own operators.
    | `velocity_error`, `pressure_error` | max error against `exact_solution` | faces and cell centres | done: at the nodes, quadrature-weighted pressure mean |
    | `supports_domain(d, Lx, Ly)` | optional: true for the domains `[0, Lx] × [0, Ly]` it handles; without it, the unit square only | any rectangle: the grid is built from `domain(pb)` | the default, unit square (the mesh would scale with `domain(pb)`) |
    | `supports_boundary_conditions(d, pb)` | optional: true if it imposes `boundary_conditions(pb)`; without it, the cavity's walls only | every condition; with `psolver = :cg`, walls and inflows | the default, the cavity's walls |
+   | `supports_scalars(d, pb)` and the scalar methods | optional, for transported scalars: `scalar_fields(st)`, `apply_scalar_bc!`, `scalar_convection!` (∇·(uc)), `scalar_laplacian!`, `add_scalar_sources!`, `implicit_scalar_diffusion!` and `scalar_error`, each mirroring the velocity's; without them, problems with scalars are refused | cell centres with a ghost layer, fluxes through the velocity's faces, implicit diffusion by fast transforms | the default, no scalars |
 
 4. Verify it with the same calls used for MAC2, and add them to `test/` the way
    [test/test_interface.jl](test/test_interface.jl) does (for the DGSEM,
@@ -443,6 +510,7 @@ Useful references: Kopriva, *Implementing Spectral Methods for Partial Different
 | [src/interface.jl](src/interface.jl) | `Problem` / `Discretization` / `TimeScheme` and the interface contract |
 | [src/problems.jl](src/problems.jl) | `LidDrivenCavity`, the flows with exact solutions, `ManufacturedSolution`, the problem contract (domain, data) |
 | [src/boundary_conditions.jl](src/boundary_conditions.jl) | the boundary conditions, one per side, and the cavity's walls as every problem's default |
+| [src/scalars.jl](src/scalars.jl) | transported scalars: `Scalar`, their conditions (`Dirichlet`, `Neumann`), `WithScalars`, `manufactured_scalar` |
 | [src/timestepping.jl](src/timestepping.jl) | `Euler` / `AB2` / `RK3` / `RK3CN`, written against the interface |
 | [src/driver.jl](src/driver.jl) | `simulate`, `solve_cavity` |
 | [src/verification.jl](src/verification.jl) | `mms_convergence`, `mms_temporal_order` |
@@ -455,6 +523,7 @@ Useful references: Kopriva, *Implementing Spectral Methods for Partial Different
 | [src/mac/solvers.jl](src/mac/solvers.jl) | the solver layer: 1D line solvers (`FFTLine` for each pair of boundary conditions, `DenseLine`) and fast diagonalization (`FastDiag`) |
 | [src/mac/poisson_fft.jl](src/mac/poisson_fft.jl) | direct pressure solve on the solver layer, its lines closed as the sides say (the default) |
 | [src/mac/helmholtz.jl](src/mac/helmholtz.jl) | direct solve of the implicit viscous step on the solver layer, its lines closed as the sides say |
+| [src/mac/scalar_transport.jl](src/mac/scalar_transport.jl) | MAC2's transported scalars: ghost cells from each side's condition, convective fluxes, Laplacian, sources, implicit diffusion on the solver layer |
 | [src/mac/stepsize.jl](src/mac/stepsize.jl) | default time steps on the MAC grid |
 | [src/mac/mac4.jl](src/mac/mac4.jl) | `MAC4`: fourth-order operators, wall closures, fast-diagonalization pressure and viscous solves |
 | [src/mac/stencils.jl](src/mac/stencils.jl) | Fornberg finite-difference weights, 1D operators with wall closures |
@@ -496,7 +565,11 @@ impose; MAC2 setting walls, periodic sides, inflow and outflow face by face, its
 projection under ten combinations of sides, its operators commuting with translations on periodic
 grids and with the exchange of x and y under every combination, steps that allocate nothing, the
 exact solutions solving Navier–Stokes and meeting their sides' conditions, and second order on
-manufactured flows through each kind of side), MAC4 (stencil weights, exactness of its operators up to the walls, its direct solves and
+manufactured flows through each kind of side), transported scalars (their declaration and its
+checks, MAC2's ghost cells, fluxes and implicit diffusion solve operator by operator, the TVD
+schemes keeping a front within its bounds, the flow unchanged by its scalars, steps that allocate
+nothing, conservation, steady runs waiting for the scalars, the default step, second order through
+every kind of side and the time schemes' orders), MAC4 (stencil weights, exactness of its operators up to the walls, its direct solves and
 divergence-free projection, fourth-order convergence, temporal orders with time-dependent forcing
 and with a ramped lid), and the DGSEM skeleton's basis and plumbing, with its order checks waiting
 for the operators. The suite then runs every example's check, `examples/<case>/test.jl`: for the
