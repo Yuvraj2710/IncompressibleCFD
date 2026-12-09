@@ -13,6 +13,23 @@ the release notes.
 
 ## [Unreleased]
 
+### Added
+
+- Transported scalars (roadmap step 6): `Scalar(; diffusivity, bcs, source, initial, exact)`, with
+  a condition per side, `Dirichlet` (the value), `Neumann` (the outward normal derivative) or
+  `Periodic` where the flow is periodic. A problem declares its scalars with `scalars(pb)`, or
+  `WithScalars(pb, (; T = ...))` adds them to any problem. MAC2 transports any number of them,
+  convected in flux form with its velocity's scheme or its own (`MAC2(...; scalar_scheme)`), the
+  TVD limiters keeping a front within its bounds, and diffused explicitly or, with RK3CN,
+  implicitly by fast transforms. The flow is unchanged by them, bit for bit; the default step
+  accounts for each one's diffusivity, and a steady run waits for them too. MAC4 and the DGSEM
+  refuse problems with scalars.
+- `manufactured_scalar(pb; diffusivity, sides)`: a manufactured scalar for any problem with an
+  exact velocity, with Dirichlet, Neumann or periodic sides. Against it MAC2 converges at second
+  order through every kind of side, with central and with TVD convection, and the time schemes
+  keep their orders. `mms_convergence` and `mms_temporal_order` report each scalar's errors and
+  orders (`ec`, `order_c`); `studies/scalar_mms.jl` runs the study.
+
 ### Changed
 
 - Releases come once per roadmap phase, when all its steps have merged: 0.4.0 after steps 6
