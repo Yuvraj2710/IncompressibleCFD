@@ -44,48 +44,70 @@ MAC2 with central convection (the default), RK3CN, converged to a residual of 1e
 | 16 (480 × 16) | 5.209 | 3.592 | 8.987 |
 | 32 (960 × 32) | 5.929 | 4.495 | 10.334 |
 | 64 (1920 × 64) | 6.065 | 4.723 | 10.488 |
+| 128 (3840 × 128) | 6.093 | 4.800 | 10.500 |
+| extrapolated from 32, 64, 128 | 6.102 | 4.825 | 10.504 |
 
-The points converge at second order or better: from N = 16 to 64 the observed orders are 2.4
-(x₁), 2.0 (x₂) and 3.1 (x₃), and Richardson extrapolation gives 6.11, 4.80 and 10.54, within
-0.5% of Gartling's.
+On the three finest grids the observed orders are 2.3 (x₁), 1.6 (x₂) and 3.7 (x₃). Extrapolated
+at second order, x₁ and x₃ are within 0.25% of Gartling's and x₂ is 0.5% short. x₂ converges the
+most slowly (its order was 2.0 from N = 16 to 64), so its extrapolation is the least certain.
 
 ### Eddy centres
 
 | N | ψ lower | (x, y) lower | ω lower | ψ upper | (x, y) upper | ω upper |
 |---|---|---|---|---|---|---|
-| 16 | −0.03324 | (3.19, −0.23) | −2.264 | 0.51790 | (6.88, 0.30) | 1.737 |
-| 32 | −0.03403 | (3.36, −0.21) | −2.253 | 0.50883 | (7.37, 0.31) | 1.248 |
-| 64 | −0.03417 | (3.39, −0.20) | −2.259 | 0.50708 | (7.43, 0.31) | 1.172 |
+| 16 | −0.03324 | (3.187, −0.233) | −2.264 | 0.51790 | (6.879, 0.302) | 1.737 |
+| 32 | −0.03403 | (3.360, −0.209) | −2.253 | 0.50883 | (7.365, 0.311) | 1.248 |
+| 64 | −0.03417 | (3.388, −0.205) | −2.259 | 0.50708 | (7.431, 0.314) | 1.172 |
+| 128 | −0.03420 | (3.394, −0.205) | −2.261 | 0.50667 | (7.446, 0.315) | 1.155 |
 
-The stream functions converge quickly (the lower eddy's is within 0.1% of Gartling's at N = 64);
-the vorticity is slower, especially the upper eddy's.
+The stream functions converge at second order or better. At N = 128 the lower eddy's is
+Gartling's −0.0342 to the digits he gives, and the upper eddy's extrapolates to 0.50653,
+Grigoriev & Dargush's value (the others give 0.50639 to 0.5065). The centres agree with Grigoriev
+& Dargush's, (3.41, −0.206) and (7.44, 0.315), to within 0.02.
+
+The vorticity at the centres converges too, to about −2.262 and 1.149, but these are 1% and 13%
+smaller than Gartling's −2.283 and 1.322. ω changes steeply across each eddy (∂ω/∂y is −12 to −14
+at the centres), so its value depends on exactly where the centre is put. Gartling's centres are
+(3.35, −0.20) and (7.40, 0.30); there the N = 128 vorticity is −2.288 and 1.326, within 0.3% of
+his.
 
 ### The outflow's position
 
-Moving the outflow from x = 40 to x = 15 (30 to 10 step heights past the upper eddy's
-reattachment), the velocity upstream of x = 10 differs by at most 3e-6 — much less than the
-discretization error — and the eddy points, ψ and ω are identical to the digits shown above. At
-L = 30, the difference from L = 40 is at the level of rounding (4e-13 on x ≤ 10). L = 30 is more
-than sufficient.
+At N = 32, moving the outflow from x = 40 to x = 15, only 4.5 past the upper eddy's
+reattachment, changes the velocity upstream of x = 10 by at most 3e-6 — much less than the
+discretization error — and leaves the eddy points, ψ and ω identical to the digits in the N = 32
+rows above. At L = 30, the difference from L = 40 is at the level of rounding (4e-13 on x ≤ 10).
+L = 30 is more than sufficient.
 
 ### Profiles against Erturk (2008)
 
-Erturk's profiles are from a finer grid with an inlet channel, so they are not the exact reference
-for Gartling's configuration. The largest deviations are:
+Erturk's profiles come from his own configuration, whose eddies are shifted 0.1 to 0.2 upstream
+(about 3%), so they test the trend rather than the digits. The largest deviation from his values at
+his 21 points:
 
-- at x = 3 (inside the lower eddy): the velocity is small and the grid is coarse; the u profile
-  converges toward Erturk's as the grid is refined;
-- at x = 15 (past the eddies): the profiles are nearly parabolic and converge quickly.
+| | u, N = 32 | u, N = 64 | u, N = 128 | v, N = 32 | v, N = 64 | v, N = 128 |
+|---|---|---|---|---|---|---|
+| x = 3 | 0.024 | 0.034 | 0.036 | 0.0016 | 0.0027 | 0.0034 |
+| x = 7 | 0.027 | 0.015 | 0.014 | 0.0016 | 0.0095 | 0.012 |
+| x = 15 | 0.014 | 0.0052 | 0.0035 | 0.0011 | 0.00036 | 0.00017 |
+
+The profiles themselves converge: from N = 64 to 128, u changes by at most 0.0025 at each station,
+a quarter to a fifth of its change from 32 to 64. They approach Erturk's at x = 15, past both
+eddies, but at x = 3 and 7 they converge to profiles that differ from his. The largest difference,
+in v at x = 7, is where the stream behind the step finishes its turn: its downward velocity falls
+from 0.18 at x = 5.5 to zero near x = 7.3, by 0.08 per unit length at x = 7, so the shift of
+Erturk's eddies accounts for the 0.012.
 
 ## Running it
 
 ```bash
 julia --project=examples -e 'using Pkg; Pkg.instantiate()'                      # once
-julia --project=examples examples/backward_facing_step/gartling_re800.jl 64     # N = 16 to 64 (about 12 min)
-julia --project=examples examples/backward_facing_step/gartling_re800.jl        # N = 16 to 128 (about 80 min)
+julia --project=examples examples/backward_facing_step/gartling_re800.jl 64     # N = 16 to 64 (about 20 min)
+julia --project=examples examples/backward_facing_step/gartling_re800.jl        # N = 16 to 128 (over 3 hours)
 ```
 
-The script prints the tables above and writes figures to `results/`.
+The script prints the tables above and the outflow study, and writes figures to `results/`. Given
+64, it stops at N = 64 and extrapolates from N = 16, 32 and 64; N = 128 alone takes about 3 hours.
 
 ## CI check
 
