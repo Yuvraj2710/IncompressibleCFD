@@ -57,7 +57,7 @@ function gartling(Nmax = 128)
 
     # The profiles against Erturk's tables, and against the next finer grid at his points.
     println("\nProfiles: largest deviation from Erturk (2008) at his 21 points, and from the next finer grid")
-    println(rpad("", 12), "u vs Erturk", "   v vs Erturk", "   u vs 2N", "     v vs 2N")
+    println(rpad("", 16), "u vs Erturk", "   v vs Erturk", "    u vs 2N", "     v vs 2N")
     pl = map((3, 7, 15)) do x0
         yr, ur, vr = reference("erturk_re800_x$x0.csv")
         ps = [profile(s, x0) for s in sols]
@@ -67,7 +67,7 @@ function gartling(Nmax = 128)
             eu = maximum(abs(at(ps[k], y)[1] - u) for (y, u) in zip(yr, ur))
             ev = maximum(abs(at(ps[k], y)[2] - v) for (y, v) in zip(yr, vr))
             du, dv = k < length(Ns) ? dev(ps[k], ps[k+1]) : (NaN, NaN)
-            println(rpad("x = $x0, N = $N", 12), fmt(eu, 4, 11), fmt(ev, 5, 14), fmt(du, 4, 11), fmt(dv, 5, 12))
+            println(rpad("x = $x0, N = $N", 16), fmt(eu, 4, 11), fmt(ev, 5, 14), fmt(du, 4, 11), fmt(dv, 5, 12))
         end
         p = last(ps)
         pu = plot(p.u, p.yu, label = "N = $(last(Ns))", xlabel = "u", ylabel = "y", title = "x = $x0")
