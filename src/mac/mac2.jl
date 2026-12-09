@@ -67,7 +67,7 @@ centre(g::Grid, i, j) = ((i - 1.5) * g.dx, (j - 1.5) * g.dy)   # position of C[i
 function initial_state(d::AbstractMAC, pb::Problem)
     g = grid(d, pb)
     sc = scalars(pb)
-    f = Fields(g, keys(sc))
+    f = Fields(g, sc)
     if has_initial_velocity(pb)
         for j in 2:g.Ny+1, i in u_unknowns(g)
             f.U[i, j] = initial_velocity(pb, uface(g, i, j)...)[1]

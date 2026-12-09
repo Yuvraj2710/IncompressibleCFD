@@ -66,6 +66,8 @@ struct Fields{G<:Grid, S<:NamedTuple}
     grid::G
 end
 
-Fields(g::Grid, names::Tuple = ()) =
+# One scalar array for each entry of sc, named alike: mapping over sc keeps its names in the type,
+# where NamedTuple{keys(sc)} hides them from inference on Julia 1.10.
+Fields(g::Grid, sc::NamedTuple = (;)) =
     Fields(zeros(g.Nx + 1, g.Ny + 2), zeros(g.Nx + 2, g.Ny + 1), zeros(g.Nx, g.Ny),
-           NamedTuple{names}(ntuple(_ -> zeros(g.Nx + 2, g.Ny + 2), length(names))), g)
+           map(_ -> zeros(g.Nx + 2, g.Ny + 2), sc), g)
