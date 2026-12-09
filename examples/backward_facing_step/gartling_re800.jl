@@ -14,7 +14,7 @@ solve(N; L = 30.0) = simulate(BackwardFacingStep(L = L), MAC2(round(Int, L * N),
 fmt(x, d, w = 9) = lpad(isnan(x) ? "–" : Printf.format(Printf.Format("%.$(d)f"), x), w)
 
 # Separation and reattachment, eddy centres, and profiles on N = 16 to Nmax cells across the
-# channel; the finest has 3840 × 128 cells and takes about an hour.
+# channel; the finest has 3840 × 128 cells and takes about 3 hours.
 function gartling(Nmax = 128)
     Ns = filter(<=(Nmax), [16, 32, 64, 128])
     sols = map(Ns) do N
