@@ -52,6 +52,26 @@ supports_domain(d::Discretization, Lx, Ly) = Lx == 1 && Ly == 1
 # no-slip, at rest except the north wall, which slides at lid_speed(pb, t).
 supports_boundary_conditions(d::Discretization, pb) = has_cavity_walls(pb)
 
+# Optional: transported scalars (scalars.jl), called only for a problem that has them. The state's
+# scalar fields are scalar_fields(st), its own arrays in the order and with the names of scalars(pb)
+# (none by default); the methods below parallel the velocity's, one array or coefficient per scalar.
+supports_scalars(d::Discretization, pb) = !has_scalars(pb)
+scalar_fields(st) = ()
+# Impose each scalar's boundary conditions at time t.
+apply_scalar_bc!(d::Discretization, ws, st, pb, t) = missing_method(:apply_scalar_bc!, d)
+# C (like scalar_fields(st)) = discrete div(u c) of each scalar, as a time derivative (MAC2 takes
+# div(u c) - c div(u), the same once the velocity is projected; see scalar_transport.jl).
+scalar_convection!(C, d::Discretization, ws, st, pb, t) = missing_method(:scalar_convection!, d)
+# L = discrete Laplacian of each scalar, boundary data taken at time t.
+scalar_laplacian!(L, d::Discretization, ws, st, pb, t) = missing_method(:scalar_laplacian!, d)
+# F .+= each scalar's source at time t.
+add_scalar_sources!(F, d::Discretization, ws, pb, t) = missing_method(:add_scalar_sources!, d)
+# Replace each scalar c by the solution of (I - c_k L) c = c, boundary data at t; c holds one
+# coefficient per scalar (α_k dt κ for RK3CN).
+implicit_scalar_diffusion!(d::Discretization, ws, st, c, pb, t) = missing_method(:implicit_scalar_diffusion!, d)
+# Max error of each scalar against its exact solution, as a NamedTuple named like scalars(pb).
+scalar_error(d::Discretization, st, pb, t) = missing_method(:scalar_error, d)
+
 # simulate's checks, which a discretization may also call in its own methods.
 function check_domain(d::Discretization, pb)
     Lx, Ly = domain(pb)
@@ -68,6 +88,14 @@ function check_boundary_conditions(d::Discretization, pb)
               "imposes only the cavity's walls (no-slip, at rest except the north wall sliding at lid_speed), unless ",
               "it extends IncompressibleCFD.supports_boundary_conditions (MAC2 imposes every condition, but with ",
               "psolver = :cg only walls and inflow)")
+    return nothing
+end
+
+function check_scalars(d::Discretization, pb)
+    validate_scalars(pb)
+    supports_scalars(d, pb) ||
+        error("$(nameof(typeof(d))) does not transport scalars, but $(nameof(typeof(pb))) has some: a discretization ",
+              "transports them only if it extends IncompressibleCFD.supports_scalars (MAC2 does)")
     return nothing
 end
 
