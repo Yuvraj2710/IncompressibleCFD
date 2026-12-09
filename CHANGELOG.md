@@ -2,9 +2,9 @@
 
 All notable changes to IncompressibleCFD.jl are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
-[Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0, each step of the
-[roadmap](ROADMAP.md) is released as a new minor version, since any step may change the API, and
-fixes between steps as patch versions.
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0, each phase of the
+[roadmap](ROADMAP.md) is released as a new minor version once all its steps have merged, since any
+step may change the API, and fixes between releases as patch versions.
 
 Each pull request adds its changes under Unreleased. A release is a pull request that sets the new
 version in Project.toml and moves those entries under a heading for it, with the date. Once it is
@@ -12,6 +12,11 @@ merged and CI passes on master, the Release workflow tags the commit and publish
 the release notes.
 
 ## [Unreleased]
+
+### Changed
+
+- Releases come once per roadmap phase, when all its steps have merged: 0.4.0 after steps 6
+  and 7.
 
 ## [0.3.0] - 2026-12-09
 
