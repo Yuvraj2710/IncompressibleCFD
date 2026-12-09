@@ -5,6 +5,7 @@ using FFTW
 include("interface.jl")          # Problem / Discretization / TimeScheme and the interface contract
 include("boundary_conditions.jl") # NoSlip, FreeSlip, Periodic, Inflow, Outflow
 include("problems.jl")           # the cavity, the backward-facing step, exact and manufactured solutions
+include("scalars.jl")            # transported scalars: Scalar, Dirichlet, Neumann, WithScalars
 include("timestepping.jl")       # Euler, AB2, RK3, RK3CN, written against the interface
 
 include("mac/grid.jl")           # MAC2: second-order staggered finite volumes
@@ -17,6 +18,7 @@ include("mac/poisson_fft.jl")
 include("mac/helmholtz.jl")
 include("mac/stepsize.jl")
 include("mac/mac2.jl")
+include("mac/scalar_transport.jl")
 include("mac/stencils.jl")       # MAC4: fourth-order staggered finite differences
 include("mac/mac4.jl")
 
@@ -31,6 +33,7 @@ export Problem, LidDrivenCavity, BackwardFacingStep
 export TaylorGreenVortex, CouetteFlow, PoiseuilleFlow, KovasznayFlow, StokesSecondProblem
 export ManufacturedSolution
 export BoundaryCondition, NoSlip, FreeSlip, Periodic, Inflow, Outflow
+export Scalar, ScalarCondition, Dirichlet, Neumann, WithScalars, manufactured_scalar
 export Discretization, MAC2, MAC4, DGSEM
 export TimeScheme, Euler, AB2, RK3, RK3CN
 export ConvectionScheme, Central, Blend

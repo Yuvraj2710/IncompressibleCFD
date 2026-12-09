@@ -1,0 +1,160 @@
+# Transported scalars: quantities c carried by the flow and diffused,
+#   ∂c/∂t + ∇·(u c) = κ ∇²c + s(x, y, t),
+# each with its own diffusivity κ, source s and boundary conditions. A problem declares them with
+# scalars(pb), a NamedTuple of Scalar values (none by default), whose names name the state's scalar
+# fields; a discretization that transports them says so with supports_scalars (interface.jl). The
+# data are functions: of (x, y, t) for the source and the exact solution, of (x, y) for the initial
+# value, and of (s, t) on a side, s being the coordinate along it, as for the velocity's conditions.
+
+abstract type ScalarCondition end
+
+# The scalar's value on the side, value(s, t).
+struct Dirichlet{F} <: ScalarCondition
+    value::F
+end
+Dirichlet(c::Real) = Dirichlet(let c_ = Float64(c); (s, t) -> c_; end)
+
+# The scalar's derivative along the outward normal, ∂c/∂n = derivative(s, t): zero (an insulated
+# wall, or an outflow the scalar leaves unchanged) unless given.
+struct Neumann{F} <: ScalarCondition
+    derivative::F
+end
+zero_gradient(s, t) = 0.0
+Neumann() = Neumann(zero_gradient)
+Neumann(q::Real) = Neumann(let q_ = Float64(q); (s, t) -> q_; end)
+
+# A scalar's side: Dirichlet, Neumann, or Periodic on the sides where the flow is periodic.
+const ScalarSide = Union{ScalarCondition, Periodic}
+
+struct Scalar{B<:NamedTuple, S, I, E}
+    diffusivity::Float64        # κ
+    bcs::B                      # one condition per side: (; south, east, north, west)
+    source::S                   # s(x, y, t), or nothing
+    initial::I                  # c(x, y) at t = 0, or nothing for zero
+    exact::E                    # c(x, y, t), or nothing
+end
+function Scalar(; diffusivity::Real, bcs::NamedTuple, source = nothing, initial = nothing, exact = nothing)
+    isfinite(diffusivity) && diffusivity >= 0 ||
+        throw(ArgumentError("a scalar's diffusivity must be finite and nonnegative; got $diffusivity"))
+    return Scalar(Float64(diffusivity), bcs, source, initial, exact)
+end
+
+scalars(::Problem) = (;)
+has_scalars(pb) = !isempty(scalars(pb))
+diffusivities(pb) = map(s -> s.diffusivity, scalars(pb))
+
+function validate_scalars(pb)
+    sc = scalars(pb)
+    sc isa NamedTuple && all(s -> s isa Scalar, sc) ||
+        error("scalars must return a NamedTuple of Scalar values; got $sc")
+    flow = boundary_conditions(pb)
+    for (name, s) in pairs(sc)
+        bcs = s.bcs
+        length(bcs) == 4 && all(side -> haskey(bcs, side), SIDES) ||
+            error("the boundary conditions of scalar $name must be a NamedTuple of the sides south, east, north and west; got $bcs")
+        for side in SIDES
+            bcs[side] isa ScalarSide ||
+                error("a scalar's side is Dirichlet, Neumann or Periodic; $side of scalar $name is $(typeof(bcs[side]))")
+            (bcs[side] isa Periodic) == (flow[side] isa Periodic) ||
+                error("a scalar is periodic on the sides where the flow is, and only there; scalar $name has ",
+                      "$(nameof(typeof(bcs[side]))) on the $side side, where the flow has $(nameof(typeof(flow[side])))")
+        end
+    end
+    return sc
+end
+
+# The problem pb with the scalars sc (a NamedTuple of Scalar) added, carried by its flow.
+struct WithScalars{P<:Problem, S<:NamedTuple} <: Problem
+    pb::P
+    scalars::S
+end
+scalars(w::WithScalars) = w.scalars
+for f in (:domain, :viscosity, :velocity_scale, :boundary_conditions, :has_forcing, :has_initial_velocity,
+          :has_exact_solution, :ramp_time, :has_cavity_walls)
+    @eval $f(w::WithScalars) = $f(w.pb)
+end
+lid_speed(w::WithScalars, t) = lid_speed(w.pb, t)
+forcing(w::WithScalars, x, y, t) = forcing(w.pb, x, y, t)
+initial_velocity(w::WithScalars, x, y) = initial_velocity(w.pb, x, y)
+exact_solution(w::WithScalars, x, y, t) = exact_solution(w.pb, x, y, t)
+
+# A manufactured scalar for a problem whose velocity is known exactly: in ξ = x/Lx and η = y/Ly,
+#   c = g(t) Φ(ξ, η),  Φ = 1 + a cos(2πξ + 0.4) sin(2πη + 1.1) + b sin(2π(ξ + η) + 0.2),
+# periodic in both directions (so it fits periodic sides) and symmetric about no side, with g = 1,
+# or g = cos t when transient. The source balances its transport by the problem's exact velocity,
+# and the data on each side are its exact ones: its value on a :dirichlet side, its outward normal
+# derivative on a :neumann one; sides gives one of these for each side, :periodic where the flow is
+# periodic (by default every other side is :dirichlet).
+struct ManufacturedField
+    Lx::Float64
+    Ly::Float64
+    a::Float64
+    b::Float64
+    transient::Bool
+end
+
+# c, ∂c/∂t, ∂c/∂x, ∂c/∂y and ∇²c at (x, y, t).
+function (m::ManufacturedField)(x, y, t)
+    kx, ky = 2π / m.Lx, 2π / m.Ly
+    θ, φ, ψ = kx * x + 0.4, ky * y + 1.1, kx * x + ky * y + 0.2
+    Φ = 1 + m.a * cos(θ) * sin(φ) + m.b * sin(ψ)
+    Φx = -m.a * kx * sin(θ) * sin(φ) + m.b * kx * cos(ψ)
+    Φy = m.a * ky * cos(θ) * cos(φ) + m.b * ky * cos(ψ)
+    lapΦ = -(kx^2 + ky^2) * (m.a * cos(θ) * sin(φ) + m.b * sin(ψ))
+    g, dg = m.transient ? (cos(t), -sin(t)) : (1.0, 0.0)
+    return (g * Φ, dg * Φ, g * Φx, g * Φy, g * lapΦ)
+end
+
+# The data of a side from the exact field: its value, or its derivative along the outward normal.
+struct ManufacturedSide{K}
+    field::ManufacturedField
+    side::Symbol
+end
+function side_point(m::ManufacturedField, side, s)
+    side === :south && return (s, 0.0)
+    side === :north && return (s, m.Ly)
+    side === :west && return (0.0, s)
+    return (m.Lx, s)
+end
+function (d::ManufacturedSide{:dirichlet})(s, t)
+    x, y = side_point(d.field, d.side, s)
+    return d.field(x, y, t)[1]
+end
+function (d::ManufacturedSide{:neumann})(s, t)
+    x, y = side_point(d.field, d.side, s)
+    _, _, cx, cy = d.field(x, y, t)
+    side = d.side
+    return side === :south ? -cy : side === :north ? cy : side === :west ? -cx : cx
+end
+
+struct ManufacturedSource{P}
+    pb::P
+    field::ManufacturedField
+    κ::Float64
+end
+function (f::ManufacturedSource)(x, y, t)
+    _, ct, cx, cy, lap = f.field(x, y, t)
+    u, v = exact_solution(f.pb, x, y, t)
+    return ct + u * cx + v * cy - f.κ * lap
+end
+
+function manufactured_scalar(pb::Problem; diffusivity::Real = 0.1, sides = nothing, a::Real = 0.5, b::Real = 0.3,
+                             transient::Bool = false)
+    check_exact(pb)
+    flow = boundary_conditions(pb)
+    kinds = something(sides, map(bc -> bc isa Periodic ? :periodic : :dirichlet, flow))
+    kinds isa NamedTuple && length(kinds) == 4 && all(side -> haskey(kinds, side), SIDES) ||
+        throw(ArgumentError("sides must give :dirichlet, :neumann or :periodic for each of south, east, north and west; got $kinds"))
+    m = ManufacturedField(domain(pb)..., a, b, transient)
+    side_bc(side) = begin
+        k = kinds[side]
+        (k === :periodic) == (flow[side] isa Periodic) ||
+            throw(ArgumentError("the $side side is :periodic exactly when the flow is periodic there; got :$k"))
+        k === :periodic ? Periodic() : k === :dirichlet ? Dirichlet(ManufacturedSide{:dirichlet}(m, side)) :
+        k === :neumann ? Neumann(ManufacturedSide{:neumann}(m, side)) :
+        throw(ArgumentError("a side is :dirichlet, :neumann or :periodic; got :$k on the $side side"))
+    end
+    bcs = (south = side_bc(:south), east = side_bc(:east), north = side_bc(:north), west = side_bc(:west))
+    return Scalar(; diffusivity, bcs, source = ManufacturedSource(pb, m, Float64(diffusivity)),
+                  initial = (x, y) -> m(x, y, 0.0)[1], exact = (x, y, t) -> m(x, y, t)[1])
+end

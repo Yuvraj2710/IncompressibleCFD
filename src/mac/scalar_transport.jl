@@ -1,0 +1,161 @@
+# Transported scalars on the MAC2 grid (the state's C, grid.jl): each at the cell centres with one
+# ghost layer, carried in flux form through the faces where U and V live (U[f, j] lies between
+# C[f, j] and C[f+1, j], V[i, f] between C[i, f] and C[i, f+1]) and diffused by the five-point
+# Laplacian. The ghosts carry each side's condition (scalar_bc!): 2g - c beyond a Dirichlet side,
+# so that the value on the side is g; c + h q beyond a Neumann one, so that the outward derivative
+# is q; and the cell a period away across a periodic one.
+
+scalar_end(::Dirichlet) = :dirichlet
+scalar_end(::Neumann) = :neumann
+scalar_end(::Periodic) = :periodic
+
+# The scalar's Laplacian on the cell centres, a cell line of the solver layer along each direction
+# ending as its sides' conditions say, for its implicit diffusion.
+scalar_fastdiag(g::Grid, bcs) =
+    FastDiag(FFTLine(g.Nx, g.dx, :cell, scalar_end(bcs.west), scalar_end(bcs.east)),
+             FFTLine(g.Ny, g.dy, :cell, scalar_end(bcs.south), scalar_end(bcs.north)))
+
+# Beyond a side, from the value c of the cell next to it, the cell's size h across the side and the
+# position s along it: the ghost; the scalar on the side itself, as the convective fluxes take it;
+# and the part of the ghost's term in the Laplacian of that cell that does not depend on c (2g/h²
+# and q/h), which an implicit solve moves to the right-hand side. A periodic side has none of these.
+@inline ghost(bc::Dirichlet, c, h, s, t) = 2 * bc.value(s, t) - c
+@inline ghost(bc::Neumann, c, h, s, t) = c + h * bc.derivative(s, t)
+@inline ghost(::Periodic, c, h, s, t) = c
+@inline side_value(bc::Dirichlet, c, h, s, t) = bc.value(s, t)
+@inline side_value(bc::Neumann, c, h, s, t) = c + 0.5 * h * bc.derivative(s, t)
+@inline side_value(::Periodic, c, h, s, t) = c
+@inline ghost_source(bc::Dirichlet, h, s, t) = 2 * bc.value(s, t) / h^2
+@inline ghost_source(bc::Neumann, h, s, t) = bc.derivative(s, t) / h
+@inline ghost_source(::Periodic, h, s, t) = 0.0
+
+function scalar_bc!(C, g::Grid, bcs, t)
+    Nx, Ny, dx, dy = g.Nx, g.Ny, g.dx, g.dy
+    (; west, east, south, north) = bcs
+    @inbounds for j in 2:Ny+1
+        y = (j - 1.5) * dy
+        C[1, j] = west isa Periodic ? C[Nx+1, j] : ghost(west, C[2, j], dx, y, t)
+        C[Nx+2, j] = east isa Periodic ? C[2, j] : ghost(east, C[Nx+1, j], dx, y, t)
+    end
+    @inbounds for i in 2:Nx+1
+        x = (i - 1.5) * dx
+        C[i, 1] = south isa Periodic ? C[i, Ny+1] : ghost(south, C[i, 2], dy, x, t)
+        C[i, Ny+2] = north isa Periodic ? C[i, 2] : ghost(north, C[i, Ny+1], dy, x, t)
+    end
+    return nothing
+end
+
+# The scalar at cell i of row j, and at cell j of column i, as the limiters' far neighbours read it:
+# across a periodic side, a period away; next to the other sides the ghosts are as far as they reach.
+@inline scalar_along_x(C, g::Grid, i, j) = i < 1 ? C[i+g.Nx, j] : i > g.Nx + 2 ? C[i-g.Nx, j] : C[i, j]
+@inline scalar_along_y(C, g::Grid, i, j) = j < 1 ? C[i, j+g.Ny] : j > g.Ny + 2 ? C[i, j-g.Ny] : C[i, j]
+
+@inline scalar_face(s::ConvectionScheme, LL, L, R, RR, vel) = face(s, L, R, vel)
+@inline scalar_face(s::Limiter, LL, L, R, RR, vel) = facelim(s, LL, L, R, RR, vel)
+
+# The convective flux through face f of row j along x, and of column i along y: the velocity there
+# times the scalar there, which on a side that is not periodic is the side's own value, and
+# elsewhere the scheme's face value. A wall's flux is zero, its normal velocity being zero.
+Base.@propagate_inbounds function flux_x(C, U, g::Grid, bcs, s, f, j, t)
+    u, Nx = U[f, j], g.Nx
+    f == 1 && !(bcs.west isa Periodic) && return u * side_value(bcs.west, C[2, j], g.dx, (j - 1.5) * g.dy, t)
+    f == Nx + 1 && !(bcs.east isa Periodic) && return u * side_value(bcs.east, C[Nx+1, j], g.dx, (j - 1.5) * g.dy, t)
+    return u * scalar_face(s, scalar_along_x(C, g, f - 1, j), C[f, j], C[f+1, j], scalar_along_x(C, g, f + 2, j), u)
+end
+Base.@propagate_inbounds function flux_y(C, V, g::Grid, bcs, s, i, f, t)
+    v, Ny = V[i, f], g.Ny
+    f == 1 && !(bcs.south isa Periodic) && return v * side_value(bcs.south, C[i, 2], g.dy, (i - 1.5) * g.dx, t)
+    f == Ny + 1 && !(bcs.north isa Periodic) && return v * side_value(bcs.north, C[i, Ny+1], g.dy, (i - 1.5) * g.dx, t)
+    return v * scalar_face(s, scalar_along_y(C, g, i, f - 1), C[i, f], C[i, f+1], scalar_along_y(C, g, i, f + 2), v)
+end
+
+# K = div(u c) - c div(u) on the cells, as (fe - fw + r fn - r fs - c (ue - uw + r vn - r vs)) / Δx
+# with r = Δx / Δy. Every projection leaves div(u) at rounding error, and then K is div(u c): a face
+# shared by two cells gives both the same flux, so the scalar is conserved but for what crosses the
+# sides. The second term keeps a uniform scalar uniform when the velocity is not solenoidal, as at
+# an impulsive start through an inflow, whose first step convects with the fluid still at rest
+# inside the domain (as OpenFOAM's bounded schemes do).
+function scalar_convection!(K, C, U, V, g::Grid, bcs, s::ConvectionScheme, t)
+    Nx, Ny, dx = g.Nx, g.Ny, g.dx
+    r = g.dx / g.dy
+    @inbounds for j in 2:Ny+1, i in 2:Nx+1
+        fe, fw = flux_x(C, U, g, bcs, s, i, j, t), flux_x(C, U, g, bcs, s, i - 1, j, t)
+        fn, fs = flux_y(C, V, g, bcs, s, i, j, t), flux_y(C, V, g, bcs, s, i, j - 1, t)
+        div = U[i, j] - U[i-1, j] + r * V[i, j] - r * V[i, j-1]
+        K[i, j] = (fe - fw + r * fn - r * fs - C[i, j] * div) / dx
+    end
+    return nothing
+end
+
+# Five-point Laplacian on the cells, as for the velocity (diffusion.jl), the ghosts in place.
+function scalar_laplacian!(L, C, g::Grid)
+    Nx, Ny = g.Nx, g.Ny
+    ih2 = 1.0 / g.dx^2
+    r2 = (g.dx / g.dy)^2
+    c0 = 2 + 2r2
+    @inbounds for j in 2:Ny+1, i in 2:Nx+1
+        L[i, j] = (C[i+1, j] + C[i-1, j] + r2 * C[i, j+1] + r2 * C[i, j-1] - c0 * C[i, j]) * ih2
+    end
+    return nothing
+end
+
+function add_scalar_source!(F, g::Grid, s::Scalar, t)
+    s.source === nothing && return nothing
+    @inbounds for j in 2:g.Ny+1, i in 2:g.Nx+1
+        F[i, j] += s.source(centre(g, i, j)..., t)
+    end
+    return nothing
+end
+
+# Replace the cells of C (which hold the right-hand side on entry) by the solution of
+# (I - c L) C = r, the boundary data taken at t. The ghosts are not updated: call scalar_bc!.
+function scalar_implicit!(C, fd, R, g::Grid, bcs, c, t)
+    Nx, Ny, dx, dy = g.Nx, g.Ny, g.dx, g.dy
+    @inbounds for j in 1:Ny, i in 1:Nx
+        R[i, j] = C[i+1, j+1]
+    end
+    @inbounds for j in 1:Ny
+        y = (j - 0.5) * dy
+        R[1, j] += c * ghost_source(bcs.west, dx, y, t)
+        R[Nx, j] += c * ghost_source(bcs.east, dx, y, t)
+    end
+    @inbounds for i in 1:Nx
+        x = (i - 0.5) * dx
+        R[i, 1] += c * ghost_source(bcs.south, dy, x, t)
+        R[i, Ny] += c * ghost_source(bcs.north, dy, x, t)
+    end
+    solve_helmholtz!(R, R, fd, c)
+    @inbounds for j in 1:Ny, i in 1:Nx
+        C[i+1, j+1] = R[i, j]
+    end
+    return nothing
+end
+
+# The interface (interface.jl), one scalar after another. The workspace holds the problem's scalars,
+# so the time loop does not build them again; `map` runs over them without allocating.
+apply_scalar_bc!(d::MAC2, ws::MACWorkspace, st::Fields, pb::Problem, t) =
+    (map((C, s) -> scalar_bc!(C, st.grid, s.bcs, t), st.C, ws.scalars); nothing)
+scalar_convection!(K, d::MAC2, ws::MACWorkspace, st::Fields, pb::Problem, t) =
+    (map((Kc, C, s) -> scalar_convection!(Kc, C, st.U, st.V, st.grid, s.bcs, d.scalar_scheme, t), K, st.C, ws.scalars); nothing)
+scalar_laplacian!(L, d::MAC2, ws::MACWorkspace, st::Fields, pb::Problem, t) =
+    (map((Lc, C) -> scalar_laplacian!(Lc, C, st.grid), L, st.C); nothing)
+add_scalar_sources!(F, d::MAC2, ws::MACWorkspace, pb::Problem, t) =
+    (g = grid(d, pb); map((Fc, s) -> add_scalar_source!(Fc, g, s, t), F, ws.scalars); nothing)
+implicit_scalar_diffusion!(d::MAC2, ws::MACWorkspace, st::Fields, c, pb::Problem, t) =
+    (map((C, fd, s, ck) -> scalar_implicit!(C, fd, ws.sr, st.grid, s.bcs, ck, t), st.C, ws.shz, ws.scalars, c); nothing)
+
+function scalar_error(d::AbstractMAC, st::Fields, pb::Problem, t)
+    check_state_domain(st, pb)
+    sc = scalars(pb)
+    for (name, s) in pairs(sc)
+        s.exact === nothing && error("scalar $name of $(nameof(typeof(pb))) has no exact solution")
+    end
+    g = st.grid
+    return map(st.C, sc) do C, s
+        e = 0.0
+        for j in 2:g.Ny+1, i in 2:g.Nx+1
+            e = max(e, abs(C[i, j] - s.exact(centre(g, i, j)..., t)))
+        end
+        e
+    end
+end

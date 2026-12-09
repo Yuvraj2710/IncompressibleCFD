@@ -1,16 +1,18 @@
-# Run a problem with a discretization and a time scheme, either to a steady state (velocity residual
-# max|Δu| / dt <= tol, not before the problem's ramp_time) or, with `tend`, as a transient ending
-# exactly at tend: if tend is not a whole number of steps, dt is reduced until it is.
+# Run a problem with a discretization and a time scheme, either to a steady state (residual
+# max|Δu| / dt <= tol, and the same for every transported scalar, not before the problem's
+# ramp_time) or, with `tend`, as a transient ending exactly at tend: if tend is not a whole number
+# of steps, dt is reduced until it is.
 function simulate(pb::Problem, d::Discretization, ts::TimeScheme = AB2();
                   tol = 1e-7, maxit = 400_000, dt = nothing, tend = nothing, verbose = false)
     check_domain(d, pb)
     check_boundary_conditions(d, pb)
+    check_scalars(d, pb)
     st = initial_state(d, pb)
     all(map(===, velocity(st), velocity(st))) ||
         error("velocity(state) must return the state's own arrays (or views of them), not copies: ",
               "the time schemes update them in place")
     ws = workspace(d, pb, ts)
-    tw = TimeWorkspace(velocity(st))
+    tw = TimeWorkspace(velocity(st), scalar_fields(st))
     dt_ = time_step(d, pb, ts, dt)
     if tend !== nothing                  # end exactly at tend: shrink dt to a whole number of steps
         isfinite(tend) && tend > 0 || throw(ArgumentError("tend must be positive and finite; got $tend"))
@@ -36,7 +38,8 @@ function time_step(d, pb, ts, dt)
     dt_ = stable_dt(d, pb, ts)
     isfinite(dt_) && dt_ > 0 ||
         error("the default time step of $(nameof(typeof(ts))) on $(nameof(typeof(d))) is $dt_ for this problem ",
-              "(velocity scale $(velocity_scale(pb)), viscosity $(viscosity(pb))); pass dt explicitly")
+              "(velocity scale $(velocity_scale(pb)), viscosity $(viscosity(pb))",
+              has_scalars(pb) ? ", scalar diffusivities $(diffusivities(pb))" : "", "); pass dt explicitly")
     return dt_
 end
 
@@ -44,9 +47,10 @@ end
 function run!(st, tw, ws, d, pb, ts, dt, tol, maxit, tend, verbose)
     transient = tend !== nothing
     nsteps = transient ? round(Int, tend / dt) : maxit
-    u1 = first(velocity(st))
+    u1, cs = first(velocity(st)), scalar_fields(st)
     t = 0.0
     apply_bc!(d, st, pb, t)
+    isempty(cs) || apply_scalar_bc!(d, ws, st, pb, t)
     # A prescribed initial velocity is not discretely divergence-free; projecting it once keeps the
     # first pressure increment from absorbing div(u0)/dt.
     has_initial_velocity(pb) && project!(d, ws, st, dt, pb, t)
@@ -55,8 +59,10 @@ function run!(st, tw, ws, d, pb, ts, dt, tol, maxit, tend, verbose)
     while it < nsteps && (transient || res > tol || t < ramp_time(pb))
         it += 1
         tw.old .= u1
+        isempty(cs) || each_scalar((O, C) -> (O .= C; nothing), tw.olds, cs)
         t = advance!(st, tw, ws, d, pb, ts, it, t, dt)
         res = maxabsdiff(u1, tw.old) / dt
+        isempty(cs) || (res = max(res, scalar_residual(cs, tw.olds, dt)))
         isfinite(res) || error("simulation diverged at step $it (t = $t, dt = $dt); use a smaller dt")
         verbose && it % 1000 == 0 && println("it=$it  t=$t  residual=$res")
     end
@@ -64,6 +70,8 @@ function run!(st, tw, ws, d, pb, ts, dt, tol, maxit, tend, verbose)
 end
 
 maxabsdiff(a, b) = maximum(abs(x - y) for (x, y) in zip(a, b))    # without a temporary array
+# The largest max|Δc| / dt over the scalars, NaN if any is NaN.
+scalar_residual(cs, olds, dt) = foldl(max, map((C, O) -> maxabsdiff(C, O) / dt, values(cs), values(olds)); init = 0.0)
 
 # The lid-driven cavity on the MAC grid: the original entry point, now a thin wrapper. The cavity
 # is Lx x Ly (the unit square by default) with Nx x Ny cells (N x N by default).

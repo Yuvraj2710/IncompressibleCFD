@@ -7,7 +7,8 @@ incompressible flow: general domains and boundary conditions, heat transfer, tur
 **validation** (agreement with published benchmark data).
 
 Each numbered step below is one pull request with its tests. Steps move to [Done](#done) as they
-merge, and each is released as a new minor version ([CHANGELOG.md](CHANGELOG.md)).
+merge, and each phase is released as a new minor version once all its steps have merged
+([CHANGELOG.md](CHANGELOG.md)).
 
 ## Principles
 
@@ -83,12 +84,24 @@ merge, and each is released as a new minor version ([CHANGELOG.md](CHANGELOG.md)
   - **Outlet sensitivity.** Moving the outflow from x = 40 to x = 15 changes the velocity upstream
     of x = 10 by at most 3e-6, and the eddy diagnostics not at all in the digits shown. L = 30 is
     more than sufficient.
+- Step 6, transported scalars: `Scalar` (diffusivity, source, initial value, exact solution) with
+  a condition per side, `Dirichlet`, `Neumann`, or `Periodic` where the flow is; a problem declares
+  them with `scalars(pb)`, or `WithScalars` adds them to any problem.
+  - **How MAC2 transports them.** At the cell centres, with a ghost layer that carries each side's
+    condition. Convected in flux form through the velocity's faces by any convection scheme
+    (`scalar_scheme`), the limiters taking the ghosts as their far neighbours, so they stay second
+    order up to every side. Diffused by the five-point Laplacian, implicitly with RK3-CN (a direct
+    solve per scalar on the solver layer). The scalars are passive: the flow is unchanged by them
+    bit for bit, and runs without them repeat the earlier arithmetic bit for bit.
+  - **Verification.** Manufactured scalars carried by exact flows through every kind of side
+    converge at second order with central and van Leer convection (orders 1.95 to 2.36 from
+    N = 64 to 128), and the time schemes keep their orders (Euler 1.05, AB2 2.00, RK3 3.11,
+    RK3-CN 1.99). A front between 0 and 1 stays within its bounds to 6e-14 with every limiter.
+  - **Other discretizations.** MAC4 and the DGSEM refuse problems with scalars
+    (`supports_scalars`).
 
 ## Phase 2: scalars and heat transfer
 
-6. **Transported scalars.** Advection–diffusion with sources and their own boundary conditions
-   (Dirichlet, Neumann, periodic), TVD convection, optional implicit diffusion. *Verify:*
-   manufactured solutions.
 7. **Boussinesq buoyancy.** *Validate:*
    - differentially heated square cavity at Ra = 10³–10⁶ (de Vahl Davis 1983; mean Nusselt numbers
      1.118, 2.243, 4.519, 8.800) and up to Ra = 10⁸ (Le Quéré 1991);
@@ -165,7 +178,7 @@ merge, and each is released as a new minor version ([CHANGELOG.md](CHANGELOG.md)
 - Rotational pressure correction: today the pressure is only first order in time.
 - TVD limiters next to an inflow and a free-slip wall: they fall back to upwind there. A closure
   from the boundary data (the inflow's values, the free-slip wall's mirror image) would keep them
-  at second order.
+  at second order, as the scalars' ghost cells do for theirs.
 - Newton–Krylov steady solver and linear stability analysis: faster steady states, and the Hopf
   point of step 21 computed directly.
 - Documentation site (Documenter.jl), Aqua.jl checks, registration in Julia's General registry.
@@ -198,6 +211,15 @@ away from such corners, as the example does, and expect the same at the backward
 inlet. The TVD limiters fall back to upwind next to every closed side, for want of a value beyond
 it. Next to an inflow that makes the pressure first order there too, so the cases with an inflow
 use central convection where they can.
+
+**Scalars** (step 6). Their convective term is ∇·(uc) − c∇·u. Every projection leaves ∇·u at
+rounding error, so this is the conservative form, but the second term keeps a uniform scalar
+uniform where the velocity is not solenoidal: at an impulsive start through an inflow (the
+backward-facing step), the first step convects with the fluid still at rest inside the domain, and
+∇·(uc) alone moved a uniform scalar by up to 0.1 there in one step. The scalars' explicit terms are
+taken at the (sub)step's start, like the velocity's, with their sides' data at that time. Loops
+over the scalars go through `map` (`each_scalar` in [src/timestepping.jl](src/timestepping.jl)):
+a `for` loop over `zip` of their NamedTuples allocated once there were two of them.
 
 **Bit-identical cavity results.** Write a generalized kernel as (f_e − f_w + r f_n − r f_s)/Δx with
 r = Δx/Δy, multiplying term by term and keeping the left-to-right order; with r = 1.0 it repeats
