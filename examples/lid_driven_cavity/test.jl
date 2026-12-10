@@ -23,6 +23,7 @@ include(joinpath(@__DIR__, "helpers.jl"))
     xs = range(0, 1, length = 11)                     # vertices between the samples
     @test all(extremum(xs, (xs .- 0.33) .^ 2 .- 0.5, argmin) .≈ (-0.5, 0.33))
     @test all(extremum(xs, 0.5 .- (xs .- 0.71) .^ 2, argmax) .≈ (0.5, 0.71))
+    @test extremum(xs, 1 .- xs, argmax) == (1.0, 0.0) && extremum(xs, 1 .- xs, argmin) == (0.0, 1.0)
 end
 
 # Ghia et al.'s table is itself only accurate to about 5e-3 in u and 9e-3 in v (a converged
