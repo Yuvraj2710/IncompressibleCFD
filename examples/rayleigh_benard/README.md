@@ -51,11 +51,15 @@ and the Rayleigh number at which it vanishes:
 
 The error falls by close to four with each halving of the cells (3.87, 3.97 and 3.99; observed
 order 1.99 from the three finest), and extrapolated at second order it is 0.002, in the last digit
-the theory gives. The discrete onset lies below the
-true one on every grid: the coarser grid lets the rolls grow at smaller Ra (at Ra = 1700, they
-grow on 16 and 32 cells and decay on 64 and 128).
+the theory gives. The discrete onset lies below the true one on every grid: the coarser grid lets
+the rolls grow at smaller Ra (at Ra = 1700, they grow on 16 and 32 cells and decay on 64 and 128).
 
 ### The box
+
+The runs go from the perturbed conduction state to a residual of 1e-7 on 64, 128 and 256 cells
+across; the tables give the observed order and the second-order extrapolation from the three. On 32
+cells the flow at Ra = 10⁶ never settles: its boundary layers are two cells thick. Where a position
+moves by less than its last digit, its observed order is noise.
 
 | Ra = 10⁴ | N = 64 | N = 128 | N = 256 | extrapolated | order | Ouertatani et al. |
 |---|---|---|---|---|---|---|
@@ -79,7 +83,23 @@ grow on 16 and 32 cells and decay on 64 and 128).
 | Nu_max | 6.121 | 6.078 | 6.068 | 6.064 | 1.98 | 6.065 |
 | at x | 0.7006 | 0.6984 | 0.6979 | 0.6977 | 1.95 | 0.6993 |
 
-(Ra = 10⁶ to come.)
+| Ra = 10⁶ | N = 64 | N = 128 | N = 256 | extrapolated | order | Ouertatani et al. |
+|---|---|---|---|---|---|---|
+| Nu, floor | 6.1582 | 6.2815 | 6.3056 | 6.3136 | 2.36 | 6.3092 |
+| Nu, ceiling | 6.1582 | 6.2815 | 6.3056 | 6.3136 | 2.36 | 6.3092 |
+| u_max | 0.35606 | 0.36664 | 0.36908 | 0.36990 | 2.12 | 0.37088 |
+| at y | 0.8940 | 0.9011 | 0.9024 | 0.9029 | 2.34 | 0.9036 |
+| v_max | 0.39141 | 0.40231 | 0.40460 | 0.40537 | 2.25 | 0.40600 |
+| at x | 0.9351 | 0.9361 | 0.9364 | 0.9364 | 2.16 | 0.9359 |
+| Nu_max | 11.580 | 11.703 | 11.699 | 11.698 | – | 11.690 |
+| at x | 0.6314 | 0.6446 | 0.6468 | 0.6475 | 2.58 | 0.6448 |
+
+The Nusselt numbers and velocity maxima converge at observed orders of 1.64 to 2.36, except Nu_max
+at 10⁶, which changes by 0.03% from N = 128 to 256. Extrapolated, the Nusselt numbers are within
+0.02% of Ouertatani et al.'s at Ra = 10⁴ and 10⁵ and 0.07% above them at 10⁶. The velocity maxima
+agree with theirs to 0.01% at 10⁵ and lie below them at 10⁴ (u_max by 0.33%, v_max by 0.09%) and at
+10⁶ (by 0.26% and 0.16%). At 10⁴ the difference is larger than our grids' error: u_max is 0.25157,
+0.25147 and 0.25145 on the three.
 
 ## Running it
 
@@ -87,7 +107,7 @@ grow on 16 and 32 cells and decay on 64 and 128).
 julia --project=examples -e 'using Pkg; Pkg.instantiate()'           # once
 julia --project=examples examples/rayleigh_benard/onset.jl            # N = 16 to 128 (about 15 minutes)
 julia --project=examples examples/rayleigh_benard/onset.jl 64         # N = 16 to 64 (about a minute)
-julia --project=examples examples/rayleigh_benard/ouertatani.jl       # the box at Ra = 10⁴, 10⁵ and 10⁶
+julia --project=examples examples/rayleigh_benard/ouertatani.jl       # the box at Ra = 10⁴, 10⁵ and 10⁶ (about an hour and a half)
 julia --project=examples examples/rayleigh_benard/ouertatani.jl 1e5   # one Ra
 ```
 
