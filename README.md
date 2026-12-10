@@ -15,7 +15,12 @@ solutions (Taylor–Green, Couette, Poiseuille, Kovasznay, Stokes' second proble
 flows through each kind of side, and validated on the **backward-facing step** at Re = 800 against
 Gartling (1990). Any number of **transported scalars** (a temperature, a concentration) ride on
 the flow, each with its own diffusivity, sources and boundary conditions, verified at second order
-against manufactured solutions through every kind of side. Problems, spatial discretizations and
+against manufactured solutions through every kind of side. A scalar can drive the flow by
+**Boussinesq buoyancy**, verified against coupled manufactured solutions and validated on natural
+convection in a square cavity heated from the side (de Vahl Davis 1983; Le Quéré 1991, up to
+Ra = 10⁸), the onset of Rayleigh–Bénard convection and a box heated from below (Ouertatani et al.
+2008), mixed convection in a lid-driven cavity (Iwatsu, Hyun & Kuwahara 1993) and the oscillating
+8:1 tall cavity (Christon, Gresho & Sutton 2002). Problems, spatial discretizations and
 time schemes are separate modules behind a small interface, so a new discretization (a DGSEM, say)
 plugs into the existing time schemes and verification ([Architecture](#architecture)).
 [ROADMAP.md](ROADMAP.md) sets out what comes next, step by step: variable properties, k-ε and
@@ -157,6 +162,10 @@ of its own under [examples/](examples/):
 | [Lid-driven cavity](examples/lid_driven_cavity/) | steady centreline profiles at Re = 100 and 1000, MAC2 and MAC4 | Ghia, Ghia & Shin (1982); Botella & Peyret (1998) | at Re = 1000, centreline errors (u, v) of 1.24e-3 and 2.10e-3 with MAC2 (N = 256, second order), 1.66e-4 and 2.07e-4 with MAC4 (N = 128, fourth order) |
 | [Flows with exact solutions](examples/exact_solutions/) | Taylor–Green (free-slip and periodic), Couette, Poiseuille (periodic, and inflow with outflow), Kovasznay and Stokes' second problem, MAC2: every kind of side | the exact solutions | second order in velocity for all seven (orders 1.90–2.00 from n = 64 to 128); in pressure too, except within a few cells of the corners where an inflow meets another side, where it is first order |
 | [Backward-facing step](examples/backward_facing_step/) | Gartling's (1990) step at Re = 800: separation and reattachment points, eddy-centre ψ and ω, outlet sensitivity | Gartling (1990); Gresho et al. (1993); Keskar & Lyn (1999); profiles from Erturk (2008) | extrapolated from N = 32 to 128, reattachment points within 0.25% of Gartling's and the separation point 0.5% short; moving the outlet from x = 40 to 15 changes the velocity upstream of x = 10 by at most 3e-6 |
+| [Differentially heated cavity](examples/differentially_heated_cavity/) | the steady flow in a square cavity heated from the side at Ra = 10³ to 10⁸: stream function, velocity maxima, mean and largest local Nusselt numbers | de Vahl Davis (1983); Hortmann, Perić & Scheuerer (1990); Le Quéré (1991) | extrapolated from three grids, the mean Nusselt numbers within 0.003% of Hortmann et al.'s at Ra = 10⁴ to 10⁶ and within 0.01% of Le Quéré's at 10⁶ to 10⁸, ψ within 0.02% of his at 10⁶ and 10⁷, and the velocity maxima within 0.08% at 10⁸ |
+| [Rayleigh–Bénard convection](examples/rayleigh_benard/) | the onset of convection between rigid plates; the steady roll in a square box heated from below at Ra = 10⁴, 10⁵ and 10⁶ | linear theory (Chandrasekhar 1961); Ouertatani et al. (2008) | the critical Ra converges at second order and extrapolates to 1707.760, against 1707.762; in the box, extrapolated from N = 64 to 256, the Nusselt numbers within 0.07% of Ouertatani et al.'s and the velocity maxima within 0.33% |
+| [Mixed convection](examples/mixed_convection/) | the lid-driven cavity with a hot lid over a cold floor at Re = 100, 400 and 1000 and Gr = 10², 10⁴ and 10⁶: the lid's mean Nusselt number | Iwatsu, Hyun & Kuwahara (1993); Sharif (2007); Abu-Nada & Chamkha (2010) | extrapolated from N = 32 to 128, within 1.2% of Sharif's in five of his six cases (1.7% below in the sixth) and within 2.4% of Abu-Nada & Chamkha's; at Gr ≤ 10⁴ Iwatsu et al.'s lie 3% to 8% below the other two studies and this code |
+| [Tall cavity](examples/tall_cavity/) | the 8:1 cavity heated from the side at Ra = 3.4 × 10⁵, which oscillates: the means, amplitudes and period of the workshop's time histories | Christon, Gresho & Sutton (2002); Xin & Le Quéré (2002) | steady on 32 × 256 cells and damped on 64 × 512; on 128 × 1024 periodic, with a period of 3.4180 against 3.4115, the means of θ₁ and Nu within 0.14% of Xin & Le Quéré's and the amplitudes 14% to 16% smaller, in their proportions to 1.4% |
 
 The full studies run from the `examples` environment:
 
@@ -165,6 +174,10 @@ julia --project=examples -e 'using Pkg; Pkg.instantiate()'           # once
 julia --project=examples examples/lid_driven_cavity/botella_re1000.jl
 julia --project=examples examples/exact_solutions/convergence.jl
 julia --project=examples examples/backward_facing_step/gartling_re800.jl 64   # about 20 min
+julia --project=examples examples/differentially_heated_cavity/benchmark.jl   # Ra = 10³ to 10⁶ (about 10 minutes)
+julia --project=examples examples/rayleigh_benard/onset.jl                    # about 15 minutes
+julia --project=examples examples/mixed_convection/iwatsu.jl                  # about half an hour
+julia --project=examples examples/tall_cavity/christon.jl                     # 64 × 512 cells (about an hour)
 ```
 
 [ROADMAP.md](ROADMAP.md) lists the examples to come. A new example is a folder with a `README.md`
@@ -619,19 +632,19 @@ manufactured flows through each kind of side), transported scalars (their declar
 checks, MAC2's ghost cells, fluxes and implicit diffusion solve operator by operator, the TVD
 schemes keeping a front within its bounds, the flow unchanged by its scalars, steps that allocate
 nothing, conservation, steady runs waiting for the scalars, the default step, second order through
-every kind of side and the time schemes' orders), buoyancy (its declaration and checks, the force
-at every kind of face exact for a linear scalar, `wall_gradient` against a linear field, the
-conduction state staying at rest under AB2, RK3 and RK3-CN, steps that allocate nothing, second order
-on coupled manufactured solutions through every kind of side, and the time schemes' orders), a
-callback seeing every step, MAC4 (stencil weights, exactness of its operators up to the walls, its direct solves and
-divergence-free projection, fourth-order convergence, temporal orders with time-dependent forcing
-and with a ramped lid), and the DGSEM skeleton's basis and plumbing, with its order checks waiting
-for the operators. The suite then runs every example's check, `examples/<case>/test.jl`: for the
-cavity, Ghia et al. at Re = 100 and, against Botella & Peyret at Re = 1000, an accuracy and
-convergence-order gate for MAC2 and an accuracy check for MAC4; for the flows with exact
-solutions, their orders of convergence and three exact properties (steady Couette flow, the
-periodic Poiseuille profile's offset, the free-slip vortex as a quarter of the periodic one); for
-the flows driven by buoyancy, coarse versions of their studies (32 cells across, or 16 × 128 for
-the tall cavity's start). CI runs it on Julia LTS and stable
-across Linux and macOS, and one job uploads the coverage of `src/` to Codecov, whose project and
-patch checks ([codecov.yml](codecov.yml)) report on pull requests.
+every kind of side and the time schemes' orders), buoyancy (its declaration and checks, the force at
+every kind of face exact for a linear scalar, `wall_gradient` against a linear field, the conduction
+state staying at rest under AB2, RK3 and RK3-CN, steps that allocate nothing, second order on
+coupled manufactured solutions through every kind of side, and the time schemes' orders), a callback
+seeing every step, MAC4 (stencil weights, exactness of its operators up to the walls, its direct
+solves and divergence-free projection, fourth-order convergence, temporal orders with time-dependent
+forcing and with a ramped lid), and the DGSEM skeleton's basis and plumbing, with its order checks
+waiting for the operators. The suite then runs every example's check, `examples/<case>/test.jl`: for
+the cavity, Ghia et al. at Re = 100 and, against Botella & Peyret at Re = 1000, an accuracy and
+convergence-order gate for MAC2 and an accuracy check for MAC4; for the flows with exact solutions,
+their orders of convergence and three exact properties (steady Couette flow, the periodic Poiseuille
+profile's offset, the free-slip vortex as a quarter of the periodic one); for the flows driven by
+buoyancy, coarse versions of their studies (16 or 32 cells across, or 16 × 128 for the tall cavity's
+start). CI runs it on Julia LTS and stable across Linux and macOS, and one job uploads the coverage
+of `src/` to Codecov, whose project and patch checks ([codecov.yml](codecov.yml)) report on pull
+requests.
