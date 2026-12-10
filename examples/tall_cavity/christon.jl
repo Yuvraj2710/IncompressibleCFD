@@ -8,7 +8,8 @@ fmt(x, d, w = 11) = lpad(isnan(x) ? "–" : Printf.format(Printf.Format("%.$(d)f
 
 # The 8:1 cavity on Nx × 8Nx cells, from rest to tend, probed after every step. Over the last
 # `window` time units: each quantity's mean, peak-to-valley amplitude and period, against Xin & Le
-# Quéré's solution and the workshop's averages, and how fast the oscillation grows or decays.
+# Quéré's solution and the workshop's averages, how fast the oscillation grows or decays, and how
+# far the flow strays from centro-symmetry (ε₁₂) and whether that grows.
 function christon(Nx = 64; tend = 2000.0, window = 500.0)
     t0 = time()
     h = history(Nx; tend)
@@ -26,9 +27,12 @@ function christon(Nx = 64; tend = 2000.0, window = 500.0)
         println(rpad(string(q), 6), fmt(o.mean, d), fmt(o.amplitude, d), fmt(o.period, 4, 9), fmt(ref[1], d, 12),
                 fmt(ref[2], d), "   ", src)
     end
-    g = growth(h.t, h.θ1, k)
+    g, e = growth(h.t, h.θ1, k), growth(h.t, h.ε12, k)
     @printf("\nθ₁'s period %.4f (Xin & Le Quéré %.4f); its amplitude changes at the rate %.2e per unit time\n",
             oscillation(h.t, h.θ1, k).period, XIN_LE_QUERE.period, g.rate)
+    @printf("ε₁₂, zero while the flow keeps its centro-symmetry: at most %.1e over the run, %.1e over the window,\n",
+            maximum(abs, h.ε12), maximum(abs, h.ε12[k]))
+    @printf("where its amplitude changes at the rate %.2e per unit time\n", e.rate)
     figure(h, Nx)
     return h
 end
@@ -49,4 +53,8 @@ function figure(h, Nx)
 end
 
 mkpath(OUT)
-christon(isempty(ARGS) ? 64 : parse(Int, ARGS[1]))
+# julia christon.jl [Nx [tend [window]]]
+let a = parse.(Float64, ARGS)
+    christon(length(a) >= 1 ? Int(a[1]) : 64; tend = length(a) >= 2 ? a[2] : 2000.0,
+             window = length(a) >= 3 ? a[3] : 500.0)
+end
