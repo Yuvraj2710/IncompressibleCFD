@@ -9,7 +9,8 @@ abstract type AbstractMAC <: Discretization end
 # cells are Lx/Nx by Ly/Ny. Its state is Fields (U, V, P with one ghost layer and the transported
 # scalars, grid.jl); boundary conditions are imposed strongly on the known faces and through ghost
 # cells (boundary.jl, scalar_transport.jl). The scalars are convected with scalar_scheme, by
-# default the velocity's scheme.
+# default the velocity's scheme, and those with a buoyancy push the flow at its faces
+# (scalar_transport.jl).
 struct MAC2{S<:ConvectionScheme, T<:ConvectionScheme} <: AbstractMAC
     Nx::Int                     # cells along x
     Ny::Int                     # cells along y
@@ -32,6 +33,7 @@ supports_domain(::MAC2, Lx, Ly) = true
 # side, so with it walls and inflow only.
 supports_boundary_conditions(d::MAC2, pb) = d.psolver === :fft || all(e -> e isa Closed, grid_ends(boundary_conditions(pb)))
 supports_scalars(::MAC2, pb) = true
+supports_buoyancy(::MAC2, pb) = true
 
 struct MACWorkspace{S, H, BC, SC, SH}
     solver::S                   # FFTSolver or PressureWS; project! leaves div(u*) in solver.D

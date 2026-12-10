@@ -1,0 +1,171 @@
+# Buoyancy (src/scalars.jl, src/buoyant_flows.jl, MAC2's add_buoyancy!): the declarations and
+# checks, the force at the faces, the conduction state at rest, and MAC2's convergence to coupled
+# manufactured solutions in space and time. Uses the helpers of test_scalars.jl.
+
+const ICFD = IncompressibleCFD
+
+# A discretization that transports scalars but does not let them push the flow.
+struct PassiveOnly <: ICFD.Discretization end
+ICFD.supports_scalars(::PassiveOnly, pb) = true
+
+@testset "buoyancy is declared per scalar and checked" begin
+    b = Buoyancy()
+    @test (b.expansion, b.gravity, b.reference) == (1.0, (0.0, -1.0), 0.0)
+    @test ICFD.buoyancy_vector(b) == (0.0, 1.0)                           # f = c ĵ
+    @test ICFD.buoyancy_vector(Buoyancy(expansion = 2, gravity = (3, -4))) == (-6.0, 8.0)
+    @test_throws ArgumentError Buoyancy(expansion = NaN)
+    @test_throws ArgumentError Buoyancy(gravity = (0.0, -Inf))
+    @test_throws ArgumentError Buoyancy(gravity = (0.0, -1.0, 0.0))
+    @test_throws ArgumentError Buoyancy(reference = Inf)
+
+    pb = LidDrivenCavity()
+    passive = WithScalars(pb, (; T = insulated(0.1)))
+    active = WithScalars(pb, (; T = insulated(0.1; buoyancy = Buoyancy()), Y = insulated(0.0)))
+    @test !ICFD.has_buoyancy(pb) && !ICFD.has_buoyancy(passive) && ICFD.has_buoyancy(active)
+    @test @inferred(ICFD.has_buoyancy(active))
+
+    # MAC2 applies it; the others refuse the scalars first, and a discretization that transports
+    # scalars without applying buoyancy says which method it lacks.
+    @test ICFD.supports_buoyancy(MAC2(8), active) && !ICFD.supports_buoyancy(MAC4(8), active)
+    @test_throws "does not transport scalars" simulate(active, MAC4(8), RK3CN(); tend = 0.01)
+    @test_throws "does not transport scalars" simulate(active, DGSEM(2, 3), RK3CN(); tend = 0.01)
+    @test ICFD.check_scalars(PassiveOnly(), passive) === nothing
+    @test_throws "supports_buoyancy" ICFD.check_scalars(PassiveOnly(), active)
+    @test_throws "add_buoyancy!" ICFD.add_buoyancy!((), PassiveOnly(), nothing, nothing, active, 0.0)
+end
+
+@testset "the buoyant problems" begin
+    pb = DifferentiallyHeatedCavity(Ra = 1e5, Pr = 0.71, H = 8)
+    T = ICFD.scalars(pb).T
+    @test ICFD.domain(pb) == (1.0, 8.0) && ICFD.has_cavity_walls(pb) && ICFD.lid_speed(pb, 1.0) == 0.0
+    @test ICFD.viscosity(pb) == sqrt(0.71 / 1e5) && T.diffusivity == 1 / sqrt(1e5 * 0.71)
+    @test T.bcs.west.value(0.3, 1.0) == 0.5 && T.bcs.east.value(0.3, 1.0) == -0.5
+    @test T.bcs.south isa Neumann && T.bcs.north isa Neumann && T.buoyancy == Buoyancy()
+    # the velocity scale grows with the height: the layers on the walls accelerate over it
+    @test ICFD.velocity_scale(pb) ≈ 1.4 && ICFD.velocity_scale(DifferentiallyHeatedCavity()) == 0.35
+    @test_throws ArgumentError DifferentiallyHeatedCavity(Ra = -1.0)
+    @test_throws ArgumentError DifferentiallyHeatedCavity(H = Inf)
+
+    rb = RayleighBenard(Ra = 2000, L = 2.0, periodic = true, perturbation = 0.1)
+    T = ICFD.scalars(rb).T
+    @test ICFD.domain(rb) == (2.0, 1.0) && ICFD.boundary_conditions(rb).east isa Periodic && T.bcs.west isa Periodic
+    @test T.bcs.south.value(0.0, 0.0) == 0.5 && T.bcs.north.value(0.0, 0.0) == -0.5
+    @test T.initial(0.5, 0.25) ≈ 0.25 + 0.1 * cos(π / 2) * sin(π / 4)
+    box = RayleighBenard(Ra = 2000, perturbation = 0.1)
+    @test ICFD.has_cavity_walls(box) && ICFD.scalars(box).T.bcs.east isa Neumann
+    @test ICFD.scalars(box).T.initial(0.0, 0.5) ≈ 0.1                      # warmest at the west wall
+    @test_throws ArgumentError RayleighBenard(Pr = 0.0)
+    @test_throws ArgumentError RayleighBenard(perturbation = NaN)
+end
+
+# The force at a face is the mean of the two cells either side, exact for a linear scalar: so it
+# must be exact at every unknown face, the ghosts standing in beyond each kind of side.
+@testset "MAC2's buoyancy at the faces is exact for a linear scalar" begin
+    Lx, Ly, Nx, Ny = 1.5, 1.0, 6, 4
+    b = Buoyancy(expansion = 2.0, gravity = (0.6, -0.8), reference = 0.3)
+    bx, by = ICFD.buoyancy_vector(b)
+    ends(kind) = kind === :periodic ? ICFD.Wrapped() : kind === :open ? ICFD.Open() : ICFD.Closed()
+    # (kinds of the west/east, south/north sides; the scalar's linear field, constant along the
+    # periodic directions)
+    for (we, sn) in (((:closed, :closed), (:closed, :closed)), ((:closed, :open), (:closed, :closed)),
+                     ((:periodic, :periodic), (:closed, :closed)), ((:closed, :closed), (:periodic, :periodic)),
+                     ((:closed, :open), (:periodic, :periodic)))
+        gx = we[1] === :periodic ? 0.0 : 0.7
+        gy = sn[1] === :periodic ? 0.0 : -1.3
+        c(x, y) = 0.2 + gx * x + gy * y
+        g = Grid(Nx, Ny, Lx, Ly, (west = ends(we[1]), east = ends(we[2]), south = ends(sn[1]), north = ends(sn[2])))
+        for (dkind, nkind) in ((:dirichlet, :dirichlet), (:neumann, :dirichlet), (:dirichlet, :neumann))
+            kind(e, k) = e === :periodic ? :periodic : k
+            kinds = scalar_sides(kind(sn[1], dkind), kind(we[2], nkind), kind(sn[2], nkind), kind(we[1], dkind))
+            bcs = linear_bcs(kinds, 0.2, gx, gy, Lx, Ly)
+            C = fill_cells!(zeros(Nx + 2, Ny + 2), g, c)
+            ICFD.scalar_bc!(C, g, bcs, 0.0)
+            Fu, Fv = zeros(Nx + 1, Ny + 2), zeros(Nx + 2, Ny + 1)
+            ICFD.add_buoyancy!(Fu, Fv, C, g, b)
+            @test maximum(abs(Fu[i, j] - bx * (c(ICFD.uface(g, i, j)...) - 0.3)) for j in 2:Ny+1, i in ICFD.u_unknowns(g)) < 1e-14
+            @test maximum(abs(Fv[i, j] - by * (c(ICFD.vface(g, i, j)...) - 0.3)) for j in ICFD.v_unknowns(g), i in 2:Nx+1) < 1e-14
+            # and nothing elsewhere: the known faces keep what they had
+            known_u = setdiff(1:Nx+1, ICFD.u_unknowns(g))
+            @test all(iszero, Fu[known_u, :]) && all(iszero, Fu[:, [1, Ny + 2]])
+        end
+    end
+    F = (ones(3, 4), ones(4, 3))
+    @test ICFD.add_buoyancy!(F[1], F[2], zeros(4, 4), Grid(2, 2), nothing) === nothing && F == (ones(3, 4), ones(4, 3))
+end
+
+@testset "wall_gradient is the discretization's own wall gradient" begin
+    Lx, Ly, Nx, Ny = 1.5, 1.0, 6, 4
+    g = Grid(Nx, Ny, Lx, Ly)
+    pb = WithScalars(LidDrivenCavity(Lx = Lx, Ly = Ly), (; c = Scalar(diffusivity = 0.1,
+                     bcs = linear_bcs(scalar_sides(:dirichlet, :neumann, :dirichlet, :dirichlet), 0.2, 0.7, -1.3, Lx, Ly))))
+    st = ICFD.initial_state(MAC2(Nx, Ny), pb)
+    fill_cells!(st.C.c, st.grid, (x, y) -> 0.2 + 0.7x - 1.3y)
+    ICFD.scalar_bc!(st.C.c, st.grid, ICFD.scalars(pb).c.bcs, 0.0)
+    # exact for a linear scalar: the outward derivatives are -gy, gx, gy and -gx
+    for (side, q, n) in ((:south, 1.3, Nx), (:east, 0.7, Ny), (:north, -1.3, Nx), (:west, -0.7, Ny))
+        w = wall_gradient(st, :c, side)
+        @test length(w) == n && maximum(abs, w .- q) < 1e-12
+    end
+    @test_throws ArgumentError wall_gradient(st, :c, :top)
+end
+
+# The conduction state, θ = 1/2 − y at rest, is an exact steady solution at every Ra: its buoyancy
+# θ(y) ĵ is a gradient, which the pressure takes up exactly, the discrete pressure gradient at each
+# V face matching the face's mean of the two cells. The explicit schemes keep it from the first
+# step. RK3CN starts from zero pressure, and its first implicit viscous solve smooths the buoyancy
+# near the no-slip side walls into a part the projection cannot remove (1e-3 after the first step
+# here); that part decays on the viscous time scale, to 1e-14 by t = 10.
+@testset "the conduction state stays at rest" begin
+    box = RayleighBenard(Ra = 1e3, perturbation = 0.0)
+    periodic = RayleighBenard(Ra = 5e3, L = 2.0, periodic = true, perturbation = 0.0)
+    for (pb, ts, tend) in ((box, AB2(), 2.0), (box, RK3(), 2.0), (box, RK3CN(), 20.0),
+                           (periodic, AB2(), 2.0), (periodic, RK3(), 2.0), (periodic, RK3CN(), 2.0))
+        st = simulate(pb, MAC2(16, 8), ts; tend).state
+        g = st.grid
+        @test maximum(abs, st.U) < 1e-13 && maximum(abs, st.V) < 1e-13
+        @test maximum(abs(st.C.T[i, j] - (0.5 - (j - 1.5) * g.dy)) for i in 2:g.Nx+1, j in 2:g.Ny+1) < 1e-13
+        @test maximum(abs((st.P[i, j+1] - st.P[i, j]) / g.dy - (0.5 - j * g.dy)) for i in 1:g.Nx, j in 1:g.Ny-1) < 1e-10
+    end
+end
+
+@testset "a MAC2 step with buoyancy allocates nothing" begin
+    function step_allocs(pb, d, ts)
+        st, ws = ICFD.initial_state(d, pb), ICFD.workspace(d, pb, ts)
+        tw = ICFD.TimeWorkspace(ICFD.velocity(st), ICFD.scalar_fields(st))
+        ICFD.advance!(st, tw, ws, d, pb, ts, 1, 0.0, 1e-3)
+        return @allocated ICFD.advance!(st, tw, ws, d, pb, ts, 2, 1e-3, 1e-3)
+    end
+    ms = ManufacturedSolution(transient = true)
+    for pb in (DifferentiallyHeatedCavity(Ra = 1e4), RayleighBenard(L = 2.0, periodic = true), manufactured_buoyancy(ms)),
+        ts in (RK3CN(), AB2(), RK3())
+        @test step_allocs(pb, MAC2(8), ts) == 0
+    end
+end
+
+# Second order through every kind of side. The buoyancy is oblique (manufactured_buoyancy's
+# default), so it acts on both velocity components, and along a periodic direction too.
+@testset "MAC2 is second order on coupled manufactured solutions" begin
+    ms, po = ManufacturedSolution(generic = true), PoiseuilleFlow(periodic = false)
+    cases = ((ms, scalar_sides(:dirichlet, :neumann, :dirichlet, :neumann), n -> (n, n)),
+             (po, scalar_sides(:neumann, :neumann, :dirichlet, :dirichlet), n -> (2n, n)),      # inflow west, outflow east
+             (TaylorGreenVortex(periodic = true), scalar_sides(:periodic, :periodic, :periodic, :periodic), n -> (n, n)),
+             (CouetteFlow(), scalar_sides(:neumann, :periodic, :dirichlet, :periodic), n -> (n, n)))
+    for (pb, sides, cellcounts) in cases
+        r = mms_convergence(n -> MAC2(cellcounts(n)...), (16, 32, 64); pb = manufactured_buoyancy(pb; diffusivity = 0.02, sides),
+                            tend = 0.25)
+        @test r.order_u[end] > 1.9 && r.order_c.c[end] > 1.9         # 1.91 to 2.01 observed
+    end
+    # the pressure too, at a steady state, away from inflow corners
+    r = mms_convergence(n -> MAC2(n), (8, 16, 32); pb = manufactured_buoyancy(ManufacturedSolution()))
+    @test r.order_u[end] > 1.9 && r.order_p[end] > 1.9 && r.order_c.c[end] > 1.9   # 1.96, 2.08 and 2.03 observed
+end
+
+# RK3CN's velocity needs 16 cells to show its order: 2.29 on 8 cells, 2.00 on 16.
+@testset "time schemes keep their order with buoyancy" begin
+    ms = ManufacturedSolution(transient = true)
+    pb = manufactured_buoyancy(ms; transient = true, sides = scalar_sides(:dirichlet, :neumann, :dirichlet, :neumann))
+    for (ts, p) in ((Euler(), 1), (AB2(), 2), (RK3(), 3), (RK3CN(), 2))
+        r = mms_temporal_order(MAC2(ts isa RK3CN ? 16 : 8), ts; pb)
+        @test abs(r.order[end] - p) < 0.15 && abs(r.order_c.c[end] - p) < 0.15
+    end
+end
