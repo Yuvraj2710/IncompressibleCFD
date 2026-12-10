@@ -13,6 +13,13 @@ the release notes.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-10
+
+Scalars and heat transfer (roadmap phase 2, steps 6 and 7): transported scalars, verified at
+second order through every kind of side, and Boussinesq buoyancy, validated on natural convection
+in a cavity heated from the side up to Ra = 10⁸, Rayleigh–Bénard convection, mixed convection in
+a lid-driven cavity and the oscillating 8:1 tall cavity.
+
 ### Added
 
 - Transported scalars (roadmap step 6): `Scalar(; diffusivity, bcs, source, initial, exact)`, with
@@ -156,7 +163,8 @@ later.
   Botella & Peyret (1998) at Re = 1000, with its reference data and a CI check; numerical studies
   in `studies/`.
 
-[Unreleased]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Yuvraj2710/IncompressibleCFD/releases/tag/v0.1.0
