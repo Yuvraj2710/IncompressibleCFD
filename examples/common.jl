@@ -60,9 +60,11 @@ origin(kind::Symbol, dx, dy) = kind === :U ? (x0 = 0.0, y0 = -dy / 2) : kind ===
                               throw(ArgumentError("kind must be :U, :V, :C or :P; got :$kind"))
 
 # Extremum of a uniformly sampled profile, at the vertex of the parabola through the extreme
-# sample and its two neighbours, so the location is not snapped to the grid.
+# sample and its two neighbours, so the location is not snapped to the grid. An extreme sample at
+# either end has no neighbour beyond it to bracket the extremum, so it is returned as it is.
 function extremum(xs, fs, pick)
-    k = clamp(pick(fs), 2, length(fs) - 1)
+    k = pick(fs)
+    (k == 1 || k == length(fs)) && return (fs[k], xs[k])
     a, b, c = fs[k-1], fs[k], fs[k+1]            # not f0/f1/f2: Julia reads `2f1` as 20f0
     d = a - 2b + c
     s = iszero(d) ? 0.0 : (a - c) / (2d)         # vertex offset in grid spacings
