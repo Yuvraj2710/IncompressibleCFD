@@ -5,6 +5,7 @@
 # fields; a discretization that transports them says so with supports_scalars (interface.jl). The
 # data are functions: of (x, y, t) for the source and the exact solution, of (x, y) for the initial
 # value, and of (s, t) on a side, s being the coordinate along it, as for the velocity's conditions.
+# A scalar is passive unless it has a buoyancy, through which it pushes the flow.
 
 abstract type ScalarCondition end
 
@@ -26,22 +27,47 @@ Neumann(q::Real) = Neumann(let q_ = Float64(q); (s, t) -> q_; end)
 # A scalar's side: Dirichlet, Neumann, or Periodic on the sides where the flow is periodic.
 const ScalarSide = Union{ScalarCondition, Periodic}
 
-struct Scalar{B<:NamedTuple, S, I, E}
+# The Boussinesq approximation: the density varies with the scalar c only in the weight, which adds
+# the body force f = -β (c - c₀) g to the momentum equation (per unit of the reference density; its
+# constant part is a gradient, which the pressure takes up). β is the expansion coefficient, the
+# density falling by β per unit of c; g the gravity vector; c₀ the reference value, where the force
+# vanishes. With the defaults, f = c ĵ: a scalar of 1 rises with an acceleration of 1.
+struct Buoyancy
+    expansion::Float64                  # β
+    gravity::NTuple{2, Float64}         # g
+    reference::Float64                  # c₀
+end
+function Buoyancy(; expansion::Real = 1.0, gravity = (0.0, -1.0), reference::Real = 0.0)
+    length(gravity) == 2 && all(x -> x isa Real && isfinite(x), gravity) ||
+        throw(ArgumentError("gravity must be two finite numbers (gx, gy); got $gravity"))
+    isfinite(expansion) && isfinite(reference) ||
+        throw(ArgumentError("a buoyancy's expansion and reference must be finite; got $expansion and $reference"))
+    return Buoyancy(Float64(expansion), (Float64(gravity[1]), Float64(gravity[2])), Float64(reference))
+end
+# The force per unit of c - c₀, -β g.
+buoyancy_vector(b::Buoyancy) = (-b.expansion * b.gravity[1], -b.expansion * b.gravity[2])
+
+struct Scalar{B<:NamedTuple, S, I, E, G<:Union{Nothing, Buoyancy}}
     diffusivity::Float64        # κ
     bcs::B                      # one condition per side: (; south, east, north, west)
     source::S                   # s(x, y, t), or nothing
     initial::I                  # c(x, y) at t = 0, or nothing for zero
     exact::E                    # c(x, y, t), or nothing
+    buoyancy::G                 # Buoyancy, through which the scalar pushes the flow, or nothing
 end
-function Scalar(; diffusivity::Real, bcs::NamedTuple, source = nothing, initial = nothing, exact = nothing)
+function Scalar(; diffusivity::Real, bcs::NamedTuple, source = nothing, initial = nothing, exact = nothing,
+                buoyancy::Union{Nothing, Buoyancy} = nothing)
     isfinite(diffusivity) && diffusivity >= 0 ||
         throw(ArgumentError("a scalar's diffusivity must be finite and nonnegative; got $diffusivity"))
-    return Scalar(Float64(diffusivity), bcs, source, initial, exact)
+    return Scalar(Float64(diffusivity), bcs, source, initial, exact, buoyancy)
 end
 
 scalars(::Problem) = (;)
 has_scalars(pb) = !isempty(scalars(pb))
 diffusivities(pb) = map(s -> s.diffusivity, scalars(pb))
+# Whether a scalar pushes the flow, in which case the time schemes call add_buoyancy!. `map` over
+# the scalars' types unrolls, so this folds to a constant.
+has_buoyancy(pb) = any(map(s -> s.buoyancy !== nothing, values(scalars(pb))))
 
 function validate_scalars(pb)
     sc = scalars(pb)
@@ -63,7 +89,8 @@ function validate_scalars(pb)
     return sc
 end
 
-# The problem pb with the scalars sc (a NamedTuple of Scalar) added, carried by its flow.
+# The problem pb with the scalars sc (a NamedTuple of Scalar) added, carried by its flow, and
+# pushing it if they have a buoyancy.
 struct WithScalars{P<:Problem, S<:NamedTuple} <: Problem
     pb::P
     scalars::S
@@ -139,7 +166,7 @@ function (f::ManufacturedSource)(x, y, t)
 end
 
 function manufactured_scalar(pb::Problem; diffusivity::Real = 0.1, sides = nothing, a::Real = 0.5, b::Real = 0.3,
-                             transient::Bool = false)
+                             transient::Bool = false, buoyancy::Union{Nothing, Buoyancy} = nothing)
     check_exact(pb)
     flow = boundary_conditions(pb)
     kinds = something(sides, map(bc -> bc isa Periodic ? :periodic : :dirichlet, flow))
@@ -156,5 +183,35 @@ function manufactured_scalar(pb::Problem; diffusivity::Real = 0.1, sides = nothi
     end
     bcs = (south = side_bc(:south), east = side_bc(:east), north = side_bc(:north), west = side_bc(:west))
     return Scalar(; diffusivity, bcs, source = ManufacturedSource(pb, m, Float64(diffusivity)),
-                  initial = (x, y) -> m(x, y, 0.0)[1], exact = (x, y, t) -> m(x, y, t)[1])
+                  initial = (x, y) -> m(x, y, 0.0)[1], exact = (x, y, t) -> m(x, y, t)[1], buoyancy)
+end
+
+# A manufactured solution of the coupled equations: pb, which has an exact velocity, carrying the
+# manufactured scalar c of manufactured_scalar(pb; kw...), which pushes the flow with `buoyancy`
+# while pb's body force less the buoyancy of c's exact solution drives it. pb's exact solution and
+# c's then solve the coupled equations, so the errors against them measure the order of the coupled
+# discretization. The default buoyancy is oblique, so that it acts on both velocity components.
+struct BuoyantManufactured{P<:Problem, S<:NamedTuple} <: Problem
+    pb::P
+    scalars::S
+end
+function manufactured_buoyancy(pb::Problem; buoyancy::Buoyancy = Buoyancy(expansion = 2.0, gravity = (0.6, -0.8), reference = 0.3),
+                               kw...)
+    return BuoyantManufactured(pb, (; c = manufactured_scalar(pb; kw..., buoyancy)))
+end
+scalars(m::BuoyantManufactured) = m.scalars
+for f in (:domain, :viscosity, :velocity_scale, :boundary_conditions, :has_initial_velocity, :has_exact_solution,
+          :ramp_time, :has_cavity_walls)
+    @eval $f(m::BuoyantManufactured) = $f(m.pb)
+end
+lid_speed(m::BuoyantManufactured, t) = lid_speed(m.pb, t)
+initial_velocity(m::BuoyantManufactured, x, y) = initial_velocity(m.pb, x, y)
+exact_solution(m::BuoyantManufactured, x, y, t) = exact_solution(m.pb, x, y, t)
+has_forcing(::BuoyantManufactured) = true
+function forcing(m::BuoyantManufactured, x, y, t)
+    fx, fy = has_forcing(m.pb) ? forcing(m.pb, x, y, t) : (0.0, 0.0)
+    s = m.scalars.c
+    bx, by = buoyancy_vector(s.buoyancy)
+    c = s.exact(x, y, t) - s.buoyancy.reference
+    return (fx - bx * c, fy - by * c)
 end

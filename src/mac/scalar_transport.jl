@@ -131,6 +131,26 @@ function scalar_implicit!(C, fd, R, g::Grid, bcs, c, t)
     return nothing
 end
 
+# The buoyancy of one scalar at the velocity's unknown faces, (bx, by)(c - c₀) with c the mean of
+# the two cells either side of the face: second order, and next to a side that is not periodic one
+# of them is the ghost, so the mean is the side's own value there (scalar_bc! must have run).
+function add_buoyancy!(Fu, Fv, C, g::Grid, b::Buoyancy)
+    bx, by = buoyancy_vector(b)
+    c0 = b.reference
+    if bx != 0
+        @inbounds for j in 2:g.Ny+1, i in u_unknowns(g)
+            Fu[i, j] += bx * (0.5 * (C[i, j] + C[i+1, j]) - c0)
+        end
+    end
+    if by != 0
+        @inbounds for j in v_unknowns(g), i in 2:g.Nx+1
+            Fv[i, j] += by * (0.5 * (C[i, j] + C[i, j+1]) - c0)
+        end
+    end
+    return nothing
+end
+add_buoyancy!(Fu, Fv, C, g::Grid, ::Nothing) = nothing
+
 # The interface (interface.jl), one scalar after another. The workspace holds the problem's scalars,
 # so the time loop does not build them again; `map` runs over them without allocating.
 apply_scalar_bc!(d::MAC2, ws::MACWorkspace, st::Fields, pb::Problem, t) =
@@ -143,6 +163,24 @@ add_scalar_sources!(F, d::MAC2, ws::MACWorkspace, pb::Problem, t) =
     (g = grid(d, pb); map((Fc, s) -> add_scalar_source!(Fc, g, s, t), F, ws.scalars); nothing)
 implicit_scalar_diffusion!(d::MAC2, ws::MACWorkspace, st::Fields, c, pb::Problem, t) =
     (map((C, fd, s, ck) -> scalar_implicit!(C, fd, ws.sr, st.grid, s.bcs, ck, t), st.C, ws.shz, ws.scalars, c); nothing)
+add_buoyancy!(F::Tuple, d::MAC2, ws::MACWorkspace, st::Fields, pb::Problem, t) =
+    (map((C, s) -> add_buoyancy!(F[1], F[2], C, st.grid, s.buoyancy), st.C, ws.scalars); nothing)
+
+# The derivative of the scalar `name` along the outward normal of `side`, at the centre of each of
+# its faces in order along it, from the ghost beyond it: (ghost − cell)/h, the gradient that the
+# diffusive flux through the side uses. On a Neumann side it is the side's data. On a Dirichlet side
+# it is first order in general, but second order where the scalar's normal second derivative
+# vanishes: along a no-slip wall at rest held at a uniform value, without a source, the equation
+# leaves ∂²c/∂n² = −∂²c/∂s² = 0. The ghosts must be up to date, as simulate leaves them.
+function wall_gradient(st::Fields, name::Symbol, side::Symbol)
+    C, g = st.C[name], st.grid
+    Nx, Ny = g.Nx, g.Ny
+    side === :west && return [(C[1, j] - C[2, j]) / g.dx for j in 2:Ny+1]
+    side === :east && return [(C[Nx+2, j] - C[Nx+1, j]) / g.dx for j in 2:Ny+1]
+    side === :south && return [(C[i, 1] - C[i, 2]) / g.dy for i in 2:Nx+1]
+    side === :north && return [(C[i, Ny+2] - C[i, Ny+1]) / g.dy for i in 2:Nx+1]
+    throw(ArgumentError("side must be :south, :east, :north or :west; got :$side"))
+end
 
 function scalar_error(d::AbstractMAC, st::Fields, pb::Problem, t)
     check_state_domain(st, pb)

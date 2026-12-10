@@ -1,7 +1,8 @@
 # Time schemes, written only against the Discretization interface (interface.jl), so they drive any
 # discretization. Each step ends in an incremental projection: the predictor uses the old pressure
 # gradient, project! removes the divergence and update_pressure! accumulates the increment. The
-# transported scalars, if any, take the same steps; without them their code compiles away.
+# transported scalars, if any, take the same steps; without them their code compiles away. Their
+# buoyancy joins the velocity's explicit terms, taken from the scalars at the (sub)step's start.
 struct Euler <: TimeScheme end
 struct AB2   <: TimeScheme end
 struct RK3   <: TimeScheme end      # low-storage RK3, convection and diffusion explicit
@@ -90,6 +91,7 @@ function advance!(st, tw::TimeWorkspace, ws, d::Discretization, pb::Problem, ts:
         @. F = -C + nu * L
     end
     has_forcing(pb) && add_forcing!(tw.F, d, ws, pb, t)
+    has_buoyancy(pb) && add_buoyancy!(tw.F, d, ws, st, pb, t)
     for (X, F, Fp) in zip(u, tw.F, tw.Fprev)
         X .+= dt .* (a .* F .+ b .* Fp)
     end
@@ -127,6 +129,7 @@ function advance!(st, tw::TimeWorkspace, ws, d::Discretization, pb::Problem, ts:
                 @. F = -C
             end
             has_forcing(pb) && add_forcing!(tw.F, d, ws, pb, t)
+            has_buoyancy(pb) && add_buoyancy!(tw.F, d, ws, st, pb, t)
             for (X, F, Fp, L) in zip(u, tw.F, tw.Fprev, tw.L)
                 @. X += dt * (γ * F + ρ * Fp + α * nu * L)
             end
@@ -135,6 +138,7 @@ function advance!(st, tw::TimeWorkspace, ws, d::Discretization, pb::Problem, ts:
                 @. F = -C + nu * L
             end
             has_forcing(pb) && add_forcing!(tw.F, d, ws, pb, t)
+            has_buoyancy(pb) && add_buoyancy!(tw.F, d, ws, st, pb, t)
             for (X, F, Fp) in zip(u, tw.F, tw.Fprev)
                 @. X += dt * (γ * F + ρ * Fp)
             end

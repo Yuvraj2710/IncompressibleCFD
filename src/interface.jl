@@ -71,6 +71,11 @@ add_scalar_sources!(F, d::Discretization, ws, pb, t) = missing_method(:add_scala
 implicit_scalar_diffusion!(d::Discretization, ws, st, c, pb, t) = missing_method(:implicit_scalar_diffusion!, d)
 # Max error of each scalar against its exact solution, as a NamedTuple named like scalars(pb).
 scalar_error(d::Discretization, st, pb, t) = missing_method(:scalar_error, d)
+# Optional: the scalars' buoyancy (scalars.jl), called only for a problem with a scalar that has
+# one. F (like the velocity) .+= the body force -β (c - c₀) g of every such scalar, from the state's
+# scalars; the time schemes call it at a (sub)step's start, with the other explicit terms.
+supports_buoyancy(d::Discretization, pb) = !has_buoyancy(pb)
+add_buoyancy!(F, d::Discretization, ws, st, pb, t) = missing_method(:add_buoyancy!, d)
 
 # simulate's checks, which a discretization may also call in its own methods.
 function check_domain(d::Discretization, pb)
@@ -96,6 +101,9 @@ function check_scalars(d::Discretization, pb)
     supports_scalars(d, pb) ||
         error("$(nameof(typeof(d))) does not transport scalars, but $(nameof(typeof(pb))) has some: a discretization ",
               "transports them only if it extends IncompressibleCFD.supports_scalars (MAC2 does)")
+    supports_buoyancy(d, pb) ||
+        error("$(nameof(typeof(d))) does not let scalars push the flow, but a scalar of $(nameof(typeof(pb))) has a ",
+              "buoyancy: a discretization applies it only if it extends IncompressibleCFD.supports_buoyancy (MAC2 does)")
     return nothing
 end
 
