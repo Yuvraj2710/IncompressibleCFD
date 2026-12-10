@@ -1,9 +1,11 @@
 # Run a problem with a discretization and a time scheme, either to a steady state (residual
 # max|Δu| / dt <= tol, and the same for every transported scalar, not before the problem's
 # ramp_time) or, with `tend`, as a transient ending exactly at tend: if tend is not a whole number
-# of steps, dt is reduced until it is.
+# of steps, dt is reduced until it is. A callback, if given, is called as callback(state, t, it)
+# after every step, to record what the flow does on the way (probes, time series); it must leave
+# the state as it is.
 function simulate(pb::Problem, d::Discretization, ts::TimeScheme = AB2();
-                  tol = 1e-7, maxit = 400_000, dt = nothing, tend = nothing, verbose = false)
+                  tol = 1e-7, maxit = 400_000, dt = nothing, tend = nothing, verbose = false, callback = nothing)
     check_domain(d, pb)
     check_boundary_conditions(d, pb)
     check_scalars(d, pb)
@@ -21,7 +23,7 @@ function simulate(pb::Problem, d::Discretization, ts::TimeScheme = AB2();
             dt_ = tend / ceil(Int, n)
         end
     end
-    it, t, res = run!(st, tw, ws, d, pb, ts, dt_, tol, maxit, tend, verbose)
+    it, t, res = run!(st, tw, ws, d, pb, ts, dt_, tol, maxit, tend, verbose, callback)
     return (; centerlines(d, st)..., iters = it, residual = res, dt = dt_, t = t,
               divmax = max_divergence(d, ws, st), discretization = d, state = st)
 end
@@ -44,7 +46,7 @@ function time_step(d, pb, ts, dt)
 end
 
 # The time loop, behind a function barrier so it compiles for the concrete workspace type.
-function run!(st, tw, ws, d, pb, ts, dt, tol, maxit, tend, verbose)
+function run!(st, tw, ws, d, pb, ts, dt, tol, maxit, tend, verbose, callback)
     transient = tend !== nothing
     nsteps = transient ? round(Int, tend / dt) : maxit
     u1, cs = first(velocity(st)), scalar_fields(st)
@@ -65,6 +67,7 @@ function run!(st, tw, ws, d, pb, ts, dt, tol, maxit, tend, verbose)
         isempty(cs) || (res = max(res, scalar_residual(cs, tw.olds, dt)))
         isfinite(res) || error("simulation diverged at step $it (t = $t, dt = $dt); use a smaller dt")
         verbose && it % 1000 == 0 && println("it=$it  t=$t  residual=$res")
+        callback === nothing || callback(st, t, it)
     end
     return it, t, res
 end

@@ -58,6 +58,19 @@ end
     @test_throws ArgumentError solve_cavity(N = 16, Re = 100.0, tend = 0.0)
 end
 
+@testset "a callback sees every step" begin
+    seen = Tuple{Int, Float64, Float64}[]
+    s = simulate(LidDrivenCavity(Re = 100.0), MAC2(16), RK3CN(); tend = 0.3,
+                 callback = (st, t, it) -> push!(seen, (it, t, st.U[9, 16])))
+    @test first.(seen) == 1:s.iters && all(k -> seen[k][2] ≈ k * s.dt, eachindex(seen))
+    @test seen[end][2] == s.t && seen[end][3] == s.state.U[9, 16]      # the state after each step
+    # and every step of a run to a steady state, which it leaves as it would be without
+    n = Ref(0)
+    a = simulate(LidDrivenCavity(Re = 100.0), MAC2(16), RK3CN(); tol = 1e-4, callback = (st, t, it) -> (n[] += 1))
+    b = simulate(LidDrivenCavity(Re = 100.0), MAC2(16), RK3CN(); tol = 1e-4)
+    @test n[] == a.iters == b.iters && a.state.U == b.state.U
+end
+
 @testset "simulate refuses a time step that is not positive and finite" begin
     # A zero velocity scale makes RK3CN's default step Inf, and a cavity whose lid is at rest also
     # has ν = |ulid| / Re = 0, which makes AB2's NaN.
