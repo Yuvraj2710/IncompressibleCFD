@@ -34,9 +34,9 @@ Nusselt number, and its height.
 ## Results
 
 MAC2 with central convection and RK3CN, from rest at θ = 0 to a residual of 1e-7, on three grids,
-each twice as fine as the last; the observed order and the second-order extrapolation are from the
-three. The boundary layers thin as Ra^(−1/4), so the grids grow with Ra. Where a position moves by
-less than its last digit, its observed order is noise.
+each twice as fine as the last; the observed order is from the three and the second-order
+extrapolation from the two finest. The boundary layers thin as Ra^(−1/4), so the grids grow with Ra.
+Where a position moves by less than its last digit, its observed order is noise.
 
 ### Ra = 10³
 

@@ -32,7 +32,8 @@ Abu-Nada & Chamkha's as Korukçu does.
 ## Results
 
 MAC2 with central convection and RK3CN, from rest at θ = 0 to a residual of 1e-7, on 32, 64 and 128
-cells across, with the observed order and the second-order extrapolation from the three:
+cells across, with the observed order from the three and the second-order extrapolation from the two
+finest:
 
 | Gr = 10² | N = 32 | N = 64 | N = 128 | extrapolated | order | Iwatsu | Sharif | Abu-Nada |
 |---|---|---|---|---|---|---|---|---|

@@ -57,9 +57,9 @@ the rolls grow at smaller Ra (at Ra = 1700, they grow on 16 and 32 cells and dec
 ### The box
 
 The runs go from the perturbed conduction state to a residual of 1e-7 on 64, 128 and 256 cells
-across; the tables give the observed order and the second-order extrapolation from the three. On 32
-cells the flow at Ra = 10⁶ never settles: its boundary layers are two cells thick. Where a position
-moves by less than its last digit, its observed order is noise.
+across; the tables give the observed order from the three and the second-order extrapolation from
+the two finest. On 32 cells the flow at Ra = 10⁶ never settles: its boundary layers are two cells
+thick. Where a position moves by less than its last digit, its observed order is noise.
 
 | Ra = 10⁴ | N = 64 | N = 128 | N = 256 | extrapolated | order | Ouertatani et al. |
 |---|---|---|---|---|---|---|
