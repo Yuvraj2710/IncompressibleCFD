@@ -54,48 +54,18 @@ function eddy_lengths(U, dx)
     return (x1 = first_zero(lower, :reattachment), x2 = x2, x3 = first_zero(upper, :reattachment; after = x2))
 end
 
-# The stream function at the vertices: ψ[i, j] at x = (i − 1) dx and y = (j − 1) dy, zero on the
-# lower wall, integrated up each column of faces. The cells conserve mass to rounding, so integrating
-# along the rows instead would agree, and ψ on the upper wall is the flux.
-function streamfunction(U, dy)
-    Nx1, Ny = size(U, 1), size(U, 2) - 2
-    ψ = zeros(Nx1, Ny + 1)
-    for i in 1:Nx1, j in 1:Ny
-        ψ[i, j+1] = ψ[i, j] + U[i, j+1] * dy
-    end
-    return ψ
-end
-
-# The vorticity ∂v/∂x − ∂u/∂y at the vertices, from the faces either side (the ghost values on the
-# sides, first order there).
-vorticity(U, V, dx, dy) = [(V[i+1, j] - V[i, j]) / dx - (U[i, j+1] - U[i, j]) / dy for i in axes(U, 1), j in axes(V, 2)]
-
 # The flux through each column of faces, at x = (i − 1) dx. Mass is conserved if each equals the
-# inflow's, the midpoint sum of its parabola: 1/2 + dy².
+# inflow's, the midpoint sum of its parabola: 1/2 + dy². ψ (common.jl's streamfunction) on the
+# upper wall is the same flux.
 flux(U, dy) = [sum(@view U[i, 2:end-1]) * dy for i in axes(U, 1)]
 
-# Bilinear interpolation of values at the vertices.
-function bilinear(f, dx, dy, x, y)
-    a, b = x / dx + 1, y / dy + 1
-    i, j = clamp(floor(Int, a), 1, size(f, 1) - 1), clamp(floor(Int, b), 1, size(f, 2) - 1)
-    s, t = a - i, b - j
-    return (1 - s) * (1 - t) * f[i, j] + s * (1 - t) * f[i+1, j] + (1 - s) * t * f[i, j+1] + s * t * f[i+1, j+1]
-end
-
-# An eddy's centre (pick = argmin for the lower eddy, argmax for the upper): the stationary point of
-# the quadratic through the extreme vertex of ψ and its eight neighbours, so it is not snapped to
-# the grid; ψ there, and ω by bilinear interpolation. NaNs if the extreme vertex is on a side.
+# An eddy's centre (pick = argmin for the lower eddy, argmax for the upper): the extremum of ψ off
+# the grid (common.jl's extremum2), ψ there, and ω by bilinear interpolation. NaNs if the extreme
+# vertex is on a side.
 function eddy_centre(ψ, ω, dx, dy, pick)
-    i, j = Tuple(pick(ψ))
-    (1 < i < size(ψ, 1) && 1 < j < size(ψ, 2)) || return (ψ = NaN, x = NaN, y = NaN, ω = NaN)
-    p(a, b) = ψ[i+a, j+b]
-    gx, gy = (p(1, 0) - p(-1, 0)) / 2, (p(0, 1) - p(0, -1)) / 2          # per grid spacing
-    hxx, hyy = p(1, 0) - 2p(0, 0) + p(-1, 0), p(0, 1) - 2p(0, 0) + p(0, -1)
-    hxy = (p(1, 1) - p(1, -1) - p(-1, 1) + p(-1, -1)) / 4
-    d = hxx * hyy - hxy^2
-    sx, sy = -(hyy * gx - hxy * gy) / d, -(hxx * gy - hxy * gx) / d     # the offset, in spacings
-    x, y = (i - 1 + sx) * dx, (j - 1 + sy) * dy
-    return (ψ = p(0, 0) + (gx * sx + gy * sy) / 2, x = x, y = y - YSHIFT, ω = bilinear(ω, dx, dy, x, y))
+    e = extremum2(ψ, dx, dy, pick)
+    isnan(e.x) && return (ψ = NaN, x = NaN, y = NaN, ω = NaN)
+    return (ψ = e.value, x = e.x, y = e.y - YSHIFT, ω = bilinear(ω, dx, dy, e.x, e.y))
 end
 
 # What the tables report: the eddies' lengths, and their centres with ψ and ω there.
@@ -115,13 +85,6 @@ function profile(U, V, dx, dy, x0)
             yv = (0:Ny) .* dy .- YSHIFT, v = (V[i, :] .+ V[i+1, :]) ./ 2)
 end
 profile(s, x0) = profile(s.state.U, s.state.V, s.state.grid.dx, s.state.grid.dy, x0)
-
-# The observed order of three values on grids each refined by 2 (coarse to fine), or NaN if they do
-# not converge monotonically, and the finest extrapolated to zero spacing at second order.
-function richardson(f1, f2, f3)
-    r = (f2 - f1) / (f3 - f2)
-    return (order = r > 0 ? log2(r) : NaN, extrapolated = f3 + (f3 - f2) / 3)
-end
 
 # Steady flow at Re = 800 with the outflow at x = 30, in Gartling's coordinates. ψ is zero on the
 # lower wall and 1/2 on the upper, and ω = ∂v/∂x − ∂u/∂y. All four are quoted in Erturk (2008),
