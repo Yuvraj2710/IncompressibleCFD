@@ -47,6 +47,21 @@ the release notes.
   study.
 - `simulate(...; callback)`: called as `callback(state, t, it)` after every step, to record a
   run's history.
+- `examples/differentially_heated_cavity/`: natural convection in a square cavity heated from the
+  side at Ra = 10³–10⁸, against de Vahl Davis (1983), Hortmann, Perić & Scheuerer (1990) and Le
+  Quéré (1991). Extrapolated from three grids, the mean Nusselt numbers agree with Hortmann et al.'s
+  to 0.003% at Ra = 10⁴–10⁶, ψ and Nu with Le Quéré's to the digits he gives at 10⁷, and Nu and the
+  velocity maxima with his to 0.08% at 10⁸. The CI check runs Ra = 10³–10⁵ on 32 × 32 cells.
+- `examples/rayleigh_benard/`: the onset of convection between rigid plates, whose critical Ra
+  converges at second order to 1707.760 (linear theory: 1707.762), and Ouertatani et al.'s (2008)
+  box heated from below at Ra = 10⁴–10⁶, its Nusselt numbers within 0.07% of theirs. The CI check
+  runs the onset on 16 and 32 cells and the box at Ra = 10⁴ on 32.
+- `examples/mixed_convection/`: Iwatsu, Hyun & Kuwahara's (1993) lid-driven cavity with a hot lid
+  over a cold floor at Re = 100–1000 and Gr = 10²–10⁶; the lid's Nusselt number is within 1.2% of
+  Sharif's (2007) in five of his six cases. The CI check runs Re = 100 on 32 cells.
+- `examples/tall_cavity/`: the 8:1 cavity of Christon, Gresho & Sutton (2002) at Ra = 3.4 × 10⁵,
+  steady on 32 × 256 cells and damped on 64 × 512, periodic on 128 × 1024 with a period of 3.418
+  (Xin & Le Quéré: 3.4115). The CI check runs its first 20 time units on 16 × 128 cells.
 
 ### Changed
 

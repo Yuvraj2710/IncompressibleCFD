@@ -99,18 +99,43 @@ merge, and each phase is released as a new minor version once all its steps have
     RK3-CN 1.99). A front between 0 and 1 stays within its bounds to 6e-14 with every limiter.
   - **Other discretizations.** MAC4 and the DGSEM refuse problems with scalars
     (`supports_scalars`).
-
-## Phase 2: scalars and heat transfer
-
-7. **Boussinesq buoyancy.** *Validate:*
-   - differentially heated square cavity at Ra = 10³–10⁶ (de Vahl Davis 1983; mean Nusselt numbers
-     1.118, 2.243, 4.519, 8.800) and up to Ra = 10⁸ (Le Quéré 1991);
-   - Rayleigh–Bénard onset at Ra = 1707.76 between rigid plates, in a layer that is periodic over
-     one critical wavelength (2π/3.117), and the square-cavity benchmark of Ouertatani et al.
-     (2008);
-   - mixed convection in a lid-driven cavity (Iwatsu, Hyun & Kuwahara 1993);
-   - the unsteady 8:1 tall cavity at Ra = 3.4 × 10⁵ (Christon, Gresho & Sutton 2002; reference
-     solution of Xin & Le Quéré 2002).
+- Step 7, Boussinesq buoyancy: a scalar with a `Buoyancy` (expansion β, gravity g, reference c₀)
+  pushes the flow with the body force −β(c − c₀)g; `DifferentiallyHeatedCavity` and
+  `RayleighBenard` set up natural convection in free-fall units, and `wall_gradient` gives local
+  Nusselt numbers.
+  - **How MAC2 applies it.** At each velocity face, from the mean of the two cells either side,
+    with the other explicit terms at each (sub)step's start. The force is exact for a linear
+    scalar, so a layer heated from below stays at rest in its conduction state, the pressure taking
+    up its buoyancy to within 1e-10.
+  - **Verification.** Coupled manufactured solutions, an exact flow carrying a manufactured scalar
+    that pushes it, converge at second order in both through every kind of side (orders 1.96 to
+    2.00 from N = 64 to 128), the pressure too at a steady state, and the time schemes keep their
+    orders (velocity and scalar: Euler 1.05 and 1.05, AB2 2.00 and 2.00, RK3 3.03 and 3.11, RK3-CN
+    2.00 and 1.99).
+  - **Validation.** Four examples, each extrapolated from three grids where the flow is steady:
+    - [examples/differentially_heated_cavity/](examples/differentially_heated_cavity/): de Vahl
+      Davis (1983) at Ra = 10³–10⁶ and Le Quéré (1991) up to 10⁸. The mean Nusselt numbers agree
+      with Hortmann et al.'s (1990) to 0.003% at Ra = 10⁴–10⁶ and with Le Quéré's to 0.01% at
+      10⁶–10⁸, ψ with his to 0.02% at 10⁶ and 10⁷, and the velocity maxima to 0.08% at 10⁸, though
+      there the observed orders range from 0.51 to 3.28.
+    - [examples/rayleigh_benard/](examples/rayleigh_benard/): the onset between rigid plates
+      converges at second order to Ra_c = 1707.760 (linear theory: 1707.762); in Ouertatani et
+      al.'s (2008) box at Ra = 10⁴–10⁶ the Nusselt numbers are within 0.07% of theirs and the
+      velocity maxima within 0.33%.
+    - [examples/mixed_convection/](examples/mixed_convection/): Iwatsu, Hyun & Kuwahara's (1993)
+      lid-driven cavity with a hot lid over a cold floor. The lid's Nusselt number is within 1.2%
+      of Sharif's (2007) in five of his six cases (1.7% below in the sixth) and within 2.4% of
+      Abu-Nada & Chamkha's (2010); at Gr ≤ 10⁴ Iwatsu et al.'s own values lie 3% to 8% below all
+      three.
+    - [examples/tall_cavity/](examples/tall_cavity/): the 8:1 cavity at Ra = 3.4 × 10⁵ (Christon,
+      Gresho & Sutton 2002). Steady on 32 × 256 cells and damped on 64 × 512, it oscillates on
+      128 × 1024 with a period of 3.4180 against Xin & Le Quéré's 3.4115. The means of θ₁ and Nu
+      are within 0.14% of theirs, and the amplitudes 14% to 16% smaller but in the same proportions
+      (to 1.4%): this close to the bifurcation the amplitude converges slowly with the grid. The
+      symmetry-breaking mode grows from rounding error to 1.5e-12 and then decays. ΔP₁₄'s mean has
+      the opposite sign to the published reference's, as it has in the preprint of Gresho &
+      Sutton's own contribution.
+  - **Other discretizations.** MAC4 and the DGSEM refuse buoyancy, as they refuse scalars.
 
 ## Phase 3: variable properties, stretched grids
 
@@ -220,6 +245,16 @@ backward-facing step), the first step convects with the fluid still at rest insi
 taken at the (sub)step's start, like the velocity's, with their sides' data at that time. Loops
 over the scalars go through `map` (`each_scalar` in [src/timestepping.jl](src/timestepping.jl)):
 a `for` loop over `zip` of their NamedTuples allocated once there were two of them.
+
+**Buoyancy** (step 7). The force at a face is the mean of the scalar in the two cells either side,
+which is exact for a linear scalar: a stratified fluid at rest stays at rest, its buoyancy a
+gradient that the pressure takes up. A run from rest takes its default step from the problem's
+velocity scale, which should bound |u| + |v| at the cell centres over the whole run, start-up
+included. In free-fall units 0.35 does in a square cavity, but not in a tall one, so
+`DifferentiallyHeatedCavity` scales it with the height as 0.35·H^(2/3); 0.35 alone let the 8:1
+cavity diverge at t ≈ 10. Oscillatory instabilities need fine grids: at Ra = 3.4 × 10⁵ the 8:1
+cavity is steady on 32 × 256 cells, its oscillation dies away on 64 × 512, and only on 128 × 1024
+does it grow into the periodic flow of the references.
 
 **Bit-identical cavity results.** Write a generalized kernel as (f_e − f_w + r f_n − r f_s)/Δx with
 r = Δx/Δy, multiplying term by term and keeping the left-to-right order; with r = 1.0 it repeats
