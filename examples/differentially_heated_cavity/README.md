@@ -98,29 +98,64 @@ At 10³ and 10⁴ the stream function's extremum is at the centre, ψ_max = ψ_m
 | Nu_max | 19.2934 | 18.0240 | 17.6583 | 17.5364 | 1.80 | 17.925 | 17.5360 | – |
 | at y | 0.0303 | 0.0356 | 0.0382 | 0.0390 | 1.07 | 0.0378 | 0.0392 | – |
 
-Nu and ψ converge at second order at every Ra (observed orders 1.91 to 2.00). Extrapolated, the
+### Ra = 10⁷
+
+| | N = 128 | N = 256 | N = 512 | extrapolated | order | Le Quéré |
+|---|---|---|---|---|---|---|
+| ψ_mid | 29.7919 | 29.4714 | 29.3892 | 29.3618 | 1.96 | 29.36 |
+| ψ_max | 30.5703 | 30.2677 | 30.1901 | 30.1642 | 1.96 | 30.16 |
+| at x | 0.0865 | 0.0862 | 0.0861 | 0.0860 | 2.02 | 0.086 |
+| at y | 0.5540 | 0.5551 | 0.5554 | 0.5555 | 1.99 | 0.556 |
+| u_max | 149.4947 | 148.8431 | 148.6514 | 148.5874 | 1.76 | – |
+| at y | 0.8779 | 0.8789 | 0.8792 | 0.8793 | 1.78 | – |
+| v_max | 707.542 | 700.771 | 699.773 | 699.440 | 2.76 | – |
+| at x | 0.0212 | 0.0213 | 0.0213 | 0.0213 | – | – |
+| Nu | 16.8867 | 16.6152 | 16.5462 | 16.5232 | 1.98 | 16.523 |
+| Nu_max | 43.7775 | 40.6618 | 39.7150 | 39.3993 | 1.72 | – |
+| at y | 0.0138 | 0.0160 | 0.0174 | 0.0178 | 0.74 | – |
+
+### Ra = 10⁸
+
+| | N = 128 | N = 256 | N = 512 | extrapolated | order | Le Quéré |
+|---|---|---|---|---|---|---|
+| ψ_mid | 54.5037 | 52.9657 | 52.4863 | 52.3265 | 1.68 | – |
+| ψ_max | 55.9275 | 54.4649 | 54.0027 | 53.8487 | 1.66 | – |
+| at x | 0.0489 | 0.0483 | 0.0483 | 0.0483 | 4.05 | – |
+| at y | 0.5483 | 0.5517 | 0.5522 | 0.5524 | 2.68 | – |
+| u_max | 332.3653 | 326.9974 | 323.2185 | 321.9589 | 0.51 | 321.876 |
+| at y | 0.9326 | 0.9293 | 0.9282 | 0.9279 | 1.62 | 0.928 |
+| v_max | 2269.451 | 2229.646 | 2225.534 | 2224.163 | 3.28 | 2222.39 |
+| at x | 0.0121 | 0.0118 | 0.0120 | 0.0120 | – | 0.012 |
+| Nu | 32.1914 | 30.7529 | 30.3587 | 30.2272 | 1.87 | 30.225 |
+| Nu_max | 102.5995 | 97.8517 | 90.4993 | 88.0484 | −0.63 | – |
+| at y | 0.0039 | 0.0063 | 0.0073 | 0.0077 | 1.29 | – |
+
+Up to 10⁷ Nu and ψ converge at second order (observed orders 1.91 to 2.00). Extrapolated, the
 Nusselt numbers agree with Hortmann et al.'s to four or five digits (Nu 2.2448, 4.5217 and 8.8253
 against 2.2448, 4.5216 and 8.8251; Nu_max 3.5311, 7.7201 and 17.5364 against 3.5309, 7.7201 and
-17.5360) and u_max to 0.03%. At 10⁶ ψ agrees with Le Quéré's spectral solution to five
-significant digits: ψ_mid 16.3865 against 16.386, ψ_max 16.8112 at (0.1503, 0.5468) against
-16.811 at (0.150, 0.547). v_max converges irregularly at 10⁵ and 10⁶ (at 10⁶ its observed order
-is 0.26), and on 256 cells at 10⁶ it is 0.11% above Hortmann et al.'s. De Vahl Davis's values,
-extrapolated from coarser grids, are the least accurate at 10⁶: his Nu is 0.3% low and his Nu_max
-2.2% high.
+17.5360) and u_max to 0.03%. At 10⁶ ψ agrees with Le Quéré's spectral solution to five significant
+digits: ψ_mid 16.3865 against 16.386, ψ_max 16.8112 at (0.1503, 0.5468) against 16.811 at (0.150,
+0.547). At 10⁷ ψ and Nu agree with his to the digits he gives: ψ_mid 29.3618 against 29.36, ψ_max
+30.1642 at (0.0860, 0.5555) against 30.16 at (0.086, 0.556), and Nu 16.5232 against 16.523. At 10⁸
+the grids are not yet in the asymptotic range: on 128 cells the local Nusselt number peaks in the
+first cell, which makes Nu_max's orders meaningless, and those of ψ, Nu and the velocity maxima
+range from 0.51 (u_max) to 3.28 (v_max). The extrapolations, which take only the two finer grids,
+still agree with Le Quéré's to 0.08% (512 cells alone are 0.14% to 0.44% above): Nu 30.2272 against
+30.225, u_max 321.9589 at 0.9279 against 321.876 at 0.928, and v_max 2224.163 at 0.0120 against
+2222.39 at 0.012. v_max converges irregularly at 10⁵ and 10⁶ (at 10⁶ its observed order is 0.26),
+and on 256 cells at 10⁶ it is 0.11% above Hortmann et al.'s. De Vahl Davis's values, extrapolated
+from coarser grids, are the least accurate at 10⁶: his Nu is 0.3% low and his Nu_max 2.2% high.
 
 At a steady state every column of faces carries the hot wall's heat. The largest difference is
-4.6e-8 to 1.1e-7 at 10³ and 1.3e-5 to 1.4e-5 at 10⁶, set by how close to steady the run stops.
-
-### Ra = 10⁷ and 10⁸
-
-(to come)
+4.6e-8 to 1.1e-7 at 10³, 1.3e-5 to 1.4e-5 at 10⁶, 4.1e-5 to 4.2e-5 at 10⁷ and 1.1e-5 to 1.7e-5 at
+10⁸, set by how close to steady the run stops.
 
 ## Running it
 
 ```bash
-julia --project=examples -e 'using Pkg; Pkg.instantiate()'                      # once
-julia --project=examples examples/differentially_heated_cavity/benchmark.jl     # Ra = 10³ to 10⁶ (about 10 minutes)
-julia --project=examples examples/differentially_heated_cavity/benchmark.jl 1e7 1e8
+julia --project=examples -e 'using Pkg; Pkg.instantiate()'                            # once
+julia --project=examples examples/differentially_heated_cavity/benchmark.jl           # Ra = 10³ to 10⁶ (about 10 minutes)
+julia --project=examples examples/differentially_heated_cavity/benchmark.jl 1e7 1e8   # Ra = 10⁷ and 10⁸ (about two hours)
 ```
 
 The script prints a table for each Ra given (10³ to 10⁶ by default) and writes the isotherms,
