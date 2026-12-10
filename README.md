@@ -18,8 +18,8 @@ the flow, each with its own diffusivity, sources and boundary conditions, verifi
 against manufactured solutions through every kind of side. Problems, spatial discretizations and
 time schemes are separate modules behind a small interface, so a new discretization (a DGSEM, say)
 plugs into the existing time schemes and verification ([Architecture](#architecture)).
-[ROADMAP.md](ROADMAP.md) sets out what comes next, step by step: buoyancy-driven flows, variable
-properties, k-ε and other turbulence models, multiphase flow, each with its validation cases.
+[ROADMAP.md](ROADMAP.md) sets out what comes next, step by step: variable properties, k-ε and
+other turbulence models, multiphase flow, each with its validation cases.
 
 The scheme is a **projection (fractional-step) method** on a **staggered MAC grid**:
 
@@ -29,6 +29,7 @@ The scheme is a **projection (fractional-step) method** on a **staggered MAC gri
 - **boundary conditions per side**: `NoSlip` walls moving along themselves in time, `FreeSlip` walls, `Periodic` sides, `Inflow` with any velocity profile, and `Outflow` (MAC2)
 - selectable convection: 2nd-order **central**, a central/upwind **blend**, or flux-limited **TVD** schemes (`VanLeer`, `Koren`, `Minmod`, `Superbee`, `MC`) that stay bounded at high Reynolds number
 - **transported scalars** (MAC2): any number, each with its own diffusivity, source and `Dirichlet`, `Neumann` or `Periodic` sides, convected in flux form by any of these schemes (the TVD ones keep a front within its bounds) and diffused explicitly or, with RK3-CN, implicitly by a direct solve by fast transforms
+- **Boussinesq buoyancy** (MAC2): a scalar with a `Buoyancy` pushes the flow with the body force −β(c − c₀)g, taken at each velocity face from the two cells either side; `DifferentiallyHeatedCavity` and `RayleighBenard` set up natural convection in free-fall units
 - a **fourth-order** discretization of the same grid (`MAC4`): fourth-order differences and interpolations inside, one-sided closures at the walls that need no pressure boundary condition, and the resulting non-symmetric pressure and viscous systems inverted exactly by **fast diagonalization** (both are separable, with nearly normal 1D factors)
 - runs to **steady state** (iterate until the residual of the velocity, and of every scalar, drops below `tol`) or as a **transient** to `tend` with a smooth lid ramp-up
 - **rectangular domains**: a problem is posed on `Lx × Ly`, and `MAC2(Nx, Ny)` covers it with `Nx × Ny` cells, which need not be square
@@ -116,11 +117,29 @@ side, take functions of `(s, t)` as the velocity's do:
 | `Neumann()`, `Neumann(q)`, `Neumann((s, t) -> q)` | its derivative along the outward normal: zero unless given (an insulated wall, or an outflow the scalar leaves unchanged) |
 | `Periodic()` | where the flow is periodic, and only there |
 
-The scalars are passive: the flow is the same, bit for bit, with them or without. MAC2 convects
-them with its velocity's scheme or with another (`MAC2(n; scalar_scheme = VanLeer())`), and
-diffuses them implicitly with RK3-CN and explicitly with the other schemes; the default step
-accounts for each one's diffusivity, and a steady run waits for them too. MAC4 and the DGSEM refuse
-problems with scalars.
+A scalar without a buoyancy is passive: the flow is the same, bit for bit, with it or without.
+MAC2 convects the scalars with its velocity's scheme or with another
+(`MAC2(n; scalar_scheme = VanLeer())`), and diffuses them implicitly with RK3-CN and explicitly
+with the other schemes; the default step accounts for each one's diffusivity, and a steady run
+waits for them too. MAC4 and the DGSEM refuse problems with scalars.
+
+A scalar with a `buoyancy` pushes the flow. `Buoyancy(expansion = β, gravity = (gx, gy),
+reference = c₀)` adds the body force −β(c − c₀)g to the momentum equation (the Boussinesq
+approximation); the defaults, β = 1, g = (0, −1) and c₀ = 0, make it c ĵ. Two problems set up
+natural convection in the free-fall units of Christon, Gresho & Sutton (2002), from the Rayleigh
+and Prandtl numbers: a cavity heated from the side (`H` tall) and a layer, periodic or boxed in,
+heated from below. Each has a temperature `T`:
+
+```julia
+c = simulate(DifferentiallyHeatedCavity(Ra = 1e5, Pr = 0.71), MAC2(64), RK3CN())   # steady, in about 3 s
+sum(wall_gradient(c.state, :T, :west)) / 64    # the hot wall's average Nusselt number, 4.5615
+b = simulate(RayleighBenard(Ra = 1e4), MAC2(64), RK3CN())                        # one roll in a box
+```
+
+`wall_gradient(state, name, side)` is a scalar's derivative along a side's outward normal, as the
+diffusive flux through the side takes it. To follow a run as it goes, `simulate` takes a
+`callback`, called as `callback(state, t, it)` after every step (a probe, a time series); it must
+leave the state as it is.
 
 ## Examples
 
@@ -150,8 +169,9 @@ julia --project=examples examples/backward_facing_step/gartling_re800.jl 64   # 
 
 [ROADMAP.md](ROADMAP.md) lists the examples to come. A new example is a folder with a `README.md`
 and a `test.jl`, which [test/runtests.jl](test/runtests.jl) finds and runs in a module of its own
-(a check that runs no tests fails); [examples/common.jl](examples/common.jl) reads reference-data
-files and interpolates profiles.
+(a check that runs no tests fails); [examples/common.jl](examples/common.jl) holds what they share:
+reading reference-data files, interpolating profiles and fields, extrema, the stream function, the
+vorticity and Richardson extrapolation.
 
 ## Verification
 
@@ -282,6 +302,29 @@ combinations of Dirichlet, Neumann and periodic sides, the fluxes of a solenoida
 between cells and carry each side's own value through it, and the implicit diffusion solve
 inverts I − c∇² to rounding.
 
+**Buoyancy (MAC2).** `manufactured_buoyancy(pb; diffusivity, sides)` couples such a scalar to the
+flow: the scalar pushes it through an oblique buoyancy (β = 2, g = (0.6, −0.8), so that both
+velocity components feel it), and the flow's forcing takes away the push of the exact scalar, so
+that the exact pair solves the coupled equations. From the exact solution at t = 0 to t = 0.25 with
+RK3-CN and κ = 0.02, MAC2 converges at second order in both through every kind of side (errors at
+N = 128, orders from N = 64):
+
+| Flow | Scalar's sides | velocity | order | scalar | order |
+|---|---|---|---|---|---|
+| generic manufactured solution | Dirichlet on two, Neumann on two | 1.95e-3 | 1.99 | 8.06e-4 | 2.00 |
+| Poiseuille, inflow and outflow (256 × 128) | Dirichlet in, Neumann out, one of each on the walls | 6.34e-5 | 1.99 | 1.42e-4 | 1.96 |
+| Taylor–Green, periodic | periodic | 5.83e-5 | 2.00 | 1.01e-4 | 2.00 |
+| Couette, periodic across | Neumann and Dirichlet walls | 3.10e-5 | 2.00 | 3.33e-4 | 2.00 |
+
+At a steady state on the manufactured solution's walls, the pressure converges at second order too
+(orders 2.00, 2.03 and 2.01 for the velocity, pressure and scalar from N = 32 to 64), and with a
+source varying in time the time schemes keep their orders on the coupled solution (N = 16,
+velocity and scalar): Euler 1.05 and 1.05, AB2 2.00 and 2.00, RK3 3.03 and 3.11, RK3-CN 2.00 and
+1.99. The force at a face, the mean of the two cells either side, is exact for a linear scalar, so
+a layer heated from below stays at rest in its conduction state: the buoyancy is a gradient there,
+which the pressure takes up to within 1e-10. The examples validate the coupling against published
+benchmarks of natural and mixed convection.
+
 The studies behind these numbers run from the `studies` environment:
 
 ```bash
@@ -292,6 +335,7 @@ julia --project=studies studies/convergence.jl        # spatial self-convergence
 julia --project=studies studies/stokes_eigenvalue.jl  # slowest Stokes decay rate, MAC2 and MAC4 vs 52.3447, and on a 2:1 rectangle
 julia --project=studies studies/mms_stability.jl      # Re at which the steady manufactured flow loses stability, square and 2:1
 julia --project=studies studies/scalar_mms.jl         # transported scalars: orders in space through every kind of side and in time, a front's bounds
+julia --project=studies studies/buoyancy_mms.jl       # buoyancy: orders of coupled manufactured solutions in space (pressure too) and in time
 ```
 
 ## Performance
@@ -340,13 +384,13 @@ The code separates what is solved, how space is discretized, and how time advanc
 
 | Role | Abstract type | Available | Where |
 |---|---|---|---|
-| Problem | `Problem` | `LidDrivenCavity`, `BackwardFacingStep`, `ManufacturedSolution`, and with exact solutions `TaylorGreenVortex`, `CouetteFlow`, `PoiseuilleFlow`, `KovasznayFlow`, `StokesSecondProblem` | [src/problems.jl](src/problems.jl) |
+| Problem | `Problem` | `LidDrivenCavity`, `BackwardFacingStep`, `ManufacturedSolution`, and with exact solutions `TaylorGreenVortex`, `CouetteFlow`, `PoiseuilleFlow`, `KovasznayFlow`, `StokesSecondProblem`; driven by buoyancy, `DifferentiallyHeatedCavity`, `RayleighBenard` | [src/problems.jl](src/problems.jl), [src/buoyant_flows.jl](src/buoyant_flows.jl) |
 | Boundary condition | `BoundaryCondition` | `NoSlip`, `FreeSlip`, `Periodic`, `Inflow`, `Outflow`, one per side | [src/boundary_conditions.jl](src/boundary_conditions.jl) |
-| Transported scalar | `Scalar`, its conditions `ScalarCondition` | `Dirichlet` and `Neumann`, or `Periodic` where the flow is, one per side; `WithScalars` adds scalars to any problem | [src/scalars.jl](src/scalars.jl) |
+| Transported scalar | `Scalar`, its conditions `ScalarCondition` | `Dirichlet` and `Neumann`, or `Periodic` where the flow is, one per side; a `Buoyancy`, through which it pushes the flow; `WithScalars` adds scalars to any problem | [src/scalars.jl](src/scalars.jl) |
 | Spatial discretization | `Discretization` | `MAC2`: second-order staggered finite volumes, any rectangle; `MAC4`: fourth-order staggered finite differences, unit square | [src/mac/](src/mac/) |
 | Time scheme | `TimeScheme` | `Euler`, `AB2`, `RK3`, `RK3CN` | [src/timestepping.jl](src/timestepping.jl) |
 
-`simulate(problem, discretization, timescheme; tol, maxit, dt, tend)` runs any combination. The
+`simulate(problem, discretization, timescheme; tol, maxit, dt, tend, callback)` runs any combination. The
 time schemes, the driver and the verification helpers call only the methods declared in
 [src/interface.jl](src/interface.jl), so a discretization that implements them works with every
 problem and time scheme without touching either.
@@ -355,6 +399,7 @@ Every step, or every Runge–Kutta substep, follows the same incremental-project
 
 ```
 explicit terms     convection!, laplacian!, add_forcing!         at the (sub)step's start time
+                   add_buoyancy!                                 (scalars with a buoyancy)
                    scalar_convection!, scalar_laplacian!, add_scalar_sources!   (scalars)
 predictor          u += dt·(explicit terms), add_pressure_gradient!(-dt) with the old pressure;
                    each scalar c += dt·(its explicit terms)
@@ -412,6 +457,9 @@ Conventions a discretization must respect:
   `supports_scalars` (MAC2); for the others `simulate` refuses a problem with scalars instead of
   ignoring them. `scalar_fields(state)` returns the state's scalar arrays, named and ordered as in
   `scalars(pb)`, and the scalar methods mirror the velocity's, one array or coefficient per scalar.
+- Buoyancy is optional in turn. A discretization that applies it says so with `supports_buoyancy`
+  (MAC2); for the others `simulate` refuses a problem whose scalars have one. The time schemes call
+  `add_buoyancy!` with the other explicit terms, from the scalars at the (sub)step's start.
 
 ## Adding a discretization (e.g. DGSEM)
 
@@ -472,6 +520,7 @@ it shares MAC2's state layout and solver layer but has its own operators.
    | `supports_domain(d, Lx, Ly)` | optional: true for the domains `[0, Lx] × [0, Ly]` it handles; without it, the unit square only | any rectangle: the grid is built from `domain(pb)` | the default, unit square (the mesh would scale with `domain(pb)`) |
    | `supports_boundary_conditions(d, pb)` | optional: true if it imposes `boundary_conditions(pb)`; without it, the cavity's walls only | every condition; with `psolver = :cg`, walls and inflows | the default, the cavity's walls |
    | `supports_scalars(d, pb)` and the scalar methods | optional, for transported scalars: `scalar_fields(st)`, `apply_scalar_bc!`, `scalar_convection!` (∇·(uc)), `scalar_laplacian!`, `add_scalar_sources!`, `implicit_scalar_diffusion!` and `scalar_error`, each mirroring the velocity's; without them, problems with scalars are refused | cell centres with a ghost layer, fluxes through the velocity's faces, implicit diffusion by fast transforms | the default, no scalars |
+   | `supports_buoyancy(d, pb)` and `add_buoyancy!(F, d, ws, st, pb, t)` | optional, for scalars that push the flow: F += −β(c − c₀)g of every such scalar; without them, problems whose scalars have a buoyancy are refused | at the faces, the mean of the two cells either side | the default, no buoyancy |
 
 4. Verify it with the same calls used for MAC2, and add them to `test/` the way
    [test/test_interface.jl](test/test_interface.jl) does (for the DGSEM,
@@ -510,9 +559,10 @@ Useful references: Kopriva, *Implementing Spectral Methods for Partial Different
 | [src/interface.jl](src/interface.jl) | `Problem` / `Discretization` / `TimeScheme` and the interface contract |
 | [src/problems.jl](src/problems.jl) | `LidDrivenCavity`, the flows with exact solutions, `ManufacturedSolution`, the problem contract (domain, data) |
 | [src/boundary_conditions.jl](src/boundary_conditions.jl) | the boundary conditions, one per side, and the cavity's walls as every problem's default |
-| [src/scalars.jl](src/scalars.jl) | transported scalars: `Scalar`, their conditions (`Dirichlet`, `Neumann`), `WithScalars`, `manufactured_scalar` |
+| [src/scalars.jl](src/scalars.jl) | transported scalars: `Scalar`, their conditions (`Dirichlet`, `Neumann`), `Buoyancy`, `WithScalars`, `manufactured_scalar`, `manufactured_buoyancy` |
+| [src/buoyant_flows.jl](src/buoyant_flows.jl) | natural convection in free-fall units: `DifferentiallyHeatedCavity`, `RayleighBenard` |
 | [src/timestepping.jl](src/timestepping.jl) | `Euler` / `AB2` / `RK3` / `RK3CN`, written against the interface |
-| [src/driver.jl](src/driver.jl) | `simulate`, `solve_cavity` |
+| [src/driver.jl](src/driver.jl) | `simulate` (with its `callback`), `solve_cavity` |
 | [src/verification.jl](src/verification.jl) | `mms_convergence`, `mms_temporal_order` |
 | [src/mac/mac2.jl](src/mac/mac2.jl) | `MAC2`: the interface on the staggered grid, and the methods it shares with `MAC4` |
 | [src/mac/grid.jl](src/mac/grid.jl) | MAC grid on a rectangle (`Grid`) and how each side ends it (closed, open or wrapped around), `Params`, `Fields` (the state and its grid) |
@@ -523,7 +573,7 @@ Useful references: Kopriva, *Implementing Spectral Methods for Partial Different
 | [src/mac/solvers.jl](src/mac/solvers.jl) | the solver layer: 1D line solvers (`FFTLine` for each pair of boundary conditions, `DenseLine`) and fast diagonalization (`FastDiag`) |
 | [src/mac/poisson_fft.jl](src/mac/poisson_fft.jl) | direct pressure solve on the solver layer, its lines closed as the sides say (the default) |
 | [src/mac/helmholtz.jl](src/mac/helmholtz.jl) | direct solve of the implicit viscous step on the solver layer, its lines closed as the sides say |
-| [src/mac/scalar_transport.jl](src/mac/scalar_transport.jl) | MAC2's transported scalars: ghost cells from each side's condition, convective fluxes, Laplacian, sources, implicit diffusion on the solver layer |
+| [src/mac/scalar_transport.jl](src/mac/scalar_transport.jl) | MAC2's transported scalars: ghost cells from each side's condition, convective fluxes, Laplacian, sources, implicit diffusion on the solver layer, buoyancy at the faces, `wall_gradient` |
 | [src/mac/stepsize.jl](src/mac/stepsize.jl) | default time steps on the MAC grid |
 | [src/mac/mac4.jl](src/mac/mac4.jl) | `MAC4`: fourth-order operators, wall closures, fast-diagonalization pressure and viscous solves |
 | [src/mac/stencils.jl](src/mac/stencils.jl) | Fornberg finite-difference weights, 1D operators with wall closures |
@@ -569,13 +619,19 @@ manufactured flows through each kind of side), transported scalars (their declar
 checks, MAC2's ghost cells, fluxes and implicit diffusion solve operator by operator, the TVD
 schemes keeping a front within its bounds, the flow unchanged by its scalars, steps that allocate
 nothing, conservation, steady runs waiting for the scalars, the default step, second order through
-every kind of side and the time schemes' orders), MAC4 (stencil weights, exactness of its operators up to the walls, its direct solves and
+every kind of side and the time schemes' orders), buoyancy (its declaration and checks, the force
+at every kind of face exact for a linear scalar, `wall_gradient` against a linear field, the
+conduction state staying at rest under AB2, RK3 and RK3-CN, steps that allocate nothing, second order
+on coupled manufactured solutions through every kind of side, and the time schemes' orders), a
+callback seeing every step, MAC4 (stencil weights, exactness of its operators up to the walls, its direct solves and
 divergence-free projection, fourth-order convergence, temporal orders with time-dependent forcing
 and with a ramped lid), and the DGSEM skeleton's basis and plumbing, with its order checks waiting
 for the operators. The suite then runs every example's check, `examples/<case>/test.jl`: for the
 cavity, Ghia et al. at Re = 100 and, against Botella & Peyret at Re = 1000, an accuracy and
 convergence-order gate for MAC2 and an accuracy check for MAC4; for the flows with exact
 solutions, their orders of convergence and three exact properties (steady Couette flow, the
-periodic Poiseuille profile's offset, the free-slip vortex as a quarter of the periodic one). CI runs it on Julia LTS and stable
+periodic Poiseuille profile's offset, the free-slip vortex as a quarter of the periodic one); for
+the flows driven by buoyancy, coarse versions of their studies (32 cells across, or 16 × 128 for
+the tall cavity's start). CI runs it on Julia LTS and stable
 across Linux and macOS, and one job uploads the coverage of `src/` to Codecov, whose project and
 patch checks ([codecov.yml](codecov.yml)) report on pull requests.

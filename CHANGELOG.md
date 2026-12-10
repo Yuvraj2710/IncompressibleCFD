@@ -29,11 +29,33 @@ the release notes.
   order through every kind of side, with central and with TVD convection, and the time schemes
   keep their orders. `mms_convergence` and `mms_temporal_order` report each scalar's errors and
   orders (`ec`, `order_c`); `studies/scalar_mms.jl` runs the study.
+- Boussinesq buoyancy (roadmap step 7): a `Scalar` with `buoyancy = Buoyancy(; expansion,
+  gravity, reference)` pushes the flow with the body force −β(c − c₀)g. MAC2 applies it at each
+  velocity face from the two cells either side, with the other explicit terms
+  (`supports_buoyancy` and `add_buoyancy!` in the interface); MAC4 and the DGSEM refuse it. A
+  scalar without a buoyancy stays passive, the flow unchanged by it bit for bit.
+- `DifferentiallyHeatedCavity(; Ra, Pr, H)` and `RayleighBenard(; Ra, Pr, L, periodic,
+  perturbation)`: natural convection in free-fall units, in a cavity heated from the side (`H`
+  times as tall as it is wide) and in a layer heated from below, periodic or boxed in by
+  insulated walls. Their velocity scales, for the default step, bound |u| + |v| over a run from
+  rest, and the cavity's grows with its height as H^(2/3).
+- `wall_gradient(state, name, side)`: a scalar's derivative along a side's outward normal, as the
+  diffusive flux through the side takes it, for local Nusselt numbers.
+- `manufactured_buoyancy(pb; buoyancy, kw...)`: a coupled manufactured solution, an exact flow
+  carrying a manufactured scalar that pushes it. Against it MAC2 converges at second order through
+  every kind of side, and the time schemes keep their orders; `studies/buoyancy_mms.jl` runs the
+  study.
+- `simulate(...; callback)`: called as `callback(state, t, it)` after every step, to record a
+  run's history.
 
 ### Changed
 
 - Releases come once per roadmap phase, when all its steps have merged: 0.4.0 after steps 6
   and 7.
+- The examples share their helpers in `examples/common.jl`: bilinear interpolation from any field
+  of the MAC grid, extrema of profiles and fields, the stream function, the vorticity and
+  Richardson extrapolation, moved there from the lid-driven cavity's and the backward-facing
+  step's helpers.
 
 ## [0.3.0] - 2026-12-09
 
