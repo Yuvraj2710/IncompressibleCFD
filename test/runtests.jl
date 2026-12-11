@@ -19,7 +19,9 @@ Test.finish(ts::CountingTestSet) = Test.finish(ts.inner)
 walls(ulid = 0.0) = (south = NoSlip(), east = NoSlip(), north = NoSlip(ulid), west = NoSlip())
 
 # Bytes allocated by f(args...) once compiled. The time loop must not allocate (interface.jl).
-allocs(f, args...) = (f(args...); @allocated f(args...))
+# F and N make Julia compile this for f's and the arguments' types: Julia 1.10 would otherwise
+# call f dynamically, which boxes a result such as a Float64 (16 bytes).
+allocs(f::F, args::Vararg{Any,N}) where {F,N} = (f(args...); @allocated f(args...))
 
 @testset "IncompressibleCFD" begin
     include("test_pressure.jl")
