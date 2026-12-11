@@ -66,16 +66,30 @@ tangential_end(::Periodic) = :periodic
 
 # The x sides go first: a south or north condition then sets U's ghosts beyond the west and east
 # faces, from these faces' values. V's ghosts beyond the west and east sides in the south and north
-# rows (the four corners of V) are read only beyond an open or wrapped side, where they continue the
-# row as the side's condition does.
+# rows (the four corners of V) continue the row as the side's condition does. Beyond a closed side
+# the west and east conditions set them before an inflow on the south or north side sets the row's
+# faces, so they are set again.
 function apply_bc!(U::AbstractMatrix, V::AbstractMatrix, g::Grid, bcs::NamedTuple, t)
     check_ends(g, bcs)
     apply_west!(U, V, g, bcs.west, t)
     apply_east!(U, V, g, bcs.east, t)
     apply_south!(U, V, g, bcs.south, t)
     apply_north!(U, V, g, bcs.north, t)
+    bcs.south isa Inflow && v_corners!(V, g, bcs, 1, t)
+    bcs.north isa Inflow && v_corners!(V, g, bcs, g.Ny + 1, t)
     return nothing
 end
+
+# V's ghosts beyond a closed west and east side in row j, as apply_west! and apply_east! set them.
+@inline function v_corners!(V, g::Grid, bcs, j, t)
+    y = (j - 1) * g.dy
+    @inbounds g.ends.west isa Closed && (V[1, j] = tangential_ghost(bcs.west, V[2, j], y, t))
+    @inbounds g.ends.east isa Closed && (V[g.Nx+2, j] = tangential_ghost(bcs.east, V[g.Nx+1, j], y, t))
+    return nothing
+end
+@inline tangential_ghost(bc::NoSlip, v, s, t) = 2 * bc.wall_velocity(s, t) - v
+@inline tangential_ghost(::FreeSlip, v, s, t) = v
+@inline tangential_ghost(bc::Inflow, v, s, t) = 2 * bc.velocity(s, t)[2] - v
 
 # V's ghosts beyond an open or a wrapped west and east side in row j, once the row is set.
 @inline function continue_row!(V, g::Grid, j)
