@@ -9,6 +9,7 @@ function simulate(pb::Problem, d::Discretization, ts::TimeScheme = AB2();
     check_domain(d, pb)
     check_boundary_conditions(d, pb)
     check_scalars(d, pb)
+    check_viscosity(d, pb)
     st = initial_state(d, pb)
     all(map(===, velocity(st), velocity(st))) ||
         error("velocity(state) must return the state's own arrays (or views of them), not copies: ",
@@ -40,7 +41,8 @@ function time_step(d, pb, ts, dt)
     dt_ = stable_dt(d, pb, ts)
     isfinite(dt_) && dt_ > 0 ||
         error("the default time step of $(nameof(typeof(ts))) on $(nameof(typeof(d))) is $dt_ for this problem ",
-              "(velocity scale $(velocity_scale(pb)), viscosity $(viscosity(pb))",
+              "(velocity scale $(velocity_scale(pb)), ",
+              has_variable_viscosity(pb) ? "viscosity between $(join(viscosity_bounds(pb), " and "))" : "viscosity $(viscosity(pb))",
               has_scalars(pb) ? ", scalar diffusivities $(diffusivities(pb))" : "", "); pass dt explicitly")
     return dt_
 end

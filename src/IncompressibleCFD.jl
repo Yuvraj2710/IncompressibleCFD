@@ -7,12 +7,14 @@ include("boundary_conditions.jl") # NoSlip, FreeSlip, Periodic, Inflow, Outflow
 include("problems.jl")           # the cavity, the backward-facing step, exact and manufactured solutions
 include("scalars.jl")            # transported scalars: Scalar, Dirichlet, Neumann, WithScalars, Buoyancy
 include("buoyant_flows.jl")      # natural convection: DifferentiallyHeatedCavity, RayleighBenard
+include("viscosity.jl")          # variable viscosity: PowerLaw, Bingham, Carreau, WithViscosity
 include("timestepping.jl")       # Euler, AB2, RK3, RK3CN, written against the interface
 
 include("mac/grid.jl")           # MAC2: second-order staggered finite volumes
 include("mac/boundary.jl")
 include("mac/convection.jl")
 include("mac/diffusion.jl")
+include("mac/stress.jl")
 include("mac/pressure.jl")
 include("mac/solvers.jl")        # the solver layer: line solvers and fast diagonalization
 include("mac/poisson_fft.jl")
@@ -36,6 +38,7 @@ export ManufacturedSolution
 export BoundaryCondition, NoSlip, FreeSlip, Periodic, Inflow, Outflow
 export Scalar, ScalarCondition, Dirichlet, Neumann, WithScalars, manufactured_scalar
 export Buoyancy, DifferentiallyHeatedCavity, RayleighBenard, manufactured_buoyancy, wall_gradient
+export ViscosityModel, PrescribedViscosity, PowerLaw, Bingham, Carreau, WithViscosity, manufactured_viscosity
 export Discretization, MAC2, MAC4, DGSEM
 export TimeScheme, Euler, AB2, RK3, RK3CN
 export ConvectionScheme, Central, Blend
