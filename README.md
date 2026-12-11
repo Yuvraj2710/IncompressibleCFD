@@ -35,6 +35,7 @@ The scheme is a **projection (fractional-step) method** on a **staggered MAC gri
 - selectable convection: 2nd-order **central**, a central/upwind **blend**, or flux-limited **TVD** schemes (`VanLeer`, `Koren`, `Minmod`, `Superbee`, `MC`) that stay bounded at high Reynolds number
 - **transported scalars** (MAC2): any number, each with its own diffusivity, source and `Dirichlet`, `Neumann` or `Periodic` sides, convected in flux form by any of these schemes (the TVD ones keep a front within its bounds) and diffused explicitly or, with RK3-CN, implicitly by a direct solve by fast transforms
 - **Boussinesq buoyancy** (MAC2): a scalar with a `Buoyancy` pushes the flow with the body force −β(c − c₀)g, taken at each velocity face from the two cells either side; `DifferentiallyHeatedCavity` and `RayleighBenard` set up natural convection in free-fall units
+- **variable viscosity** (MAC2): the stress ∇·[2ν S(u)] with ν from a model of the position, the time and the rate of strain (`PowerLaw`, `Bingham`, `Carreau`, `PrescribedViscosity`, or one's own), normal stresses at the cell centres and shear stresses at the nodes; RK3-CN keeps its fast implicit solves, taking a constant viscosity implicitly and the rest explicitly in a predictor–corrector
 - a **fourth-order** discretization of the same grid (`MAC4`): fourth-order differences and interpolations inside, one-sided closures at the walls that need no pressure boundary condition, and the resulting non-symmetric pressure and viscous systems inverted exactly by **fast diagonalization** (both are separable, with nearly normal 1D factors)
 - runs to **steady state** (iterate until the residual of the velocity, and of every scalar, drops below `tol`) or as a **transient** to `tend` with a smooth lid ramp-up
 - **rectangular domains**: a problem is posed on `Lx × Ly`, and `MAC2(Nx, Ny)` covers it with `Nx × Ny` cells, which need not be square
@@ -145,6 +146,32 @@ b = simulate(RayleighBenard(Ra = 1e4), MAC2(64), RK3CN())                       
 diffusive flux through the side takes it. To follow a run as it goes, `simulate` takes a
 `callback`, called as `callback(state, t, it)` after every step (a probe, a time series); it must
 leave the state as it is.
+
+A fluid can have a **variable viscosity**: the viscous term is then ∇·[2ν S(u)], S = (∇u + ∇uᵀ)/2
+being the rate of strain, with ν from a model of the position, the time and the strain rate
+γ̇ = √(2 S:S). `WithViscosity` gives any problem one, here a Bingham plastic in the cavity, at
+Re = 1000 and Bn = 10:
+
+```julia
+plastic = Bingham(viscosity = 1e-3, yield_stress = 1e-2, regularization = 400)
+b = simulate(WithViscosity(LidDrivenCavity(Re = 1000.0), plastic), MAC2(64), RK3CN())   # 5 s
+```
+
+| Model | ν |
+|---|---|
+| `PrescribedViscosity(f; bounds)` | f(x, y, t) |
+| `PowerLaw(; consistency = K, index = n, bounds)` | K γ̇ⁿ⁻¹, within `bounds`; a shear-thinning fluid (n < 1) needs a finite upper bound, as its viscosity is infinite where it does not shear |
+| `Bingham(; viscosity = νp, yield_stress = τy, regularization = m)` | νp + τy (1 − e^(−mγ̇))/γ̇, Papanastasiou's (1987) regularized plastic: where γ̇ ≫ 1/m the stress is τy + νp γ̇, Bingham's law, and where the fluid barely moves ν rises to νp + mτy |
+| `Carreau(; zero_shear = ν₀, infinite_shear = ν∞, time = λ, index = n)` | ν∞ + (ν₀ − ν∞)(1 + (λγ̇)²)^((n−1)/2) |
+
+`bounds = (νmin, νmax)` bound the viscosity a model gives, for the default step of the explicit
+schemes: without a finite νmax (and, for Euler and AB2, a positive νmin) they need `dt`.
+`viscosity(pb)` stays the problem's own, the one in its Reynolds number. A model of your own
+subtypes `ViscosityModel`, is called as `model(x, y, t, γ̇)`, and gives its bounds by extending
+`IncompressibleCFD.viscosity_bounds(model)`. MAC2 takes the stress explicitly with Euler, AB2 and
+RK3. RK3-CN takes 1.2 times the largest viscosity implicitly, by the same fast solves as a constant
+one, and the rest explicitly in a predictor–corrector. A run without a model repeats the earlier
+arithmetic bit for bit. MAC4 and the DGSEM refuse a variable viscosity.
 
 ## Examples
 
@@ -338,6 +365,45 @@ a layer heated from below stays at rest in its conduction state: the buoyancy is
 which the pressure takes up to within 1e-10. The examples validate the coupling against published
 benchmarks of natural and mixed convection.
 
+**Variable viscosity (MAC2).** `manufactured_viscosity(pb; viscosity)` puts a problem with an exact
+solution in a fluid of variable viscosity and keeps the solution exact: its forcing gains the
+divergence of the extra stress 2(ν_m − ν)S(u) along the solution, ν_m being the model's viscosity
+and ν the problem's. By default ν_m = ν(1 + 0.5 sin(2πx/Lx + 0.3) cos(2πy/Ly + 0.7)), which varies
+by ±50% and is symmetric about no side. A Carreau fluid (ν₀ = 2ν, ν∞ = 0.2ν, n = 0.5, λ the flow's
+time scale) is the other model here; its viscosity falls tenfold with the rate of strain. The runs
+go from the exact solution at t = 0 to t = 0.25 with RK3-CN; the flows that change in time take
+steps of 5 × 10⁻⁴, so that the spatial error dominates. MAC2 converges at second order in velocity
+through every kind of side (errors at N = 128, orders from N = 64):
+
+| Flow | Sides | ν(x, y) | order | Carreau | order |
+|---|---|---|---|---|---|
+| generic manufactured solution | walls | 1.74e-3 | 1.99 | 1.96e-3 | 2.03 |
+| the same on 2 × 1 (256 × 128) | walls | 3.29e-3 | 2.01 | 3.44e-3 | 2.01 |
+| Poiseuille (256 × 128) | inflow, outflow, walls | 6.03e-5 | 1.98 | 5.94e-5 | 1.96 |
+| Kovasznay (192 × 256) | inflow on every side | 4.01e-4 | 1.91 | 4.06e-4 | 1.92 |
+| Couette | walls, periodic across | 8.20e-6 | 2.00 | 8.10e-6 | 2.00 |
+| Taylor–Green | periodic | 1.57e-6 | 2.00 | 3.05e-6 | 3.23 |
+| Taylor–Green | free-slip walls | 8.89e-7 | 1.99 | 5.63e-7 | 2.00 |
+| Stokes' second problem | an oscillating wall, free-slip, periodic across | 4.68e-4 | 1.96 | 4.64e-4 | 1.95 |
+
+Kovasznay's order is that of its constant viscosity (1.90), and the periodic Taylor–Green vortex
+in the Carreau fluid converges faster than second order on these grids. The pressure converges at
+second order too (orders 1.88 to 2.02 from N = 64), except where an inflow meets another side. As
+with a constant viscosity, it is first order there (0.98 to 1.04), and second order a quarter of
+the shorter side away from every corner (1.88 to 2.00). Couette's and Stokes' flows shear along a
+single direction, so the Carreau fluid's viscosity varies only across them and their pressure
+stays zero to rounding. Couette's needs the small step: at the default one, which shrinks with the
+cells, its pressure's order falls to 1.19 from N = 64 to 128. At a steady state on the
+manufactured solution's walls, the pressure converges at second order with both viscosities
+(orders 2.05 from N = 32 to 64). With a viscosity that varies in time as well, the time schemes
+keep their orders (N = 16): Euler 1.05, AB2 2.00, RK3 3.04, RK3-CN 2.02.
+
+The tests also check MAC2's stress directly. Where ν is constant, it equals ν∇²u on a projected
+velocity to rounding, at every unknown face but those on an outflow, under the ten combinations of
+sides. A simple shear has the same viscosity everywhere whatever the fluid, at every cell and node,
+walls and corners included, and stays exact. A constant model reaches the Newtonian steady state,
+and a step allocates nothing.
+
 The studies behind these numbers run from the `studies` environment:
 
 ```bash
@@ -349,6 +415,7 @@ julia --project=studies studies/stokes_eigenvalue.jl  # slowest Stokes decay rat
 julia --project=studies studies/mms_stability.jl      # Re at which the steady manufactured flow loses stability, square and 2:1
 julia --project=studies studies/scalar_mms.jl         # transported scalars: orders in space through every kind of side and in time, a front's bounds
 julia --project=studies studies/buoyancy_mms.jl       # buoyancy: orders of coupled manufactured solutions in space (pressure too) and in time
+julia --project=studies studies/viscosity_mms.jl      # variable viscosity: orders in space through every kind of side (pressure too) and in time
 ```
 
 ## Performance
@@ -400,6 +467,7 @@ The code separates what is solved, how space is discretized, and how time advanc
 | Problem | `Problem` | `LidDrivenCavity`, `BackwardFacingStep`, `ManufacturedSolution`, and with exact solutions `TaylorGreenVortex`, `CouetteFlow`, `PoiseuilleFlow`, `KovasznayFlow`, `StokesSecondProblem`; driven by buoyancy, `DifferentiallyHeatedCavity`, `RayleighBenard` | [src/problems.jl](src/problems.jl), [src/buoyant_flows.jl](src/buoyant_flows.jl) |
 | Boundary condition | `BoundaryCondition` | `NoSlip`, `FreeSlip`, `Periodic`, `Inflow`, `Outflow`, one per side | [src/boundary_conditions.jl](src/boundary_conditions.jl) |
 | Transported scalar | `Scalar`, its conditions `ScalarCondition` | `Dirichlet` and `Neumann`, or `Periodic` where the flow is, one per side; a `Buoyancy`, through which it pushes the flow; `WithScalars` adds scalars to any problem | [src/scalars.jl](src/scalars.jl) |
+| Viscosity model | `ViscosityModel` | `PrescribedViscosity`, `PowerLaw`, `Bingham`, `Carreau`; `WithViscosity` gives any problem one | [src/viscosity.jl](src/viscosity.jl) |
 | Spatial discretization | `Discretization` | `MAC2`: second-order staggered finite volumes, any rectangle; `MAC4`: fourth-order staggered finite differences, unit square | [src/mac/](src/mac/) |
 | Time scheme | `TimeScheme` | `Euler`, `AB2`, `RK3`, `RK3CN` | [src/timestepping.jl](src/timestepping.jl) |
 
@@ -412,6 +480,7 @@ Every step, or every Runge–Kutta substep, follows the same incremental-project
 
 ```
 explicit terms     convection!, laplacian!, add_forcing!         at the (sub)step's start time
+                   stress_divergence!                            (a variable viscosity)
                    add_buoyancy!                                 (scalars with a buoyancy)
                    scalar_convection!, scalar_laplacian!, add_scalar_sources!   (scalars)
 predictor          u += dt·(explicit terms), add_pressure_gradient!(-dt) with the old pressure;
@@ -473,6 +542,12 @@ Conventions a discretization must respect:
 - Buoyancy is optional in turn. A discretization that applies it says so with `supports_buoyancy`
   (MAC2); for the others `simulate` refuses a problem whose scalars have one. The time schemes call
   `add_buoyancy!` with the other explicit terms, from the scalars at the (sub)step's start.
+- A variable viscosity is optional too. A discretization that applies it says so with
+  `supports_variable_viscosity` (MAC2); for the others `simulate` refuses a problem with a
+  `viscosity_model`. `stress_divergence!` gives ∇·[2ν S(u)] and returns the largest ν. The explicit
+  schemes take it in place of ν∇²u; RK3CN takes ν₀∇²u implicitly through `implicit_viscous!`, ν₀
+  being 1.2 times that largest ν, and the rest explicitly, solving twice per substep (a predictor
+  and a corrector).
 
 ## Adding a discretization (e.g. DGSEM)
 
@@ -534,6 +609,7 @@ it shares MAC2's state layout and solver layer but has its own operators.
    | `supports_boundary_conditions(d, pb)` | optional: true if it imposes `boundary_conditions(pb)`; without it, the cavity's walls only | every condition; with `psolver = :cg`, walls and inflows | the default, the cavity's walls |
    | `supports_scalars(d, pb)` and the scalar methods | optional, for transported scalars: `scalar_fields(st)`, `apply_scalar_bc!`, `scalar_convection!` (∇·(uc)), `scalar_laplacian!`, `add_scalar_sources!`, `implicit_scalar_diffusion!` and `scalar_error`, each mirroring the velocity's; without them, problems with scalars are refused | cell centres with a ghost layer, fluxes through the velocity's faces, implicit diffusion by fast transforms | the default, no scalars |
    | `supports_buoyancy(d, pb)` and `add_buoyancy!(F, d, ws, st, pb, t)` | optional, for scalars that push the flow: F += −β(c − c₀)g of every such scalar; without them, problems whose scalars have a buoyancy are refused | at the faces, the mean of the two cells either side | the default, no buoyancy |
+   | `supports_variable_viscosity(d, pb)` and `stress_divergence!(S, d, ws, st, pb, t)` | optional, for a `viscosity_model(pb)`: S = ∇·[2ν S(u)] with ν from the model, returning the largest ν; without them, problems with a model are refused | normal stresses at the cell centres, shear stresses at the nodes, each with the model's viscosity there | the default, constant viscosity |
 
 4. Verify it with the same calls used for MAC2, and add them to `test/` the way
    [test/test_interface.jl](test/test_interface.jl) does (for the DGSEM,
@@ -574,6 +650,7 @@ Useful references: Kopriva, *Implementing Spectral Methods for Partial Different
 | [src/boundary_conditions.jl](src/boundary_conditions.jl) | the boundary conditions, one per side, and the cavity's walls as every problem's default |
 | [src/scalars.jl](src/scalars.jl) | transported scalars: `Scalar`, their conditions (`Dirichlet`, `Neumann`), `Buoyancy`, `WithScalars`, `manufactured_scalar`, `manufactured_buoyancy` |
 | [src/buoyant_flows.jl](src/buoyant_flows.jl) | natural convection in free-fall units: `DifferentiallyHeatedCavity`, `RayleighBenard` |
+| [src/viscosity.jl](src/viscosity.jl) | variable viscosity: the models (`PrescribedViscosity`, `PowerLaw`, `Bingham`, `Carreau`), `WithViscosity`, `manufactured_viscosity` |
 | [src/timestepping.jl](src/timestepping.jl) | `Euler` / `AB2` / `RK3` / `RK3CN`, written against the interface |
 | [src/driver.jl](src/driver.jl) | `simulate` (with its `callback`), `solve_cavity` |
 | [src/verification.jl](src/verification.jl) | `mms_convergence`, `mms_temporal_order` |
@@ -582,6 +659,7 @@ Useful references: Kopriva, *Implementing Spectral Methods for Partial Different
 | [src/mac/boundary.jl](src/mac/boundary.jl) | each side's condition on the grid: which faces are unknowns, where stencils find values beyond the arrays, and `apply_bc!` (known faces, ghost cells, periodic copies) |
 | [src/mac/convection.jl](src/mac/convection.jl) | convective fluxes (central / blend / TVD limiters) |
 | [src/mac/diffusion.jl](src/mac/diffusion.jl) | viscous Laplacian |
+| [src/mac/stress.jl](src/mac/stress.jl) | the viscous stress with a variable viscosity: strain rates and viscosities at the cells and nodes, ∇·[2ν S(u)] at the faces |
 | [src/mac/pressure.jl](src/mac/pressure.jl) | divergence, Poisson operator, CG, projection |
 | [src/mac/solvers.jl](src/mac/solvers.jl) | the solver layer: 1D line solvers (`FFTLine` for each pair of boundary conditions, `DenseLine`) and fast diagonalization (`FastDiag`) |
 | [src/mac/poisson_fft.jl](src/mac/poisson_fft.jl) | direct pressure solve on the solver layer, its lines closed as the sides say (the default) |
@@ -635,12 +713,17 @@ nothing, conservation, steady runs waiting for the scalars, the default step, se
 every kind of side and the time schemes' orders), buoyancy (its declaration and checks, the force at
 every kind of face exact for a linear scalar, `wall_gradient` against a linear field, the conduction
 state staying at rest under AB2, RK3 and RK3-CN, steps that allocate nothing, second order on
-coupled manufactured solutions through every kind of side, and the time schemes' orders), a callback
-seeing every step, MAC4 (stencil weights, exactness of its operators up to the walls, its direct
-solves and divergence-free projection, fourth-order convergence, temporal orders with time-dependent
-forcing and with a ramped lid), and the DGSEM skeleton's basis and plumbing, with its order checks
-waiting for the operators. The suite then runs every example's check, `examples/<case>/test.jl`: for
-the cavity, Ghia et al. at Re = 100 and, against Botella & Peyret at Re = 1000, an accuracy and
+coupled manufactured solutions through every kind of side, and the time schemes' orders), variable
+viscosity (the models and their bounds, problems carrying a model through `WithScalars` and the
+manufactured wrappers, other discretizations refusing it, MAC2's stress equal to ν∇²u where ν is
+constant and exact for a simple shear whatever the fluid, steps that allocate nothing, a constant
+model reaching the Newtonian steady state, second order with a prescribed and a Carreau viscosity
+through each kind of side, and the time schemes' orders), a callback seeing every step, MAC4
+(stencil weights, exactness of its operators up to the walls, its direct solves and divergence-free
+projection, fourth-order convergence, temporal orders with time-dependent forcing and with a ramped
+lid), and the DGSEM skeleton's basis and plumbing, with its order checks waiting for the operators.
+The suite then runs every example's check, `examples/<case>/test.jl`: for the cavity, Ghia et al.
+at Re = 100 and, against Botella & Peyret at Re = 1000, an accuracy and
 convergence-order gate for MAC2 and an accuracy check for MAC4; for the flows with exact solutions,
 their orders of convergence and three exact properties (steady Couette flow, the periodic Poiseuille
 profile's offset, the free-slip vortex as a quarter of the periodic one); for the flows driven by
