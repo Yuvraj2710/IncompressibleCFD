@@ -3,6 +3,9 @@
 # gradient, project! removes the divergence and update_pressure! accumulates the increment. The
 # transported scalars, if any, take the same steps; without them their code compiles away. Their
 # buoyancy joins the velocity's explicit terms, taken from the scalars at the (sub)step's start.
+# With a variable viscosity the viscous term ∇·[2ν S(u)] (stress_divergence!) replaces ν∇²u: among
+# the explicit terms in Euler, AB2 and RK3, and in RK3CN's Crank–Nicolson half as described below;
+# without one, that code compiles away too.
 struct Euler <: TimeScheme end
 struct AB2   <: TimeScheme end
 struct RK3   <: TimeScheme end      # low-storage RK3, convection and diffusion explicit
@@ -22,11 +25,16 @@ const RK3_γ = (8/15, 5/12, 3/4)
 const RK3_ρ = (0.0, -17/60, -5/12)
 const RK3_α = (4/15, 1/15, 1/6)
 
+# With a variable viscosity, RK3CN takes ν₀ ∇²u implicitly, ν₀ being this multiple of the largest
+# viscosity at the substep's start, and the rest explicitly (see advance!).
+const IMPLICIT_FRACTION = 1.2
+
 # Buffers of the time schemes, one array per velocity component shaped like the state's, and the
 # same for each transported scalar (empty without scalars).
 struct TimeWorkspace{T<:Tuple, A<:AbstractArray, S}
     C::T                        # convection
     L::T                        # Laplacian
+    S::T                        # stress divergence, with a variable viscosity
     F::T                        # explicit right-hand side of this (sub)step
     Fprev::T                    # and of the previous one
     old::A                      # first velocity component before the step, for the residual
@@ -37,7 +45,7 @@ struct TimeWorkspace{T<:Tuple, A<:AbstractArray, S}
     olds::S                     # every scalar before the step, for the residual
 end
 TimeWorkspace(u::Tuple, c = ()) =
-    TimeWorkspace(map(zero, u), map(zero, u), map(zero, u), map(zero, u), similar(first(u)),
+    TimeWorkspace(map(zero, u), map(zero, u), map(zero, u), map(zero, u), map(zero, u), similar(first(u)),
                   map(zero, c), map(zero, c), map(zero, c), map(zero, c), map(zero, c))
 
 # f(x, y, ...) for each scalar, with x, y, ... its entries of the NamedTuples (or tuples) xs, all
@@ -76,6 +84,30 @@ function advance_scalars!(cs, tw, dt, a, b, c, κs)
     return nothing
 end
 
+# The explicit schemes' viscous term at the (sub)step's start: ν∇²u in L, or ∇·[2ν S(u)] in S.
+function viscous_terms!(tw, d, ws, st, pb, t)
+    if has_variable_viscosity(pb)
+        stress_divergence!(tw.S, d, ws, st, pb, t)
+    else
+        laplacian!(tw.L, d, ws, st, pb, t)
+    end
+    return nothing
+end
+
+# F = -C + ν L, or -C + S with a variable viscosity.
+function explicit_rhs!(tw, nu, pb)
+    if has_variable_viscosity(pb)
+        for (F, C, S) in zip(tw.F, tw.C, tw.S)
+            @. F = -C + S
+        end
+    else
+        for (F, C, L) in zip(tw.F, tw.C, tw.L)
+            @. F = -C + nu * L
+        end
+    end
+    return nothing
+end
+
 # One Adams–Bashforth step (Euler, AB2, or any scheme defining ab_coeffs); returns the new time.
 # The explicit terms of the velocity and of the scalars are all taken from the state at the start.
 function advance!(st, tw::TimeWorkspace, ws, d::Discretization, pb::Problem, ts::TimeScheme, it, t, dt)
@@ -84,12 +116,10 @@ function advance!(st, tw::TimeWorkspace, ws, d::Discretization, pb::Problem, ts:
               "define advance! for it")
     u, nu, cs = velocity(st), viscosity(pb), scalar_fields(st)
     convection!(tw.C, d, ws, st, pb, t)
-    laplacian!(tw.L, d, ws, st, pb, t)
+    viscous_terms!(tw, d, ws, st, pb, t)
     isempty(cs) || scalar_terms!(tw, d, ws, st, pb, t)
     a, b = ab_coeffs(ts, it)
-    for (F, C, L) in zip(tw.F, tw.C, tw.L)
-        @. F = -C + nu * L
-    end
+    explicit_rhs!(tw, nu, pb)
     has_forcing(pb) && add_forcing!(tw.F, d, ws, pb, t)
     has_buoyancy(pb) && add_buoyancy!(tw.F, d, ws, st, pb, t)
     for (X, F, Fp) in zip(u, tw.F, tw.Fprev)
@@ -116,27 +146,51 @@ end
 # time); RK3CN takes half the viscous term there and half implicitly at the substep's end time,
 # and corrects the pressure update for it (Brown, Cortez & Minion 2001). The scalars advance
 # alongside, their diffusion treated as the viscosity is.
+#
+# With a variable viscosity, RK3CN's Crank–Nicolson half at the substep's end, V(u_k) with
+# V(u) = ∇·[2ν S(u)], is split as ν₀∇²u_k + E(ũ), E = V - ν₀∇², and solved for u_k by the fast
+# solvers with ν₀ in place of ν. A predictor takes ũ = u_{k-1}, and a corrector ũ = u*, the
+# predictor's result (Picard's iteration, stopped after one step): second order. On the stiffest
+# modes the corrected substep multiplies u by 1 - 4μ + 2μ² (the predictor alone by 1 - 2μ), μ
+# running over the eigenvalues of (ν₀∇²)⁻¹V, so it is stable for 0 ≤ μ ≤ 2. That needs ν₀ ≥ ν
+# everywhere, not ν₀ ≥ ν/2: within a substep the velocity is not solenoidal, and on a gradient V is
+# 2ν∇², not ν∇². (With ν₀ = 0.6 max ν, a steady ν(x, y) varying by ±50% made the linearized step
+# grow tenfold at large steps; from ν₀ = max ν on, no step grew.) So ν₀ = IMPLICIT_FRACTION × the
+# largest ν at the substep's start, which leaves ν room to grow within it; larger multiples damp
+# where ν is near its largest faster, and where it is far below it more slowly. The pressure update
+# takes ν₀. A constant ν = ν₀ leaves E = 0: the scheme is RK3CN, the corrector changing nothing.
 function advance!(st, tw::TimeWorkspace, ws, d::Discretization, pb::Problem, ts::Union{RK3, RK3CN}, _, t, dt)
     u, nu, cs = velocity(st), viscosity(pb), scalar_fields(st)
     implicit = uses_implicit_viscous(ts)
+    variable = has_variable_viscosity(pb)
     for k in 1:3
         γ, ρ, α = RK3_γ[k], RK3_ρ[k], RK3_α[k]
         convection!(tw.C, d, ws, st, pb, t)
-        laplacian!(tw.L, d, ws, st, pb, t)
+        ν0 = nu                                   # the viscosity taken implicitly
+        if variable
+            ν0 = IMPLICIT_FRACTION * stress_divergence!(tw.S, d, ws, st, pb, t)
+            implicit && laplacian!(tw.L, d, ws, st, pb, t)
+        else
+            laplacian!(tw.L, d, ws, st, pb, t)
+        end
         isempty(cs) || scalar_terms!(tw, d, ws, st, pb, t)
-        if uses_implicit_viscous(ts)              # F holds the explicit terms only
+        if implicit                               # F holds the explicit terms only
             for (F, C) in zip(tw.F, tw.C)
                 @. F = -C
             end
             has_forcing(pb) && add_forcing!(tw.F, d, ws, pb, t)
             has_buoyancy(pb) && add_buoyancy!(tw.F, d, ws, st, pb, t)
-            for (X, F, Fp, L) in zip(u, tw.F, tw.Fprev, tw.L)
-                @. X += dt * (γ * F + ρ * Fp + α * nu * L)
+            if variable
+                for (X, F, Fp, S) in zip(u, tw.F, tw.Fprev, tw.S)
+                    @. X += dt * (γ * F + ρ * Fp + α * S)
+                end
+            else
+                for (X, F, Fp, L) in zip(u, tw.F, tw.Fprev, tw.L)
+                    @. X += dt * (γ * F + ρ * Fp + α * nu * L)
+                end
             end
         else
-            for (F, C, L) in zip(tw.F, tw.C, tw.L)
-                @. F = -C + nu * L
-            end
+            explicit_rhs!(tw, nu, pb)
             has_forcing(pb) && add_forcing!(tw.F, d, ws, pb, t)
             has_buoyancy(pb) && add_buoyancy!(tw.F, d, ws, st, pb, t)
             for (X, F, Fp) in zip(u, tw.F, tw.Fprev)
@@ -152,12 +206,33 @@ function advance!(st, tw::TimeWorkspace, ws, d::Discretization, pb::Problem, ts:
         end
         add_pressure_gradient!(d, st, -2α * dt)
         t += 2α * dt
-        uses_implicit_viscous(ts) && implicit_viscous!(d, ws, st, α * dt * nu, pb, t)
+        implicit && variable && predict_viscous!(st, tw, ws, d, pb, t, α * dt, ν0)
+        implicit && implicit_viscous!(d, ws, st, α * dt * ν0, pb, t)
         implicit && !isempty(cs) && implicit_scalar_diffusion!(d, ws, st, map(κ -> α * dt * κ, diffusivities(pb)), pb, t)
         apply_bc!(d, st, pb, t)
         isempty(cs) || apply_scalar_bc!(d, ws, st, pb, t)
         project!(d, ws, st, 2α * dt, pb, t)
-        update_pressure!(d, ws, st, uses_implicit_viscous(ts) ? nu : 0.0)
+        update_pressure!(d, ws, st, implicit ? ν0 : 0.0)
     end
     return t
+end
+
+# RK3CN's predictor with a variable viscosity, from u holding R = u_{k-1} + the substep's explicit
+# and pressure terms + c V(u_{k-1}), c = α_k dt, and S and L holding V(u_{k-1}) and ∇²u_{k-1}: solves
+# u* - c ν₀ ∇²u* = R + c E(u_{k-1}), then leaves u = R + c E(u*), for the corrector's solve. R waits
+# in C, whose convection is spent.
+function predict_viscous!(st, tw, ws, d, pb, t, c, ν0)
+    u = velocity(st)
+    for (R, X, S, L) in zip(tw.C, u, tw.S, tw.L)
+        R .= X
+        @. X += c * (S - ν0 * L)
+    end
+    implicit_viscous!(d, ws, st, c * ν0, pb, t)
+    apply_bc!(d, st, pb, t)
+    stress_divergence!(tw.S, d, ws, st, pb, t)
+    laplacian!(tw.L, d, ws, st, pb, t)
+    for (X, R, S, L) in zip(u, tw.C, tw.S, tw.L)
+        @. X = R + c * (S - ν0 * L)
+    end
+    return nothing
 end

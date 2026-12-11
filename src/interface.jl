@@ -39,7 +39,8 @@ project!(d::Discretization, ws, st, dt, pb, t) = missing_method(:project!, d)
 # p += φ - (nu_cn / 2) div(u*); nu_cn is ν for Crank–Nicolson viscosity and 0 otherwise.
 update_pressure!(d::Discretization, ws, st, nu_cn) = missing_method(:update_pressure!, d)
 # Replace u by the solution of (I - c L) u = u, boundary data at t (schemes with implicit viscosity).
-# RK3CN calls it with three different c per step (α_k dt ν), so cache one factorization per c.
+# RK3CN calls it with three different c per step (α_k dt ν), so cache one factorization per c; with
+# a variable viscosity, c changes from one substep to the next.
 implicit_viscous!(d::Discretization, ws, st, c, pb, t) = missing_method(:implicit_viscous!, d)
 # Default time step of the time scheme on this discretization.
 stable_dt(d::Discretization, pb, ts) = missing_method(:stable_dt, d)
@@ -76,6 +77,12 @@ scalar_error(d::Discretization, st, pb, t) = missing_method(:scalar_error, d)
 # scalars; the time schemes call it at a (sub)step's start, with the other explicit terms.
 supports_buoyancy(d::Discretization, pb) = !has_buoyancy(pb)
 add_buoyancy!(F, d::Discretization, ws, st, pb, t) = missing_method(:add_buoyancy!, d)
+# Optional: a variable viscosity (viscosity.jl), called only for a problem with a viscosity model,
+# in place of laplacian! in the explicit terms. S (like the velocity) = discrete ∇·[2ν S(u)], ν being
+# the model's at time t along the state's velocity; returns the largest ν it took, of which RK3CN
+# then takes a constant part implicitly (implicit_viscous!, update_pressure!).
+supports_variable_viscosity(d::Discretization, pb) = !has_variable_viscosity(pb)
+stress_divergence!(S, d::Discretization, ws, st, pb, t) = missing_method(:stress_divergence!, d)
 
 # simulate's checks, which a discretization may also call in its own methods.
 function check_domain(d::Discretization, pb)
@@ -104,6 +111,14 @@ function check_scalars(d::Discretization, pb)
     supports_buoyancy(d, pb) ||
         error("$(nameof(typeof(d))) does not let scalars push the flow, but a scalar of $(nameof(typeof(pb))) has a ",
               "buoyancy: a discretization applies it only if it extends IncompressibleCFD.supports_buoyancy (MAC2 does)")
+    return nothing
+end
+
+function check_viscosity(d::Discretization, pb)
+    validate_viscosity(pb)
+    supports_variable_viscosity(d, pb) ||
+        error("$(nameof(typeof(d))) does not support a variable viscosity, but $(nameof(typeof(pb))) has one: a ",
+              "discretization supports it only if it extends IncompressibleCFD.supports_variable_viscosity (MAC2 does)")
     return nothing
 end
 

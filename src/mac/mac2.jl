@@ -10,7 +10,7 @@ abstract type AbstractMAC <: Discretization end
 # scalars, grid.jl); boundary conditions are imposed strongly on the known faces and through ghost
 # cells (boundary.jl, scalar_transport.jl). The scalars are convected with scalar_scheme, by
 # default the velocity's scheme, and those with a buoyancy push the flow at its faces
-# (scalar_transport.jl).
+# (scalar_transport.jl). A variable viscosity enters through the stresses of stress.jl.
 struct MAC2{S<:ConvectionScheme, T<:ConvectionScheme} <: AbstractMAC
     Nx::Int                     # cells along x
     Ny::Int                     # cells along y
@@ -34,8 +34,9 @@ supports_domain(::MAC2, Lx, Ly) = true
 supports_boundary_conditions(d::MAC2, pb) = d.psolver === :fft || all(e -> e isa Closed, grid_ends(boundary_conditions(pb)))
 supports_scalars(::MAC2, pb) = true
 supports_buoyancy(::MAC2, pb) = true
+supports_variable_viscosity(::MAC2, pb) = true
 
-struct MACWorkspace{S, H, BC, SC, SH}
+struct MACWorkspace{S, H, BC, SC, SH, VF}
     solver::S                   # FFTSolver or PressureWS; project! leaves div(u*) in solver.D
     hz::H                       # Helmholtz for implicit viscosity, otherwise nothing
     Φ::Matrix{Float64}          # pressure increment, kept between steps (CG warm-starts from it)
@@ -43,11 +44,13 @@ struct MACWorkspace{S, H, BC, SC, SH}
     scalars::SC                 # the problem's scalars
     shz::SH                     # each scalar's FastDiag for implicit diffusion, otherwise nothing
     sr::Matrix{Float64}         # right-hand side and solution of a scalar's implicit diffusion
+    visc::VF                    # ViscosityFields for a variable viscosity, otherwise nothing
 end
 
 function workspace(d::MAC2, pb::Problem, ts::TimeScheme)
     check_boundary_conditions(d, pb)
     check_scalars(d, pb)
+    check_viscosity(d, pb)
     g = grid(d, pb)
     bcs = boundary_conditions(pb)
     solver = d.psolver === :fft ? FFTSolver(g) : PressureWS(g)
@@ -55,7 +58,8 @@ function workspace(d::MAC2, pb::Problem, ts::TimeScheme)
     sc = scalars(pb)
     implicit = uses_implicit_viscous(ts) && !isempty(sc)
     shz = implicit ? map(s -> scalar_fastdiag(g, s.bcs), sc) : nothing
-    return MACWorkspace(solver, hz, zeros(g.Nx, g.Ny), bcs, sc, shz, implicit ? zeros(g.Nx, g.Ny) : zeros(0, 0))
+    visc = has_variable_viscosity(pb) ? ViscosityFields(g) : nothing
+    return MACWorkspace(solver, hz, zeros(g.Nx, g.Ny), bcs, sc, shz, implicit ? zeros(g.Nx, g.Ny) : zeros(0, 0), visc)
 end
 
 velocity(f::Fields) = (f.U, f.V)
@@ -91,6 +95,12 @@ apply_bc!(d::MAC2, st::Fields, pb::Problem, t) = apply_bc!(st.U, st.V, st.grid, 
 convection!(C::Tuple, d::MAC2, ws, st::Fields, pb::Problem, t) = convection!(C[1], C[2], st.U, st.V, st.grid, d.scheme)
 laplacian!(L::Tuple, d::MAC2, ws, st::Fields, pb::Problem, t) = laplacian!(L[1], L[2], st.U, st.V, st.grid)
 
+function stress_divergence!(S::Tuple, d::MAC2, ws::MACWorkspace, st::Fields, pb::Problem, t)
+    νmax = viscosity!(ws.visc, st.U, st.V, st.grid, viscosity_model(pb), t)
+    viscous_stress!(S[1], S[2], ws.visc, st.U, st.V, st.grid)
+    return νmax
+end
+
 function add_forcing!(F::Tuple, d::AbstractMAC, ws, pb::Problem, t)
     g = grid(d, pb)
     @inbounds for j in 2:g.Ny+1, i in u_unknowns(g)
@@ -123,11 +133,13 @@ implicit_viscous!(d::MAC2, ws::MACWorkspace, st::Fields, c, pb::Problem, t) =
 
 # The velocity's step, and each scalar's with its diffusivity and convection scheme, whichever is
 # smallest. A small diffusivity can bind as well as a large one: Euler and AB2 with central
-# convection need diffusion to be stable, dt <= 2κ/U² and κ/U².
+# convection need diffusion to be stable, dt <= 2κ/U² and κ/U². So the velocity's step with a
+# variable viscosity is the smaller of those for the bounds of its model.
 function stable_dt(d::MAC2, pb::Problem, ts::TimeScheme)
-    U, nu = velocity_scale(pb), viscosity(pb)
+    U, (νlo, νhi) = velocity_scale(pb), viscosity_bounds(pb)
     g = grid(d, pb)
-    dt = stable_dt(g, Params(U / nu, U, nu), ts, d.scheme)
+    dt = stable_dt(g, Params(U / νhi, U, νhi), ts, d.scheme)
+    νlo == νhi || (dt = min(dt, stable_dt(g, Params(U / νlo, U, νlo), ts, d.scheme)))
     for κ in diffusivities(pb)
         dt = min(dt, stable_dt(g, Params(U / κ, U, κ), ts, d.scalar_scheme))
     end

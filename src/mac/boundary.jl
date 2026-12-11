@@ -66,9 +66,9 @@ tangential_end(::Periodic) = :periodic
 
 # The x sides go first: a south or north condition then sets U's ghosts beyond the west and east
 # faces, from these faces' values. V's ghosts beyond the west and east sides in the south and north
-# rows (the four corners of V) continue the row as the side's condition does. Beyond a closed side
-# the west and east conditions set them before an inflow on the south or north side sets the row's
-# faces, so they are set again.
+# rows (the four corners of V) continue the row as the side's condition does; the shear rate at the
+# domain's corners reads them (stress.jl). Beyond a closed side the west and east conditions set
+# them before an inflow on the south or north side sets the row's faces, so they are set again.
 function apply_bc!(U::AbstractMatrix, V::AbstractMatrix, g::Grid, bcs::NamedTuple, t)
     check_ends(g, bcs)
     apply_west!(U, V, g, bcs.west, t)
