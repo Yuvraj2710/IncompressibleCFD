@@ -366,16 +366,17 @@ end
     end
 end
 
-# u_t + (u·∇)u + ∇p - ν∇²u - f and ∇·u of the exact solution, by fourth-order differences.
-function ns_residual(pb, x, y, t; e = 1e-3)
+# u_t + (u·∇)u + (∇p - ν∇²u)/ρ - f and ∇·u of the exact solution, by fourth-order differences, ρ
+# being the density at (x, y, t).
+function ns_residual(pb, x, y, t; e = 1e-3, ρ = 1.0)
     ν = IncompressibleCFD.viscosity(pb)
     Q(a, b, c) = IncompressibleCFD.exact_solution(pb, x + a, y + b, t + c)
     D(a, b, c) = (.-Q(2a, 2b, 2c) .+ 8 .* Q(a, b, c) .- 8 .* Q(-a, -b, -c) .+ Q(-2a, -2b, -2c)) ./ 12e
     D2(a, b) = (.-Q(2a, 2b, 0) .+ 16 .* Q(a, b, 0) .- 30 .* Q(0, 0, 0) .+ 16 .* Q(-a, -b, 0) .- Q(-2a, -2b, 0)) ./ 12e^2
     (u, v, _), qt, qx, qy, lap = Q(0, 0, 0), D(0, 0, e), D(e, 0, 0), D(0, e, 0), D2(e, 0) .+ D2(0, e)
     f = IncompressibleCFD.has_forcing(pb) ? IncompressibleCFD.forcing(pb, x, y, t) : (0.0, 0.0)
-    return (qt[1] + u * qx[1] + v * qy[1] + qx[3] - ν * lap[1] - f[1],
-            qt[2] + u * qx[2] + v * qy[2] + qy[3] - ν * lap[2] - f[2], qx[1] + qy[2])
+    return (qt[1] + u * qx[1] + v * qy[1] + (qx[3] - ν * lap[1]) / ρ - f[1],
+            qt[2] + u * qx[2] + v * qy[2] + (qy[3] - ν * lap[2]) / ρ - f[2], qx[1] + qy[2])
 end
 
 @testset "the exact solutions solve Navier–Stokes" begin

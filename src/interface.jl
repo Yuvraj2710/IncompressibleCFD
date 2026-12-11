@@ -36,7 +36,9 @@ add_pressure_gradient!(d::Discretization, st, c) = missing_method(:add_pressure_
 # Make u discretely divergence-free over a (sub)step dt: solve for the pressure increment φ, set
 # u -= dt grad(φ), impose the boundary conditions at t; keep φ and div(u*) for update_pressure!.
 project!(d::Discretization, ws, st, dt, pb, t) = missing_method(:project!, d)
-# p += φ - (nu_cn / 2) div(u*); nu_cn is ν for Crank–Nicolson viscosity and 0 otherwise.
+# p += φ - (nu_cn / 2) div(u*); nu_cn is ν for Crank–Nicolson viscosity and 0 otherwise. With a
+# variable density, p += ρ0 (φ - (nu_cn / 2) div(u*)), ρ0 being the least density of the pressure
+# term (update_density!).
 update_pressure!(d::Discretization, ws, st, nu_cn) = missing_method(:update_pressure!, d)
 # Replace u by the solution of (I - c L) u = u, boundary data at t (schemes with implicit viscosity).
 # RK3CN calls it with three different c per step (α_k dt ν), so cache one factorization per c; with
@@ -83,6 +85,24 @@ add_buoyancy!(F, d::Discretization, ws, st, pb, t) = missing_method(:add_buoyanc
 # then takes a constant part implicitly (implicit_viscous!, update_pressure!).
 supports_variable_viscosity(d::Discretization, pb) = !has_variable_viscosity(pb)
 stress_divergence!(S, d::Discretization, ws, st, pb, t) = missing_method(:stress_divergence!, d)
+# Optional: a variable density (density.jl), called only for a problem with a density model. The
+# time schemes divide the viscous term by ρ (taking it as a variable viscosity's: stress_divergence!
+# or ν laplacian!, then divide_by_density!) and take the pressure term as (1/ρ)∇p, split as Dodd &
+# Ferrante (2014) do: the predictor adds (1/ρ)∇p̂ for a pressure p̂ extrapolated in time
+# (add_pressure_acceleration!), project! is unchanged, and update_pressure! adds ρ0 φ.
+supports_variable_density(d::Discretization, pb) = !has_variable_density(pb)
+# Update the density to time t, from the state's scalars; the time schemes call it at the start and
+# at the end of each (sub)step. Keep the previous one: the pressure term takes the mean of the two,
+# and ρ0 is its least value. Returns the least density of this update.
+update_density!(d::Discretization, ws, st, pb, t) = missing_method(:update_density!, d)
+# F (like the velocity) ./= ρ, the density of the last update.
+divide_by_density!(F, d::Discretization, ws, st) = missing_method(:divide_by_density!, d)
+# u += c (1/ρ) grad(p), ρ being the pressure term's density.
+add_pressure_acceleration!(d::Discretization, ws, st, c) = missing_method(:add_pressure_acceleration!, d)
+# After the first projection and update_pressure! of a run, whose pressure starts from zero: repeat
+# the projection until the velocity and pressure are those of the projection with the variable
+# coefficient (dt the projection's step); returns the number of repetitions.
+settle_pressure!(d::Discretization, ws, st, dt, pb, t) = missing_method(:settle_pressure!, d)
 
 # simulate's checks, which a discretization may also call in its own methods.
 function check_domain(d::Discretization, pb)
@@ -111,6 +131,14 @@ function check_scalars(d::Discretization, pb)
     supports_buoyancy(d, pb) ||
         error("$(nameof(typeof(d))) does not let scalars push the flow, but a scalar of $(nameof(typeof(pb))) has a ",
               "buoyancy: a discretization applies it only if it extends IncompressibleCFD.supports_buoyancy (MAC2 does)")
+    return nothing
+end
+
+function check_density(d::Discretization, pb)
+    validate_density(pb)
+    supports_variable_density(d, pb) ||
+        error("$(nameof(typeof(d))) does not support a variable density, but $(nameof(typeof(pb))) has one: a ",
+              "discretization supports it only if it extends IncompressibleCFD.supports_variable_density (MAC2 does)")
     return nothing
 end
 

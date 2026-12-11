@@ -112,7 +112,7 @@ struct WithViscosity{P<:Problem, M<:ViscosityModel} <: Problem
 end
 viscosity_model(w::WithViscosity) = w.model
 for f in (:domain, :viscosity, :velocity_scale, :boundary_conditions, :has_forcing, :has_initial_velocity,
-          :has_exact_solution, :ramp_time, :has_cavity_walls, :scalars)
+          :has_exact_solution, :ramp_time, :has_cavity_walls, :scalars, :density_model)
     @eval $f(w::WithViscosity) = $f(w.pb)
 end
 lid_speed(w::WithViscosity, t) = lid_speed(w.pb, t)
@@ -170,6 +170,9 @@ end
 
 function manufactured_viscosity(pb::Problem; viscosity::Union{Nothing, ViscosityModel} = nothing, a::Real = 0.5)
     check_exact(pb)
+    has_variable_density(pb) &&
+        throw(ArgumentError("manufactured_viscosity takes a problem of constant density; with both, take " *
+                            "manufactured_density of manufactured_viscosity's problem, whose force it divides by ρ"))
     abs(a) < 1 || throw(ArgumentError("the default viscosity's amplitude a must be below 1 in magnitude, so that ν > 0; got $a"))
     Lx, Ly = domain(pb)
     ν = IncompressibleCFD.viscosity(pb)
@@ -178,7 +181,7 @@ function manufactured_viscosity(pb::Problem; viscosity::Union{Nothing, Viscosity
 end
 viscosity_model(m::ViscousManufactured) = m.model
 for f in (:domain, :viscosity, :velocity_scale, :boundary_conditions, :has_initial_velocity, :has_exact_solution,
-          :ramp_time, :has_cavity_walls, :scalars)
+          :ramp_time, :has_cavity_walls, :scalars, :density_model)
     @eval $f(m::ViscousManufactured) = $f(m.pb)
 end
 lid_speed(m::ViscousManufactured, t) = lid_speed(m.pb, t)

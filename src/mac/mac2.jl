@@ -10,7 +10,8 @@ abstract type AbstractMAC <: Discretization end
 # scalars, grid.jl); boundary conditions are imposed strongly on the known faces and through ghost
 # cells (boundary.jl, scalar_transport.jl). The scalars are convected with scalar_scheme, by
 # default the velocity's scheme, and those with a buoyancy push the flow at its faces
-# (scalar_transport.jl). A variable viscosity enters through the stresses of stress.jl.
+# (scalar_transport.jl). A variable viscosity enters through the stresses of stress.jl, and a
+# variable density through density.jl.
 struct MAC2{S<:ConvectionScheme, T<:ConvectionScheme} <: AbstractMAC
     Nx::Int                     # cells along x
     Ny::Int                     # cells along y
@@ -35,8 +36,9 @@ supports_boundary_conditions(d::MAC2, pb) = d.psolver === :fft || all(e -> e isa
 supports_scalars(::MAC2, pb) = true
 supports_buoyancy(::MAC2, pb) = true
 supports_variable_viscosity(::MAC2, pb) = true
+supports_variable_density(::MAC2, pb) = true
 
-struct MACWorkspace{S, H, BC, SC, SH, VF}
+struct MACWorkspace{S, H, BC, SC, SH, VF, DF}
     solver::S                   # FFTSolver or PressureWS; project! leaves div(u*) in solver.D
     hz::H                       # Helmholtz for implicit viscosity, otherwise nothing
     Φ::Matrix{Float64}          # pressure increment, kept between steps (CG warm-starts from it)
@@ -45,12 +47,14 @@ struct MACWorkspace{S, H, BC, SC, SH, VF}
     shz::SH                     # each scalar's FastDiag for implicit diffusion, otherwise nothing
     sr::Matrix{Float64}         # right-hand side and solution of a scalar's implicit diffusion
     visc::VF                    # ViscosityFields for a variable viscosity, otherwise nothing
+    dens::DF                    # DensityFields for a variable density, otherwise nothing
 end
 
 function workspace(d::MAC2, pb::Problem, ts::TimeScheme)
     check_boundary_conditions(d, pb)
     check_scalars(d, pb)
     check_viscosity(d, pb)
+    check_density(d, pb)
     g = grid(d, pb)
     bcs = boundary_conditions(pb)
     solver = d.psolver === :fft ? FFTSolver(g) : PressureWS(g)
@@ -59,7 +63,9 @@ function workspace(d::MAC2, pb::Problem, ts::TimeScheme)
     implicit = uses_implicit_viscous(ts) && !isempty(sc)
     shz = implicit ? map(s -> scalar_fastdiag(g, s.bcs), sc) : nothing
     visc = has_variable_viscosity(pb) ? ViscosityFields(g) : nothing
-    return MACWorkspace(solver, hz, zeros(g.Nx, g.Ny), bcs, sc, shz, implicit ? zeros(g.Nx, g.Ny) : zeros(0, 0), visc)
+    dens = has_variable_density(pb) ? DensityFields(g) : nothing
+    return MACWorkspace(solver, hz, zeros(g.Nx, g.Ny), bcs, sc, shz, implicit ? zeros(g.Nx, g.Ny) : zeros(0, 0), visc,
+                        dens)
 end
 
 velocity(f::Fields) = (f.U, f.V)
@@ -114,18 +120,55 @@ end
 
 add_pressure_gradient!(d::MAC2, st::Fields, c) = add_pressure_gradient!(st.U, st.V, st.P, st.grid, c)
 
+update_density!(d::MAC2, ws::MACWorkspace, st::Fields, pb::Problem, t) =
+    update_density!(ws.dens, st.grid, density_model(pb), t, st.C)
+divide_by_density!(F::Tuple, d::MAC2, ws::MACWorkspace, st::Fields) = divide_by_density!(F[1], F[2], ws.dens, st.grid)
+add_pressure_acceleration!(d::MAC2, ws::MACWorkspace, st::Fields, c) =
+    add_pressure_gradient!(st.U, st.V, st.P, st.grid, c, ws.dens.iu, ws.dens.iv)
+
 function project!(d::MAC2, ws::MACWorkspace, st::Fields, dt, pb::Problem, t)
     project!(st.U, st.V, ws.Φ, ws.solver, st.grid, dt, ws.bcs, t)
     return nothing
 end
 
 function update_pressure!(d::MAC2, ws::MACWorkspace, st::Fields, nu_cn)
-    if iszero(nu_cn)
+    if ws.dens !== nothing
+        ρ0 = ws.dens.ρ0[]
+        if iszero(nu_cn)
+            @. st.P += ρ0 * ws.Φ
+        else
+            @. st.P += ρ0 * (ws.Φ - 0.5 * nu_cn * ws.solver.D)
+        end
+    elseif iszero(nu_cn)
         st.P .+= ws.Φ
     else
         @. st.P += ws.Φ - 0.5 * nu_cn * ws.solver.D
     end
     return nothing
+end
+
+# The first projection of a run with a variable density starts from the pressure zero, so Dodd and
+# Ferrante's split leaves the velocity off by dt (1/ρ - 1/ρ0) ∇δ, δ being the whole pressure: repeat
+# the projection, the velocity taking the last increment over the density (1/ρ) rather than over
+# ρ0, until the increments vanish. That converges to the projection with the variable coefficient,
+# the error shrinking at least as 1 - ρ0/ρmax per repetition. The increments vanish to rtol of the
+# pressure, or of the pressure ρ0 |u| h/dt whose increment moves the velocity by about |u| (a flow
+# needing no pressure has one of rounding size); returns how many repetitions it took.
+function settle_pressure!(d::MAC2, ws::MACWorkspace, st::Fields, dt, pb::Problem, t; rtol = 1e-11, maxit = 2000)
+    df, g = ws.dens, st.grid
+    ρ0 = df.ρ0[]
+    scale = ρ0 * max(maximum(abs, st.U), maximum(abs, st.V)) * min(g.dx, g.dy) / dt
+    for m in 1:maxit
+        ρ0 * maximum(abs, ws.Φ) <= rtol * max(maximum(abs, st.P), scale) && return m - 1
+        add_pressure_gradient!(st.U, st.V, ws.Φ, g, dt)
+        add_pressure_gradient!(st.U, st.V, ws.Φ, g, -dt * ρ0, df.iu, df.iv)
+        apply_bc!(st.U, st.V, g, ws.bcs, t)
+        project!(d, ws, st, dt, pb, t)
+        @. st.P += ρ0 * ws.Φ
+    end
+    @warn "the first projection did not settle in $maxit repetitions, each shrinking its error by at least " *
+          "1 - ρmin/ρmax: with so large a density ratio the run's first step is first-order accurate in time"
+    return maxit
 end
 
 implicit_viscous!(d::MAC2, ws::MACWorkspace, st::Fields, c, pb::Problem, t) =
@@ -134,9 +177,14 @@ implicit_viscous!(d::MAC2, ws::MACWorkspace, st::Fields, c, pb::Problem, t) =
 # The velocity's step, and each scalar's with its diffusivity and convection scheme, whichever is
 # smallest. A small diffusivity can bind as well as a large one: Euler and AB2 with central
 # convection need diffusion to be stable, dt <= 2κ/U² and κ/U². So the velocity's step with a
-# variable viscosity is the smaller of those for the bounds of its model.
+# variable viscosity is the smaller of those for the bounds of its model, and with a variable
+# density, whose viscous term has the coefficient ν/ρ, for the bounds of ν/ρ.
 function stable_dt(d::MAC2, pb::Problem, ts::TimeScheme)
     U, (νlo, νhi) = velocity_scale(pb), viscosity_bounds(pb)
+    if has_variable_density(pb)
+        ρlo, ρhi = density_bounds(pb)
+        νlo, νhi = νlo / ρhi, νhi / ρlo
+    end
     g = grid(d, pb)
     dt = stable_dt(g, Params(U / νhi, U, νhi), ts, d.scheme)
     νlo == νhi || (dt = min(dt, stable_dt(g, Params(U / νlo, U, νlo), ts, d.scheme)))

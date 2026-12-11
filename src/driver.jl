@@ -10,12 +10,13 @@ function simulate(pb::Problem, d::Discretization, ts::TimeScheme = AB2();
     check_boundary_conditions(d, pb)
     check_scalars(d, pb)
     check_viscosity(d, pb)
+    check_density(d, pb)
     st = initial_state(d, pb)
     all(map(===, velocity(st), velocity(st))) ||
         error("velocity(state) must return the state's own arrays (or views of them), not copies: ",
               "the time schemes update them in place")
     ws = workspace(d, pb, ts)
-    tw = TimeWorkspace(velocity(st), scalar_fields(st))
+    tw = TimeWorkspace(velocity(st), scalar_fields(st), has_variable_density(pb) ? pressure(st) : nothing)
     dt_ = time_step(d, pb, ts, dt)
     if tend !== nothing                  # end exactly at tend: shrink dt to a whole number of steps
         isfinite(tend) && tend > 0 || throw(ArgumentError("tend must be positive and finite; got $tend"))
@@ -43,6 +44,7 @@ function time_step(d, pb, ts, dt)
         error("the default time step of $(nameof(typeof(ts))) on $(nameof(typeof(d))) is $dt_ for this problem ",
               "(velocity scale $(velocity_scale(pb)), ",
               has_variable_viscosity(pb) ? "viscosity between $(join(viscosity_bounds(pb), " and "))" : "viscosity $(viscosity(pb))",
+              has_variable_density(pb) ? ", density between $(join(density_bounds(pb), " and "))" : "",
               has_scalars(pb) ? ", scalar diffusivities $(diffusivities(pb))" : "", "); pass dt explicitly")
     return dt_
 end
