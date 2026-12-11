@@ -40,6 +40,30 @@ the release notes.
   closer than their own 512 × 512 one; the power-law vortex centres are within 0.0065 of
   Neofytou's and 0.0039 of Li et al.'s. The CI check runs both Bingham cases on 32 × 32 cells and
   the power laws at Re = 100 on 32 × 32 and 64 × 64.
+- Variable density (roadmap step 9): `WithDensity(pb, model)` gives any problem a density that
+  varies in space and time, the momentum equation becoming ∂u/∂t + u·∇u = (1/ρ)(−∇p +
+  ∇·[2ν S(u)]) + f, with ρ relative to the reference density by which p and ν are divided. The
+  models are `PrescribedDensity(f; bounds)`, f(x, y, t), and `ScalarDensity(f; bounds)`, f of the
+  transported scalars, so that the flow carries the density: with `ScalarDensity(c -> c.ρ)` and no
+  diffusivity, the scalar ρ obeys the mass balance ∂ρ/∂t + u·∇ρ = 0. MAC2 keeps its
+  constant-coefficient pressure solve, splitting the pressure term as Dodd & Ferrante (2014) do:
+  the predictor takes (1/ρ)∇p̂, p̂ extrapolated by the same (sub)step's increment in the previous
+  step, and the projection the rest. The pressure term's density is the mean of the (sub)step's
+  start and end ones, and the first projection of a run is repeated until it is the projection
+  with the coefficient 1/ρ. The viscous term is divided by ρ. Euler stays first order in time and
+  the other schemes are second order, RK3 included. Runs without a density are unchanged, bit for
+  bit. MAC4 and the DGSEM refuse a variable density (`supports_variable_density`, with
+  `update_density!`, `divide_by_density!`, `add_pressure_acceleration!` and `settle_pressure!`, in
+  the interface).
+- `manufactured_density(pb; density, a, transient)`: a manufactured solution with a variable
+  density for any problem with an exact solution, its force f/ρ + (1 − 1/ρ) Du/Dt keeping the
+  solution exact; by default ρ = 1 + a sin(2πx/Lx + 0.5 + ωt) cos(2πy/Ly + 0.9), with ω = 1 if
+  `transient`. Against it MAC2 converges at second order in velocity through every kind of side,
+  the density at rest, travelling, or carried by the flow as a scalar, and in pressure too except
+  in the corners where an inflow meets another side, as with a constant density. In time Euler is
+  first order and AB2 second, and RK3 and RK3CN fall toward second order. `studies/density_mms.jl`
+  runs the study. `manufactured_viscosity` now refuses a problem with a density: with both,
+  `manufactured_density` takes `manufactured_viscosity`'s problem.
 
 ### Fixed
 
