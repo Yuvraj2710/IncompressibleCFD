@@ -24,11 +24,13 @@ Ra = 10⁸), the onset of Rayleigh–Bénard convection and a box heated from be
 with the rate of strain (power-law, Bingham and Carreau fluids, or a model of one's own), verified
 against manufactured solutions with a prescribed and a shear-thinning viscosity through every kind
 of side, and validated on Bingham plastics (Syrakos, Georgiou & Alexandrou 2013, 2014) and
-power-law fluids (Neofytou 2005; Li et al. 2014) in the lid-driven cavity. Problems, spatial
-discretizations and time schemes are separate modules behind a small interface, so a new
-discretization (a DGSEM, say) plugs into the existing time schemes and verification
-([Architecture](#architecture)). [ROADMAP.md](ROADMAP.md) sets out what comes next, step by step:
-variable density, stretched grids, k-ε and other turbulence models, multiphase flow, each with its
+power-law fluids (Neofytou 2005; Li et al. 2014) in the lid-driven cavity. The **density** can
+vary too, prescribed or carried by the flow, with a pressure equation that keeps its constant
+coefficient (Dodd & Ferrante 2014), verified at second order in space through every kind of side
+and in time. Problems, spatial discretizations and time schemes are separate modules behind a
+small interface, so a new discretization (a DGSEM, say) plugs into the existing time schemes and
+verification ([Architecture](#architecture)). [ROADMAP.md](ROADMAP.md) sets out what comes next,
+step by step: stretched grids, k-ε and other turbulence models, multiphase flow, each with its
 validation cases.
 
 The scheme is a **projection (fractional-step) method** on a **staggered MAC grid**:

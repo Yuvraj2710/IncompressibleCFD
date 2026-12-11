@@ -166,11 +166,34 @@ merge, and each phase is released as a new minor version once all its steps have
       Re = 500 (order 0.9 in ψ).
   - **Other discretizations.** MAC4 and the DGSEM refuse a variable viscosity
     (`supports_variable_viscosity`).
+- Step 9, variable density: `WithDensity(pb, model)` gives any problem a density that varies in
+  space and time, prescribed (`PrescribedDensity`) or a function of the transported scalars
+  (`ScalarDensity`), so that the flow carries it; the momentum equation becomes
+  ∂u/∂t + u·∇u = (1/ρ)(−∇p + ∇·[2ν S(u)]) + f.
+  - **How MAC2 applies it.** The density lives at the cell centres, and a face takes the mean of
+    the two cells either side. The viscous term is divided by the density at its own time and
+    takes the variable viscosity's path even with a constant ν. The pressure term (1/ρ)∇p is split
+    as Dodd & Ferrante (2014) do, so that the pressure equation keeps its constant coefficient and
+    its fast solves: the predictor takes (1/ρ)∇p̂, p̂ extrapolated in time, and the projection the
+    rest. The pressure term's density is the mean of the (sub)step's start and end densities, and
+    the run's first projection is repeated until it is the projection with the coefficient 1/ρ
+    (see the notes below). Euler stays first order in time and the other schemes are second order,
+    RK3 losing its third. Runs without a density repeat the earlier arithmetic bit for bit.
+  - **Verification.** `manufactured_density` keeps any exact solution exact in a fluid of variable
+    density. With a density varying threefold, at rest or travelling across the domain, MAC2
+    converges at second order in velocity through every kind of side (orders 1.91 to 2.00 from
+    N = 64 to 128). The pressure does too (1.94 to 2.01), except in the corners where an inflow
+    meets another side, where it is first order as with a constant density. With the density
+    carried by the flow as a scalar without diffusion, the velocity, pressure and density converge
+    at second order (2.00, 2.00 and 1.94). In time Euler is first order (1.06) and AB2 second
+    (2.00), and RK3 and RK3-CN fall toward second order (2.05 and 2.52 on the smallest steps). A
+    uniform density repeats the constant density's flow at ν/ρ, a fluid stratified in height stays
+    at rest under gravity, and a simple shear is exact whatever the density.
+  - **Other discretizations.** MAC4 and the DGSEM refuse a variable density
+    (`supports_variable_density`).
 
 ## Phase 3: variable properties, stretched grids
 
-9. **Variable density.** Projection with a constant-coefficient pressure equation (Dodd & Ferrante
-   2014). *Verify:* manufactured solution with a prescribed ρ(x, y).
 10. **Stretched grids.** Tensor-product stretching in MAC2 through the dense branch of the solver
     layer. *Verify:* manufactured solutions keep second order.
 
@@ -295,6 +318,29 @@ inflow on the south or north side used to leave stale; `apply_bc!` now sets them
 viscosity can reuse the stress and RK3CN's split: Smagorinsky's (step 23) is a model of γ̇ as
 models are now, while k-ε's (step 11) and WALE's need a model to see the transported scalars or the
 whole velocity gradient.
+
+**Variable density** (step 9). Dodd & Ferrante's split writes (1/ρ)∇p = (1/ρ0)∇p +
+(1/ρ − 1/ρ0)∇p̂ and drops (1/ρ − 1/ρ0)∇(p − p̂), so p − p̂ sets the order. MAC2 extrapolates each
+(sub)step's pressure by the increment the same (sub)step had in the previous step (p̂ = 2pⁿ − pⁿ⁻¹
+for Euler and AB2), which leaves O(dt³) per (sub)step: second order, so RK3 loses its third. With
+p̂ = pⁿ, AB2, RK3 and RK3-CN were first order (1.03 to 1.05 on the manufactured solution). Mode by
+mode the extrapolation's error follows ε' = c(2ε − ε_old), with c between 0 and 1 − ρ0/ρmax, and
+decays as √c < 1: stable because ρ0 is at most the least density. The quadratic extrapolation
+3pⁿ − 3pⁿ⁻¹ + pⁿ⁻² would be stable only for ρmax/ρ0 < 2. The pressure term's density is the mean
+of the densities at the (sub)step's start and end, the density halfway through it. Dodd & Ferrante
+take the end one, which with a density changing in time left AB2, RK3 and RK3-CN first order
+(1.05, 1.06 and 1.05). The run's first projection has no earlier pressure to extrapolate, so
+p − p̂ is the whole pressure there: `settle_pressure!` repeats it, the velocity taking the last
+increment over ρ rather than ρ0, until the increments vanish. Without it AB2, RK3 and RK3-CN were
+first order (1.04 to 1.06). Each repetition shrinks the error by at least 1 − ρ0/ρmax: 47 to 51
+repetitions reach 10⁻¹¹ with a threefold density, but the 1000:1 of Phase 5 would take some
+25 000. There a conjugate gradient preconditioned by the constant-coefficient solve, taking of the
+order of √(ρmax/ρ0) times fewer, should replace the repetitions. RK3-CN takes 1.2 νmax/ρmin
+implicitly. A density that the flow does not carry conserves no mass unless the flow runs along
+its contours, so a prescribed one suits manufactured solutions and flows such as a stratified
+fluid at rest. RK3-CN's first step disturbs a fluid at rest under gravity (by 3 × 10⁻⁵ on
+12 × 16 cells with dt = 0.01 and ν = 0.01), with a constant density as with a variable one: its
+implicit viscous solve sees the weight before the projection, whose pressure starts from zero.
 
 **Bit-identical cavity results.** Write a generalized kernel as (f_e − f_w + r f_n − r f_s)/Δx with
 r = Δx/Δy, multiplying term by term and keeping the left-to-right order; with r = 1.0 it repeats
