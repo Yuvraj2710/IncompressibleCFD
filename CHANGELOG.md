@@ -13,6 +13,33 @@ the release notes.
 
 ## [Unreleased]
 
+### Added
+
+- Variable viscosity (roadmap step 8): `WithViscosity(pb, model)` gives any problem a viscosity that
+  varies with position, time and the strain rate γ̇ = √(2 S:S), the viscous term becoming
+  ∇·[2ν S(u)]. The models are `PrescribedViscosity(f; bounds)`, `PowerLaw(; consistency, index,
+  bounds)`, `Bingham(; viscosity, yield_stress, regularization)` (Papanastasiou's regularization)
+  and `Carreau(; zero_shear, infinite_shear, time, index)`; a `ViscosityModel` of one's own is
+  called as `model(x, y, t, γ̇)` and gives its bounds with `viscosity_bounds`. MAC2 takes the normal
+  stresses at the cell centres and the shear stress at the nodes, each with the model's viscosity
+  there (`supports_variable_viscosity` and `stress_divergence!` in the interface). Euler, AB2 and
+  RK3 take the stress explicitly, with a default step from the model's bounds; RK3CN takes 1.2
+  times the largest viscosity implicitly by the same fast solves and the rest explicitly, in a
+  predictor–corrector. Runs without a model are unchanged, bit for bit. MAC4 and the DGSEM refuse a
+  variable viscosity.
+- `manufactured_viscosity(pb; viscosity, a)`: a manufactured solution with a variable viscosity for
+  any problem with an exact solution, by default ν(1 + a sin(2πx/Lx + 0.3) cos(2πy/Ly + 0.7)).
+  Against it MAC2 converges at second order in velocity through every kind of side, with a
+  prescribed viscosity and with a Carreau fluid, and in pressure too except in the corners where an
+  inflow meets another side, as with a constant viscosity; the time schemes keep their orders.
+  `studies/viscosity_mms.jl` runs the study.
+
+### Fixed
+
+- V's ghost values beyond a closed west or east side in the south and north rows are set again
+  after an inflow on the south or north side, which used to leave them stale. Nothing read them
+  before the variable viscosity's corner shear rates.
+
 ## [0.4.0] - 2026-12-10
 
 Scalars and heat transfer (roadmap phase 2, steps 6 and 7): transported scalars, verified at
