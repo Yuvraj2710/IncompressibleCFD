@@ -33,6 +33,13 @@ the release notes.
   prescribed viscosity and with a Carreau fluid, and in pressure too except in the corners where an
   inflow meets another side, as with a constant viscosity; the time schemes keep their orders.
   `studies/viscosity_mms.jl` runs the study.
+- `examples/non_newtonian_cavity/`: Bingham plastics in the lid-driven cavity against Syrakos,
+  Georgiou & Alexandrou, in creeping flow at Bn = 2 (2013) and at Re = 1000, Bn = 10 (2014), and
+  power-law fluids at Re = 100 and 500 against Neofytou (2005) and Li et al. (2014). At Re = 1000
+  the centreline on 256 × 256 cells is within 6.4e-4 of Syrakos et al.'s 2048 × 2048 solution,
+  closer than their own 512 × 512 one; the power-law vortex centres are within 0.0065 of
+  Neofytou's and 0.0039 of Li et al.'s. The CI check runs both Bingham cases on 32 × 32 cells and
+  the power laws at Re = 100 on 32 × 32 and 64 × 64.
 
 ### Fixed
 

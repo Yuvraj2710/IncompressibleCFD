@@ -136,14 +136,39 @@ merge, and each phase is released as a new minor version once all its steps have
       the opposite sign to the published reference's, as it has in the preprint of Gresho &
       Sutton's own contribution.
   - **Other discretizations.** MAC4 and the DGSEM refuse buoyancy, as they refuse scalars.
+- Step 8, variable viscosity: `WithViscosity(pb, model)` gives any problem a viscosity that varies
+  with position, time and the rate of strain, from `PrescribedViscosity`, `PowerLaw`, `Bingham`
+  (Papanastasiou's regularization), `Carreau` or a `ViscosityModel` of one's own; the viscous term
+  becomes ∇·[2ν S(u)].
+  - **How MAC2 applies it.** The normal stresses at the cell centres and the shear stress at the
+    nodes, each with the model's viscosity there. Euler, AB2 and RK3 take the stress explicitly,
+    with a default step from the model's bounds. RK3-CN takes 1.2 times the largest viscosity
+    implicitly, by the same fast solves as a constant one, and the rest explicitly in a
+    predictor–corrector (see the notes below). Runs without a model repeat the earlier arithmetic
+    bit for bit.
+  - **Verification.** `manufactured_viscosity` keeps any exact solution exact in a fluid of
+    variable viscosity. With a prescribed ν(x, y) varying by ±50% and with a Carreau fluid whose
+    viscosity varies tenfold, MAC2 converges at second order in velocity through every kind of
+    side (orders 1.91 to 2.03 from N = 64 to 128; 3.23 for the periodic Taylor–Green vortex in the
+    Carreau fluid). The pressure converges at second order too, except in the corners where an
+    inflow meets another side, where it is first order as with a constant viscosity. The time
+    schemes keep their orders (Euler 1.05, AB2 2.00, RK3 3.04, RK3-CN 2.02).
+  - **Validation.** [examples/non_newtonian_cavity/](examples/non_newtonian_cavity/):
+    - Bingham plastics against Syrakos, Georgiou & Alexandrou. In creeping flow at Bn = 2 (2013),
+      our centreline is within 9.7 × 10⁻⁴ of theirs on 256², and the two extrapolations within
+      4.6 × 10⁻⁴. At Re = 1000, Bn = 10 (2014), it is within 6.4 × 10⁻⁴ of their 2048² solution on
+      256², closer than their own 512² solution, and the mean |u| and |v| are within 0.16% and
+      0.31% of theirs.
+    - Power-law fluids at Re = 100 and 500, n = 0.5 to 1.5, against Neofytou (2005) and Li et al.
+      (2014). On 256² the vortex centres are within 0.0065 of Neofytou's and 0.0039 of Li et al.'s,
+      about as far as those two lie apart, and ψ is 1.2% to 2.2% stronger than Li et al.'s, the
+      Newtonian case included. The most shear-thinning fluid, n = 0.5, converges slowly at
+      Re = 500 (order 0.9 in ψ).
+  - **Other discretizations.** MAC4 and the DGSEM refuse a variable viscosity
+    (`supports_variable_viscosity`).
 
 ## Phase 3: variable properties, stretched grids
 
-8. **Variable viscosity.** The stress term ∇·[2ν(x, t) S(u)], with a constant part implicit (so the
-   fast solvers are unchanged, and large enough that the explicit remainder stays stable) and the
-   variable part explicit. *Verify:* manufactured solution with a prescribed ν(x, y).
-   *Validate:* power-law and Bingham fluids in the lid-driven cavity (e.g. Syrakos, Georgiou &
-   Alexandrou 2013).
 9. **Variable density.** Projection with a constant-coefficient pressure equation (Dodd & Ferrante
    2014). *Verify:* manufactured solution with a prescribed ρ(x, y).
 10. **Stretched grids.** Tensor-product stretching in MAC2 through the dense branch of the solver
@@ -255,6 +280,21 @@ included. In free-fall units 0.35 does in a square cavity, but not in a tall one
 cavity diverge at t ≈ 10. Oscillatory instabilities need fine grids: at Ra = 3.4 × 10⁵ the 8:1
 cavity is steady on 32 × 256 cells, its oscillation dies away on 64 × 512, and only on 128 × 1024
 does it grow into the periodic flow of the references.
+
+**Variable viscosity** (step 8). RK3CN takes ν₀∇²u implicitly and the rest of the stress,
+∇·[2νS(u)] − ν₀∇²u, explicitly, in a predictor–corrector at each substep's end. That is stable
+only if ν₀ is at least the largest ν, not half of it, as it would be for a solenoidal velocity:
+within a substep the velocity is not solenoidal, and on a gradient the stress is 2ν∇²u. With
+ν₀ = 0.6 max ν the linearized step grew tenfold per step at large steps; MAC2 takes 1.2 × the
+largest ν at the substep's start, leaving ν room to grow within it. Where ν is far below ν₀ the
+explicit remainder decays only by about 1 − 4ν/ν₀ per substep, so a steady run of a fluid whose
+viscosity spans a large range (a Bingham plastic with a large Bn·m, a shear-thinning power law
+with a high cap) takes longer to settle, not a smaller step. The shear rate at the domain's
+corners reads V's ghosts beyond the west and east sides in the south and north rows, which an
+inflow on the south or north side used to leave stale; `apply_bc!` now sets them again. An eddy
+viscosity can reuse the stress and RK3CN's split: Smagorinsky's (step 23) is a model of γ̇ as
+models are now, while k-ε's (step 11) and WALE's need a model to see the transported scalars or the
+whole velocity gradient.
 
 **Bit-identical cavity results.** Write a generalized kernel as (f_e − f_w + r f_n − r f_s)/Δx with
 r = Δx/Δy, multiplying term by term and keeping the left-to-right order; with r = 1.0 it repeats
