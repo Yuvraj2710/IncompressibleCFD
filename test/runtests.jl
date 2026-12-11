@@ -35,6 +35,7 @@ allocs(f::F, args::Vararg{Any,N}) where {F,N} = (f(args...); @allocated f(args..
     include("test_scalars.jl")
     include("test_buoyancy.jl")
     include("test_viscosity.jl")
+    include("test_density.jl")
     include("test_mac4.jl")
     include("test_dgsem.jl")
     @test !isempty(example_cases())
