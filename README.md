@@ -20,11 +20,16 @@ against manufactured solutions through every kind of side. A scalar can drive th
 convection in a square cavity heated from the side (de Vahl Davis 1983; Le Quéré 1991, up to
 Ra = 10⁸), the onset of Rayleigh–Bénard convection and a box heated from below (Ouertatani et al.
 2008), mixed convection in a lid-driven cavity (Iwatsu, Hyun & Kuwahara 1993) and the oscillating
-8:1 tall cavity (Christon, Gresho & Sutton 2002). Problems, spatial discretizations and
-time schemes are separate modules behind a small interface, so a new discretization (a DGSEM, say)
-plugs into the existing time schemes and verification ([Architecture](#architecture)).
-[ROADMAP.md](ROADMAP.md) sets out what comes next, step by step: variable properties, k-ε and
-other turbulence models, multiphase flow, each with its validation cases.
+8:1 tall cavity (Christon, Gresho & Sutton 2002). The **viscosity** can vary in space and time and
+with the rate of strain (power-law, Bingham and Carreau fluids, or a model of one's own), verified
+against manufactured solutions with a prescribed and a shear-thinning viscosity through every kind
+of side, and validated on Bingham plastics (Syrakos, Georgiou & Alexandrou 2013, 2014) and
+power-law fluids (Neofytou 2005; Li et al. 2014) in the lid-driven cavity. Problems, spatial
+discretizations and time schemes are separate modules behind a small interface, so a new
+discretization (a DGSEM, say) plugs into the existing time schemes and verification
+([Architecture](#architecture)). [ROADMAP.md](ROADMAP.md) sets out what comes next, step by step:
+variable density, stretched grids, k-ε and other turbulence models, multiphase flow, each with its
+validation cases.
 
 The scheme is a **projection (fractional-step) method** on a **staggered MAC grid**:
 
@@ -193,6 +198,7 @@ of its own under [examples/](examples/):
 | [Rayleigh–Bénard convection](examples/rayleigh_benard/) | the onset of convection between rigid plates; the steady roll in a square box heated from below at Ra = 10⁴, 10⁵ and 10⁶ | linear theory (Chandrasekhar 1961); Ouertatani et al. (2008) | the critical Ra converges at second order and extrapolates to 1707.760, against 1707.762; in the box, extrapolated from N = 64 to 256, the Nusselt numbers within 0.07% of Ouertatani et al.'s and the velocity maxima within 0.33% |
 | [Mixed convection](examples/mixed_convection/) | the lid-driven cavity with a hot lid over a cold floor at Re = 100, 400 and 1000 and Gr = 10², 10⁴ and 10⁶: the lid's mean Nusselt number | Iwatsu, Hyun & Kuwahara (1993); Sharif (2007); Abu-Nada & Chamkha (2010) | extrapolated from N = 32 to 128, within 1.2% of Sharif's in five of his six cases (1.7% below in the sixth) and within 2.4% of Abu-Nada & Chamkha's; at Gr ≤ 10⁴ Iwatsu et al.'s lie 3% to 8% below the other two studies and this code |
 | [Tall cavity](examples/tall_cavity/) | the 8:1 cavity heated from the side at Ra = 3.4 × 10⁵, which oscillates: the means, amplitudes and period of the workshop's time histories | Christon, Gresho & Sutton (2002); Xin & Le Quéré (2002) | steady on 32 × 256 cells and damped on 64 × 512; on 128 × 1024 periodic, with a period of 3.4180 against 3.4115, the means of θ₁ and Nu within 0.14% of Xin & Le Quéré's and the amplitudes 14% to 16% smaller, in their proportions to 1.4% |
+| [Non-Newtonian cavity](examples/non_newtonian_cavity/) | Bingham plastics in creeping flow (Bn = 2) and at Re = 1000 (Bn = 10): centreline profiles; power-law fluids at Re = 100 and 500 (n = 0.5 to 1.5): the primary vortex | Syrakos, Georgiou & Alexandrou (2013, 2014); Neofytou (2005); Li et al. (2014) | at Re = 1000 on 256², the centreline within 6.4e-4 of Syrakos et al.'s 2048² solution, closer than their own 512² one; in creeping flow within 9.7e-4 of theirs on 256²; the power-law vortex centres within 0.0065 of Neofytou's and 0.0039 of Li et al.'s, about as far as those two lie apart |
 
 The full studies run from the `examples` environment:
 
@@ -205,6 +211,7 @@ julia --project=examples examples/differentially_heated_cavity/benchmark.jl   # 
 julia --project=examples examples/rayleigh_benard/onset.jl                    # about 15 minutes
 julia --project=examples examples/mixed_convection/iwatsu.jl                  # about half an hour
 julia --project=examples examples/tall_cavity/christon.jl                     # 64 × 512 cells (about an hour)
+julia --project=examples examples/non_newtonian_cavity/syrakos_re1000.jl      # a Bingham plastic at Re = 1000 (about 4 minutes)
 ```
 
 [ROADMAP.md](ROADMAP.md) lists the examples to come. A new example is a folder with a `README.md`
@@ -728,6 +735,7 @@ convergence-order gate for MAC2 and an accuracy check for MAC4; for the flows wi
 their orders of convergence and three exact properties (steady Couette flow, the periodic Poiseuille
 profile's offset, the free-slip vortex as a quarter of the periodic one); for the flows driven by
 buoyancy, coarse versions of their studies (16 or 32 cells across, or 16 × 128 for the tall cavity's
-start). CI runs it on Julia LTS and stable across Linux and macOS, and one job uploads the coverage
-of `src/` to Codecov, whose project and patch checks ([codecov.yml](codecov.yml)) report on pull
-requests.
+start); for the non-Newtonian cavity, Bingham plastics against Syrakos et al. and power-law fluids
+against Li et al. and Neofytou on 32 × 32 and 64 × 64 cells. CI runs it on Julia LTS and stable
+across Linux and macOS, and one job uploads the coverage of `src/` to Codecov, whose project and
+patch checks ([codecov.yml](codecov.yml)) report on pull requests.
