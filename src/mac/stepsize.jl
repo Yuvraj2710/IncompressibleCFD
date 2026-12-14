@@ -4,9 +4,17 @@
 # h_c for convection, |u|/Δx + |v|/Δy <= U(1/Δx + 1/Δy) = 2U/h_c, and h_ν for diffusion, the
 # five-point Laplacian's spectral radius being 4(1/Δx² + 1/Δy²) = 8/h_ν². Square cells take the
 # first branch, which repeats the square-grid arithmetic exactly (the general formula can differ
-# from it in the last bit).
-hconv(g::Grid) = g.dx == g.dy ? g.dx : 2 / (1 / g.dx + 1 / g.dy)
-hvisc2(g::Grid) = g.dx == g.dy ? g.dx^2 : 2 / (1 / g.dx^2 + 1 / g.dy^2)           # h_ν²
+# from it in the last bit). On a stretched grid Δx and Δy are the narrowest cells' widths, which
+# bound both, since a stretched Laplacian's rows have no larger weights than a uniform one's of
+# those cells (Gershgorin).
+function hconv(g::Grid)
+    dx, dy = min_width(g.xaxis), min_width(g.yaxis)
+    return dx == dy ? dx : 2 / (1 / dx + 1 / dy)
+end
+function hvisc2(g::Grid)                                                            # h_ν²
+    dx, dy = min_width(g.xaxis), min_width(g.yaxis)
+    return dx == dy ? dx^2 : 2 / (1 / dx^2 + 1 / dy^2)
+end
 
 # Conservative dt estimates. The AB2 limits are my estimate, so tune them if it blows up.
 # Measured at Re = 1000 with van Leer they sit at least 48x (N = 32) to 6x (N = 128) below the

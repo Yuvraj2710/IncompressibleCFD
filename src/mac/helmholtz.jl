@@ -20,12 +20,12 @@ end
 
 function Helmholtz(g::Grid, bcs)
     check_ends(g, bcs)
-    Nx, Ny, dx, dy = g.Nx, g.Ny, g.dx, g.dy
+    Nx, Ny, ax, ay = g.Nx, g.Ny, g.xaxis, g.yaxis
     (; west, east, south, north) = g.ends
-    u_x = FFTLine(Nx, dx, :face, normal_end(west), normal_end(east))
-    u_y = FFTLine(Ny, dy, :cell, tangential_end(bcs.south), tangential_end(bcs.north))
-    v_x = FFTLine(Nx, dx, :cell, tangential_end(bcs.west), tangential_end(bcs.east))
-    v_y = FFTLine(Ny, dy, :face, normal_end(south), normal_end(north))
+    u_x = solver_line(ax, Nx, :face, normal_end(west), normal_end(east))
+    u_y = solver_line(ay, Ny, :cell, tangential_end(bcs.south), tangential_end(bcs.north))
+    v_x = solver_line(ax, Nx, :cell, tangential_end(bcs.west), tangential_end(bcs.east))
+    v_y = solver_line(ay, Ny, :face, normal_end(south), normal_end(north))
     u_xr, v_yr = u_unknowns(g), v_unknowns(g)
     return Helmholtz(FastDiag(u_x, u_y), FastDiag(v_x, v_y), zeros(length(u_xr), Ny), zeros(Nx, length(v_yr)),
                      u_xr, 2:Ny+1, 2:Nx+1, v_yr)
@@ -65,30 +65,33 @@ function extract_and_solve_v!(V, hz, g, c, bcs, t)
 end
 
 # U's sources: a ghost below a south (above a north) side of tangential velocity u_b holds
-# 2 u_b - u, which adds c 2 u_b / Δy² to the row of unknowns next to it; an inflow's normal velocity
-# u_b on the west (east) faces adds c u_b / Δx² to the column next to them.
+# 2 u_b - u, which adds c 2 u_b / (w gap) to the row of unknowns next to it, w being the width of
+# their cells and gap the distance to the ghost's centre (Δy² on a uniform grid); an inflow's normal
+# velocity u_b on the west (east) faces adds c u_b / (w gap) to the column next to them, w being the
+# width of the cell between and gap that of the column's control volumes (Δx²).
 function add_wall_source_u!(ru, hz, g, c, bcs, t)
     nx, ny = size(ru)
+    ax, ay, Nx, Ny = g.xaxis, g.yaxis, g.Nx, g.Ny
     if tangential_end(bcs.south) == :dirichlet
         for ii in 1:nx
-            x = (hz.u_xr[ii] - 1) * g.dx
-            ru[ii, 1] += c * 2 * u_wall_velocity(bcs.south, x, t) / g.dy^2
+            x = face_at(ax, hz.u_xr[ii])
+            ru[ii, 1] += c * 2 * u_wall_velocity(bcs.south, x, t) / (width(ay, 2) * gap(ay, 1))
         end
     end
     if tangential_end(bcs.north) == :dirichlet
         for ii in 1:nx
-            x = (hz.u_xr[ii] - 1) * g.dx
-            ru[ii, ny] += c * 2 * u_wall_velocity(bcs.north, x, t) / g.dy^2
+            x = face_at(ax, hz.u_xr[ii])
+            ru[ii, ny] += c * 2 * u_wall_velocity(bcs.north, x, t) / (width(ay, Ny + 1) * gap(ay, Ny + 1))
         end
     end
     if bcs.west isa Inflow
         for jj in 1:ny
-            ru[1, jj] += c * bcs.west.velocity((hz.u_yr[jj] - 1.5) * g.dy, t)[1] / g.dx^2
+            ru[1, jj] += c * bcs.west.velocity(cell_at(ay, hz.u_yr[jj]), t)[1] / (width(ax, 2) * gap(ax, 2))
         end
     end
     if bcs.east isa Inflow
         for jj in 1:ny
-            ru[nx, jj] += c * bcs.east.velocity((hz.u_yr[jj] - 1.5) * g.dy, t)[1] / g.dx^2
+            ru[nx, jj] += c * bcs.east.velocity(cell_at(ay, hz.u_yr[jj]), t)[1] / (width(ax, Nx + 1) * gap(ax, Nx))
         end
     end
 end
@@ -97,26 +100,27 @@ end
 # the south and north sides.
 function add_wall_source_v!(rv, hz, g, c, bcs, t)
     nx, ny = size(rv)
+    ax, ay, Nx, Ny = g.xaxis, g.yaxis, g.Nx, g.Ny
     if tangential_end(bcs.west) == :dirichlet
         for jj in 1:ny
-            y = (hz.v_yr[jj] - 1) * g.dy
-            rv[1, jj] += c * 2 * v_wall_velocity(bcs.west, y, t) / g.dx^2
+            y = face_at(ay, hz.v_yr[jj])
+            rv[1, jj] += c * 2 * v_wall_velocity(bcs.west, y, t) / (width(ax, 2) * gap(ax, 1))
         end
     end
     if tangential_end(bcs.east) == :dirichlet
         for jj in 1:ny
-            y = (hz.v_yr[jj] - 1) * g.dy
-            rv[nx, jj] += c * 2 * v_wall_velocity(bcs.east, y, t) / g.dx^2
+            y = face_at(ay, hz.v_yr[jj])
+            rv[nx, jj] += c * 2 * v_wall_velocity(bcs.east, y, t) / (width(ax, Nx + 1) * gap(ax, Nx + 1))
         end
     end
     if bcs.south isa Inflow
         for ii in 1:nx
-            rv[ii, 1] += c * bcs.south.velocity((hz.v_xr[ii] - 1.5) * g.dx, t)[2] / g.dy^2
+            rv[ii, 1] += c * bcs.south.velocity(cell_at(ax, hz.v_xr[ii]), t)[2] / (width(ay, 2) * gap(ay, 2))
         end
     end
     if bcs.north isa Inflow
         for ii in 1:nx
-            rv[ii, ny] += c * bcs.north.velocity((hz.v_xr[ii] - 1.5) * g.dx, t)[2] / g.dy^2
+            rv[ii, ny] += c * bcs.north.velocity(cell_at(ax, hz.v_xr[ii]), t)[2] / (width(ay, Ny + 1) * gap(ay, Ny))
         end
     end
 end

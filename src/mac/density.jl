@@ -75,23 +75,23 @@ end
 # U += c (1/ρ) dp/dx, V += c (1/ρ) dp/dy on the unknown faces, 1/ρ being iu and iv: the pressure
 # gradient of add_pressure_gradient! (pressure.jl), face by face over the density there.
 function add_pressure_gradient!(U, V, P, g::Grid, c, iu, iv)
-    Nx, Ny, dx, dy = g.Nx, g.Ny, g.dx, g.dy
+    Nx, Ny, ax, ay = g.Nx, g.Ny, g.xaxis, g.yaxis
     @inbounds for j in 2:Ny+1, i in 2:Nx
-        U[i, j] += c * iu[i, j] * (P[i, j-1] - P[i-1, j-1]) / dx
+        U[i, j] += c * iu[i, j] * (P[i, j-1] - P[i-1, j-1]) / gap(ax, i)
     end
     @inbounds for j in 2:Ny, i in 2:Nx+1
-        V[i, j] += c * iv[i, j] * (P[i-1, j] - P[i-1, j-1]) / dy
+        V[i, j] += c * iv[i, j] * (P[i-1, j] - P[i-1, j-1]) / gap(ay, j)
     end
     (; west, east, south, north) = g.ends
     @inbounds for j in 2:Ny+1
-        west isa Open && (U[1, j] += c * iu[1, j] * 2 * P[1, j-1] / dx)
-        east isa Open && (U[Nx+1, j] -= c * iu[Nx+1, j] * 2 * P[Nx, j-1] / dx)
-        east isa Wrapped && (U[Nx+1, j] += c * iu[Nx+1, j] * (P[1, j-1] - P[Nx, j-1]) / dx)
+        west isa Open && (U[1, j] += c * iu[1, j] * 2 * P[1, j-1] / gap(ax, 1))
+        east isa Open && (U[Nx+1, j] -= c * iu[Nx+1, j] * 2 * P[Nx, j-1] / gap(ax, Nx + 1))
+        east isa Wrapped && (U[Nx+1, j] += c * iu[Nx+1, j] * (P[1, j-1] - P[Nx, j-1]) / gap(ax, Nx + 1))
     end
     @inbounds for i in 2:Nx+1
-        south isa Open && (V[i, 1] += c * iv[i, 1] * 2 * P[i-1, 1] / dy)
-        north isa Open && (V[i, Ny+1] -= c * iv[i, Ny+1] * 2 * P[i-1, Ny] / dy)
-        north isa Wrapped && (V[i, Ny+1] += c * iv[i, Ny+1] * (P[i-1, 1] - P[i-1, Ny]) / dy)
+        south isa Open && (V[i, 1] += c * iv[i, 1] * 2 * P[i-1, 1] / gap(ay, 1))
+        north isa Open && (V[i, Ny+1] -= c * iv[i, Ny+1] * 2 * P[i-1, Ny] / gap(ay, Ny + 1))
+        north isa Wrapped && (V[i, Ny+1] += c * iv[i, Ny+1] * (P[i-1, 1] - P[i-1, Ny]) / gap(ay, Ny + 1))
     end
     return nothing
 end

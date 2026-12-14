@@ -82,7 +82,7 @@ end
 
 # V's ghosts beyond a closed west and east side in row j, as apply_west! and apply_east! set them.
 @inline function v_corners!(V, g::Grid, bcs, j, t)
-    y = (j - 1) * g.dy
+    y = face_at(g.yaxis, j)
     @inbounds g.ends.west isa Closed && (V[1, j] = tangential_ghost(bcs.west, V[2, j], y, t))
     @inbounds g.ends.east isa Closed && (V[g.Nx+2, j] = tangential_ghost(bcs.east, V[g.Nx+1, j], y, t))
     return nothing
@@ -106,7 +106,7 @@ end
 function apply_south!(U, V, g::Grid, bc::NoSlip, t)
     @inbounds V[:, 1] .= 0.0
     @inbounds for i in 1:g.Nx+1
-        U[i, 1] = 2 * bc.wall_velocity((i - 1) * g.dx, t) - U[i, 2]
+        U[i, 1] = 2 * bc.wall_velocity(face_at(g.xaxis, i), t) - U[i, 2]
     end
 end
 
@@ -119,11 +119,11 @@ end
 
 function apply_south!(U, V, g::Grid, bc::Inflow, t)
     @inbounds for i in 2:g.Nx+1
-        V[i, 1] = bc.velocity((i - 1.5) * g.dx, t)[2]
+        V[i, 1] = bc.velocity(cell_at(g.xaxis, i), t)[2]
     end
     @inbounds continue_row!(V, g, 1)
     @inbounds for i in 1:g.Nx+1
-        U[i, 1] = 2 * bc.velocity((i - 1) * g.dx, t)[1] - U[i, 2]
+        U[i, 1] = 2 * bc.velocity(face_at(g.xaxis, i), t)[1] - U[i, 2]
     end
 end
 
@@ -149,7 +149,7 @@ function apply_north!(U, V, g::Grid, bc::NoSlip, t)
     Ny = g.Ny
     @inbounds V[:, Ny+1] .= 0.0
     @inbounds for i in 1:g.Nx+1
-        U[i, Ny+2] = 2 * bc.wall_velocity((i - 1) * g.dx, t) - U[i, Ny+1]
+        U[i, Ny+2] = 2 * bc.wall_velocity(face_at(g.xaxis, i), t) - U[i, Ny+1]
     end
 end
 
@@ -164,11 +164,11 @@ end
 function apply_north!(U, V, g::Grid, bc::Inflow, t)
     Ny = g.Ny
     @inbounds for i in 2:g.Nx+1
-        V[i, Ny+1] = bc.velocity((i - 1.5) * g.dx, t)[2]
+        V[i, Ny+1] = bc.velocity(cell_at(g.xaxis, i), t)[2]
     end
     @inbounds continue_row!(V, g, Ny + 1)
     @inbounds for i in 1:g.Nx+1
-        U[i, Ny+2] = 2 * bc.velocity((i - 1) * g.dx, t)[1] - U[i, Ny+1]
+        U[i, Ny+2] = 2 * bc.velocity(face_at(g.xaxis, i), t)[1] - U[i, Ny+1]
     end
 end
 
@@ -190,7 +190,7 @@ end
 function apply_west!(U, V, g::Grid, bc::NoSlip, t)
     @inbounds U[1, :] .= 0.0
     @inbounds for j in 1:g.Ny+1
-        V[1, j] = 2 * bc.wall_velocity((j - 1) * g.dy, t) - V[2, j]
+        V[1, j] = 2 * bc.wall_velocity(face_at(g.yaxis, j), t) - V[2, j]
     end
 end
 
@@ -203,10 +203,10 @@ end
 
 function apply_west!(U, V, g::Grid, bc::Inflow, t)
     @inbounds for j in 2:g.Ny+1
-        U[1, j] = bc.velocity((j - 1.5) * g.dy, t)[1]
+        U[1, j] = bc.velocity(cell_at(g.yaxis, j), t)[1]
     end
     @inbounds for j in 1:g.Ny+1
-        V[1, j] = 2 * bc.velocity((j - 1) * g.dy, t)[2] - V[2, j]
+        V[1, j] = 2 * bc.velocity(face_at(g.yaxis, j), t)[2] - V[2, j]
     end
 end
 
@@ -232,7 +232,7 @@ function apply_east!(U, V, g::Grid, bc::NoSlip, t)
     Nx = g.Nx
     @inbounds U[Nx+1, :] .= 0.0
     @inbounds for j in 1:g.Ny+1
-        V[Nx+2, j] = 2 * bc.wall_velocity((j - 1) * g.dy, t) - V[Nx+1, j]
+        V[Nx+2, j] = 2 * bc.wall_velocity(face_at(g.yaxis, j), t) - V[Nx+1, j]
     end
 end
 
@@ -247,10 +247,10 @@ end
 function apply_east!(U, V, g::Grid, bc::Inflow, t)
     Nx = g.Nx
     @inbounds for j in 2:g.Ny+1
-        U[Nx+1, j] = bc.velocity((j - 1.5) * g.dy, t)[1]
+        U[Nx+1, j] = bc.velocity(cell_at(g.yaxis, j), t)[1]
     end
     @inbounds for j in 1:g.Ny+1
-        V[Nx+2, j] = 2 * bc.velocity((j - 1) * g.dy, t)[2] - V[Nx+1, j]
+        V[Nx+2, j] = 2 * bc.velocity(face_at(g.yaxis, j), t)[2] - V[Nx+1, j]
     end
 end
 

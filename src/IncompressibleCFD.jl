@@ -46,7 +46,7 @@ export Discretization, MAC2, MAC4, DGSEM
 export TimeScheme, Euler, AB2, RK3, RK3CN
 export ConvectionScheme, Central, Blend
 export Limiter, VanLeer, Koren, Minmod, Superbee, MC
-export Grid, Params, Fields
+export Grid, Params, Fields, Spacing, UniformSpacing, ClusteredSpacing, MappedSpacing, cell_centres, cell_faces
 export simulate, solve_cavity, mms_convergence, mms_temporal_order
 
 end
