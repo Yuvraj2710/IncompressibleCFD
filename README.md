@@ -47,6 +47,7 @@ The scheme is a **projection (fractional-step) method** on a **staggered MAC gri
 - a **fourth-order** discretization of the same grid (`MAC4`): fourth-order differences and interpolations inside, one-sided closures at the walls that need no pressure boundary condition, and the resulting non-symmetric pressure and viscous systems inverted exactly by **fast diagonalization** (both are separable, with nearly normal 1D factors)
 - runs to **steady state** (iterate until the residual of the velocity, and of every scalar, drops below `tol`) or as a **transient** to `tend` with a smooth lid ramp-up
 - **rectangular domains**: a problem is posed on `Lx × Ly`, and `MAC2(Nx, Ny)` covers it with `Nx × Ny` cells, which need not be square
+- **stretched grids** (MAC2): the cells along each direction uniform, clustered toward one side or both by a hyperbolic tangent (`ClusteredSpacing`), or laid out by a map of one's own (`MappedSpacing`); the direct solves take dense eigendecompositions along a stretched direction and keep the fast transforms along a uniform one
 
 ## Quick start
 
@@ -80,6 +81,35 @@ The problem sets the domain, `[0, Lx] × [0, Ly]` (the unit square by default), 
 discretization its resolution: `MAC2(Nx, Ny)` has `Nx × Ny` cells of `Lx/Nx` by `Ly/Ny`, and
 `MAC2(N)` is `MAC2(N, N)`. `solve_cavity` takes `Nx`, `Ny`, `Lx` and `Ly` as well. MAC4 and the
 DGSEM cover the unit square only and refuse other domains.
+
+MAC2's cells can be **stretched** along either direction, `MAC2(Nx, Ny; x = spacing, y = spacing)`,
+to resolve a thin layer with fewer cells:
+
+```julia
+c = ClusteredSpacing(1.5)                    # cells clustered toward both ends of a direction
+s = simulate(LidDrivenCavity(Re = 1000.0), MAC2(64; scheme = VanLeer(), x = c, y = c), RK3CN(); tol = 1e-6)
+cell_centres(s.state.grid).y                 # where the cells' centres lie along y
+w = simulate(StokesSecondProblem(Re = 100.0), MAC2(16, 64; y = ClusteredSpacing(2.0; toward = :south)), RK3CN(); tend = 1.0)
+```
+
+| Spacing | The faces of the N cells along a direction of length L |
+|---|---|
+| `UniformSpacing()` | at L(i − 1)/N, the default |
+| `ClusteredSpacing(β; toward = :both)` | clustered by a hyperbolic tangent of strength β toward both ends, or toward one side (`:west` or `:east` along x, `:south` or `:north` along y) |
+| `MappedSpacing(s)` | at L s((i − 1)/N), for a smooth map s increasing from s(0) = 0 to s(1) = 1 |
+
+On 64 cells `ClusteredSpacing(1.5)` makes the cells at the ends 0.31 times as wide as uniform
+cells and those in the middle 1.66 times, and `ClusteredSpacing(2.0; toward = :south)` makes them
+0.15 times as wide at the south and 2.07 times at the north. Second order needs a smooth map.
+Across periodic sides the cells at the two ends should match, as they do with `toward = :both`:
+where the widths jump, the TVD limiters clip ([Verification](#verification)). `cell_centres(grid)`
+and `cell_faces(grid)` give the positions along each direction, and the centreline profiles that
+`simulate` returns interpolate linearly where the middle of the domain is not a face. The default
+step follows the narrowest cells, and the solves along a stretched direction are dense, so
+clustering costs time as well as buying accuracy: in the cavity above, it makes the centreline
+errors against Botella & Peyret 2.7 and 3.6 times smaller (u and v), in 3.5 times as many steps
+([Verification](#verification)). With `psolver = :cg` the cells must be uniform, and MAC4 and the
+DGSEM have uniform cells only.
 
 The problem also sets one boundary condition per side, `south`, `east`, `north` and `west`, by
 default the cavity's walls. The data of a condition are functions of `(s, t)`, `s` being the
@@ -493,6 +523,73 @@ pressure balancing its weight from the first step; RK3-CN's implicit viscous ste
 rest at the first step, whose pressure starts from zero, as much as it does with a constant
 density. A simple shear is exact for any density, and a step allocates nothing.
 
+**Stretched grids (MAC2).** The exact and manufactured flows above run again on three kinds of
+stretched cells, and on uniform ones for comparison: clustered toward both ends of each direction
+(β = 1.5, from 0.31 to 1.66 times the uniform width on 64 cells), toward the west and the north
+(β = 2, from 0.15 to 2.07 times), and laid out by maps, along x a cubic (0.43 to 1.30 times) and
+along y a geometric progression (0.32 to 2.28 times), each cell e^(2/N) times as wide as the one
+below it. Across a periodic side the widths of the last two jump: 14-fold where the cells cluster
+toward the west and north, 7-fold along the geometric progression. The runs are those of the
+variable viscosity, with central convection, and MAC2 converges at second order in velocity
+through every kind of side (errors at N = 128, orders from N = 64):
+
+| Flow | Sides | uniform | both ends | order | west and north | order | maps | order |
+|---|---|---|---|---|---|---|---|---|
+| generic manufactured solution | walls | 1.94e-3 | 2.80e-3 | 2.00 | 1.07e-2 | 1.99 | 1.07e-2 | 2.01 |
+| the same on 2 × 1 (256 × 128) | walls | 3.06e-3 | 7.23e-3 | 2.00 | 8.46e-3 | 2.01 | 9.10e-3 | 2.09 |
+| Poiseuille (256 × 128) | inflow, outflow, walls | 5.97e-5 | 1.63e-5 | 1.99 | 2.53e-4 | 1.94 | 3.12e-4 | 1.93 |
+| Kovasznay (192 × 256) | inflow on every side | 3.98e-4 | 4.72e-4 | 1.99 | 1.60e-3 | 1.92 | 1.96e-3 | 1.91 |
+| Couette | walls, periodic across | 4.84e-6 | 2.78e-5 | 2.00 | 2.41e-5 | 2.00 | 1.96e-5 | 2.00 |
+| Taylor–Green | periodic | 9.99e-7 | 3.20e-4 | 2.00 | 7.02e-4 | 1.96 | 7.32e-4 | 1.84 |
+| Taylor–Green | free-slip walls | 2.50e-7 | 6.40e-5 | 1.99 | 1.29e-4 | 2.00 | 1.39e-4 | 1.96 |
+| Stokes' second problem | an oscillating wall, free-slip, periodic across | 4.66e-4 | 6.14e-5 | 2.00 | 1.95e-3 | 1.91 | 4.69e-5 | 2.00 |
+
+The periodic Taylor–Green vortex on the maps nears second order more slowly (1.28, 1.74 and 1.84
+from N = 16 on), its cells jumping sevenfold in width across the periodic sides along y. These
+smooth flows need no clustering, so the stretched cells are mostly less accurate than uniform ones,
+the Taylor–Green vortices most of all: uniform cells repeat their Fourier modes almost exactly.
+Where a flow has a layer the cells cluster toward, they gain. Poiseuille's flow between walls is
+3.7 times as accurate on cells clustered toward both ends, and Stokes' layer by the oscillating
+wall 7.6 times, and 9.9 times on the geometric progression, whose narrowest cells lie at that
+wall. The pressure converges at second order too (orders 1.88 to 2.06 from N = 64), except where
+an inflow meets another side, where it is first order as on uniform cells (Poiseuille 1.00 to
+1.11, Kovasznay 0.88 to 0.95).
+
+On the walls, a transported scalar under Dirichlet and Neumann sides converges at second order
+too (orders 2.00 to 2.09 from N = 64), diffused implicitly through the dense lines by RK3-CN or
+explicitly by RK3. So does the flow of a fluid with a variable viscosity or density: ν(x, y), the
+Carreau fluid, ρ(x, y, t), and the Carreau fluid with ρ(x, y, t) (velocity 1.99 to 2.09, pressure
+1.99 to 2.03). At a steady state the pressure converges at second order (1.98 to 2.07 from N = 32
+to 64). On cells clustered toward both ends the time schemes keep their orders (N = 16): Euler
+1.06, AB2 2.00, RK3 2.99, and RK3-CN 2.46 on the smallest steps (2.76 on the largest). The TVD
+limiters take their ratios of differences along the indices. Where the spacing is smooth they stay
+second order (van Leer and Koren, 1.95 to 2.37 from N = 64), but where the widths jump across a
+periodic side they clip there: the periodic Taylor–Green vortex's velocity converges at 1.52 to
+1.66, against 1.84 and 1.96 with central convection.
+
+Clustering pays where a flow has a thin layer. In Stokes' second problem the layer by the
+oscillating wall is √(2ν/ω) deep. On N × 2N cells clustered toward that wall (β = 2), the velocity
+is 13.6 to 14.9 times as accurate as on uniform cells at Re = 10, where the layer is 0.18 deep, and
+30 to 45 times at Re = 100 (0.056), where the uniform cells are still short of second order (1.93
+from N = 64). In the lid-driven cavity at Re = 1000, against Botella & Peyret (64 × 64 cells, van
+Leer, RK3-CN, cells clustered toward every wall):
+
+| Cells | u error | v error | default dt | steps to the steady state |
+|---|---|---|---|---|
+| uniform | 2.05e-2 | 2.85e-2 | 1.08e-2 | 9899 |
+| β = 1 | 8.28e-3 | 1.18e-2 | 6.11e-3 | 18478 |
+| β = 1.5 | 7.54e-3 | 8.00e-3 | 3.38e-3 | 34156 |
+| β = 2 | 1.08e-2 | 8.22e-3 | 1.69e-3 | 69685 |
+
+The default step follows the narrowest cells, so the steps grow with β. The tests also check the
+stretched kernels directly. Cells of equal width laid out by a map (`MappedSpacing(identity)`) run
+the stretched kernels and the dense lines and repeat the uniform runs to rounding, with scalars, a
+variable viscosity and density, an outflow and periodic sides. Central convection conserves
+kinetic energy to rounding between walls and across periodic sides. Under every combination of
+sides, the projection, the implicit viscous step and the scalars' implicit diffusion invert MAC2's
+operators to rounding. A simple shear stays exact with every scheme, a fluid stratified in height
+stays at rest under gravity, and a step allocates nothing.
+
 The studies behind these numbers run from the `studies` environment:
 
 ```bash
@@ -506,6 +603,7 @@ julia --project=studies studies/scalar_mms.jl         # transported scalars: ord
 julia --project=studies studies/buoyancy_mms.jl       # buoyancy: orders of coupled manufactured solutions in space (pressure too) and in time
 julia --project=studies studies/viscosity_mms.jl      # variable viscosity: orders in space through every kind of side (pressure too) and in time
 julia --project=studies studies/density_mms.jl        # variable density: orders in space through every kind of side (pressure too), carried by the flow, and in time
+julia --project=studies studies/stretched_mms.jl      # stretched grids: orders in space through every kind of side (pressure, a scalar, TVD limiters, variable viscosity and density too) and in time, a thin layer, the cavity at Re = 1000
 ```
 
 ## Performance
@@ -559,7 +657,7 @@ The code separates what is solved, how space is discretized, and how time advanc
 | Transported scalar | `Scalar`, its conditions `ScalarCondition` | `Dirichlet` and `Neumann`, or `Periodic` where the flow is, one per side; a `Buoyancy`, through which it pushes the flow; `WithScalars` adds scalars to any problem | [src/scalars.jl](src/scalars.jl) |
 | Viscosity model | `ViscosityModel` | `PrescribedViscosity`, `PowerLaw`, `Bingham`, `Carreau`; `WithViscosity` gives any problem one | [src/viscosity.jl](src/viscosity.jl) |
 | Density model | `DensityModel` | `PrescribedDensity`, `ScalarDensity`; `WithDensity` gives any problem one | [src/density.jl](src/density.jl) |
-| Spatial discretization | `Discretization` | `MAC2`: second-order staggered finite volumes, any rectangle; `MAC4`: fourth-order staggered finite differences, unit square | [src/mac/](src/mac/) |
+| Spatial discretization | `Discretization` | `MAC2`: second-order staggered finite volumes, any rectangle, uniform or stretched cells; `MAC4`: fourth-order staggered finite differences, unit square | [src/mac/](src/mac/) |
 | Time scheme | `TimeScheme` | `Euler`, `AB2`, `RK3`, `RK3CN` | [src/timestepping.jl](src/timestepping.jl) |
 
 `simulate(problem, discretization, timescheme; tol, maxit, dt, tend, callback)` runs any combination. The
@@ -594,8 +692,11 @@ close (`FFTLine`: Neumann, Dirichlet or periodic, on cell centres or on faces) o
 eigendecomposition (`DenseLine`, for any operator with real eigenvalues). MAC2's lines close as
 the sides' conditions say: its pressure is Neumann at a wall or an inflow, Dirichlet at an outflow
 and periodic across periodic sides, and each velocity component closes likewise. Between the
-cavity's walls these are the cosine (pressure) and sine (viscous) transforms. MAC4 runs on dense
-lines of its fourth-order operators.
+cavity's walls these are the cosine (pressure) and sine (viscous) transforms. Along a stretched
+direction MAC2's lines are dense: each second difference is symmetric once its rows are weighted
+by the widths of their control volumes, so `DenseLine(A, ω)` diagonalizes the symmetrized
+operator, whose eigenvalues are real by construction. MAC4 runs on dense lines of its
+fourth-order operators.
 
 Conventions a discretization must respect:
 
@@ -762,18 +863,18 @@ Useful references: Kopriva, *Implementing Spectral Methods for Partial Different
 | [src/driver.jl](src/driver.jl) | `simulate` (with its `callback`), `solve_cavity` |
 | [src/verification.jl](src/verification.jl) | `mms_convergence`, `mms_temporal_order` |
 | [src/mac/mac2.jl](src/mac/mac2.jl) | `MAC2`: the interface on the staggered grid, and the methods it shares with `MAC4` |
-| [src/mac/grid.jl](src/mac/grid.jl) | MAC grid on a rectangle (`Grid`) and how each side ends it (closed, open or wrapped around), `Params`, `Fields` (the state and its grid) |
+| [src/mac/grid.jl](src/mac/grid.jl) | MAC grid on a rectangle (`Grid`), its cells uniform or stretched along each direction (the spacings, and the axes that hold the faces, cell centres, widths and gaps), how each side ends it (closed, open or wrapped around), `Params`, `Fields` (the state and its grid) |
 | [src/mac/boundary.jl](src/mac/boundary.jl) | each side's condition on the grid: which faces are unknowns, where stencils find values beyond the arrays, and `apply_bc!` (known faces, ghost cells, periodic copies) |
 | [src/mac/convection.jl](src/mac/convection.jl) | convective fluxes (central / blend / TVD limiters) |
-| [src/mac/diffusion.jl](src/mac/diffusion.jl) | viscous Laplacian |
+| [src/mac/diffusion.jl](src/mac/diffusion.jl) | viscous Laplacian, on uniform and on stretched cells |
 | [src/mac/stress.jl](src/mac/stress.jl) | the viscous stress with a variable viscosity: strain rates and viscosities at the cells and nodes, ∇·[2ν S(u)] at the faces |
 | [src/mac/density.jl](src/mac/density.jl) | a variable density on the MAC grid: at the cells and faces, the viscous term over it, and the pressure term's gradient over it |
 | [src/mac/pressure.jl](src/mac/pressure.jl) | divergence, Poisson operator, CG, projection |
-| [src/mac/solvers.jl](src/mac/solvers.jl) | the solver layer: 1D line solvers (`FFTLine` for each pair of boundary conditions, `DenseLine`) and fast diagonalization (`FastDiag`) |
+| [src/mac/solvers.jl](src/mac/solvers.jl) | the solver layer: 1D line solvers (`FFTLine` for each pair of boundary conditions, `DenseLine`, symmetrized by weights on a stretched axis), the line of an axis of the grid (`solver_line`), and fast diagonalization (`FastDiag`) |
 | [src/mac/poisson_fft.jl](src/mac/poisson_fft.jl) | direct pressure solve on the solver layer, its lines closed as the sides say (the default) |
 | [src/mac/helmholtz.jl](src/mac/helmholtz.jl) | direct solve of the implicit viscous step on the solver layer, its lines closed as the sides say |
 | [src/mac/scalar_transport.jl](src/mac/scalar_transport.jl) | MAC2's transported scalars: ghost cells from each side's condition, convective fluxes, Laplacian, sources, implicit diffusion on the solver layer, buoyancy at the faces, `wall_gradient` |
-| [src/mac/stepsize.jl](src/mac/stepsize.jl) | default time steps on the MAC grid |
+| [src/mac/stepsize.jl](src/mac/stepsize.jl) | default time steps on the MAC grid, from its narrowest cells |
 | [src/mac/mac4.jl](src/mac/mac4.jl) | `MAC4`: fourth-order operators, wall closures, fast-diagonalization pressure and viscous solves |
 | [src/mac/stencils.jl](src/mac/stencils.jl) | Fornberg finite-difference weights, 1D operators with wall closures |
 | [src/dgsem/basis.jl](src/dgsem/basis.jl) | DGSEM: LGL nodes and weights, differentiation and interpolation |
@@ -832,7 +933,13 @@ balancing the equations with the density, the first projection settling to the o
 coefficient 1/ρ under ten combinations of sides, a uniform density repeating the constant
 density's flow at ν/ρ, a stratified fluid staying at rest, a simple shear exact for any density,
 steps that allocate nothing, second order through each kind of side with the density prescribed,
-travelling or carried by the flow, and the time schemes' orders), a callback seeing every step,
+travelling or carried by the flow, and the time schemes' orders), stretched grids (the spacings
+and what they refuse, the dense lines of a stretched axis agreeing with the fast ones on uniform
+cells and diagonalizing its second differences, MAC2's solvers inverting its operators under
+every combination of sides, a map of equal widths repeating the uniform runs, central convection
+conserving kinetic energy, a simple shear and a stratified fluid at rest left undisturbed, steps
+that allocate nothing, second order through each kind of side, and clustered cells resolving a
+thin layer), a callback seeing every step,
 MAC4 (stencil weights, exactness of its operators up to the walls, its direct solves and
 divergence-free projection, fourth-order convergence, temporal orders with time-dependent forcing
 and with a ramped lid), and the DGSEM skeleton's basis and plumbing, with its order checks waiting
