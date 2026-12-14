@@ -27,11 +27,12 @@ of side, and validated on Bingham plastics (Syrakos, Georgiou & Alexandrou 2013,
 power-law fluids (Neofytou 2005; Li et al. 2014) in the lid-driven cavity. The **density** can
 vary too, prescribed or carried by the flow, with a pressure equation that keeps its constant
 coefficient (Dodd & Ferrante 2014), verified at second order in space through every kind of side
-and in time. Problems, spatial discretizations and time schemes are separate modules behind a
-small interface, so a new discretization (a DGSEM, say) plugs into the existing time schemes and
-verification ([Architecture](#architecture)). [ROADMAP.md](ROADMAP.md) sets out what comes next,
-step by step: stretched grids, k-ε and other turbulence models, multiphase flow, each with its
-validation cases.
+and in time. The cells can be **stretched**, clustered toward the sides or laid out by a map of
+one's own, keeping second order against manufactured solutions through every kind of side.
+Problems, spatial discretizations and time schemes are separate modules behind a small interface,
+so a new discretization (a DGSEM, say) plugs into the existing time schemes and verification
+([Architecture](#architecture)). [ROADMAP.md](ROADMAP.md) sets out what comes next, step by step:
+k-ε and other turbulence models, multiphase flow, each with its validation cases.
 
 The scheme is a **projection (fractional-step) method** on a **staggered MAC grid**:
 
