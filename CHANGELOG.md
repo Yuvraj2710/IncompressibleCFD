@@ -64,6 +64,31 @@ the release notes.
   first order and AB2 second, and RK3 and RK3CN fall toward second order. `studies/density_mms.jl`
   runs the study. `manufactured_viscosity` now refuses a problem with a density: with both,
   `manufactured_density` takes `manufactured_viscosity`'s problem.
+- Stretched grids (roadmap step 10): `MAC2(Nx, Ny; x, y)` spaces the cells along each direction by
+  a `Spacing`: `UniformSpacing()`, the default; `ClusteredSpacing(β; toward = :both)`, clustered
+  by a hyperbolic tangent of strength β toward both ends of the direction or toward one side
+  (`:west`, `:east`, `:south` or `:north`); or `MappedSpacing(s)`, the faces at L s((i − 1)/N) for
+  an increasing map s of [0, 1] onto itself. MAC2's kernels take each control volume's own widths.
+  The velocity that carries the flux through a side of a face's control volume is the mean of the
+  two cells' velocities weighted by their widths, so central convection still conserves kinetic
+  energy. Along a stretched direction the direct solves take the dense branch of the solver layer,
+  `DenseLine(A, ω)` diagonalizing each second difference symmetrized by its control volumes'
+  widths; along a uniform one they keep the fast transforms. The default step follows the
+  narrowest cells, and the centreline profiles interpolate where the middle of the domain is not a
+  face. Runs on uniform grids are unchanged, bit for bit. `psolver = :cg` takes uniform cells
+  only, and MAC4 and the DGSEM keep uniform cells.
+- Against manufactured solutions MAC2 converges at second order on stretched grids, in velocity
+  through every kind of side and in pressure too except in the corners where an inflow meets
+  another side, as on uniform cells; with a transported scalar, a variable viscosity and a variable
+  density too, and the time schemes keep their orders. `studies/stretched_mms.jl` runs the study,
+  with Stokes' second problem and the lid-driven cavity at Re = 1000 on clustered cells.
+
+### Changed
+
+- `Grid(Nx, Ny, Lx, Ly, ends; x, y)` takes the spacings and holds an axis per direction, `xaxis`
+  and `yaxis` (a `UniformAxis`, or a `StretchedAxis` with the faces, cell centres, widths and the
+  gaps across the faces); its `dx` and `dy` are NaN along a stretched direction.
+  `cell_centres(grid)` and `cell_faces(grid)` give the positions along each direction.
 
 ### Fixed
 
