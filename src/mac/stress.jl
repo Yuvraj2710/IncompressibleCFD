@@ -1,7 +1,7 @@
 # The viscous term with a variable viscosity on the MAC2 grid, ∇·[2ν S(u)] at the unknown faces.
 # The stresses sit where the differences of U and V fall: the normal ones, 2ν u_x and 2ν v_y, at
 # the cell centres, and the shear stress ν (u_y + v_x) at the nodes, the cells' corners,
-#   node (i, j) at ((i-1)Δx, (j-1)Δy), i = 1 … Nx+1, j = 1 … Ny+1,
+#   node (i, j) at faces i and j, ((i-1)Δx, (j-1)Δy) on a uniform grid, i = 1 … Nx+1, j = 1 … Ny+1,
 # so that U[i, j] lies between the cells (i, j) and (i+1, j) and the nodes (i, j-1) and (i, j), and
 # V[i, j] between the cells (i, j) and (i, j+1) and the nodes (i-1, j) and (i, j). The viscosity at
 # each of these places is the model's, with the strain rate γ̇ = √(2u_x² + 2v_y² + s²), s = u_y + v_x:
@@ -39,13 +39,13 @@ end
 # The viscosity of `model` at time t at the cell centres and the nodes, from the velocity's ghosts
 # as apply_bc! sets them; returns the largest.
 function viscosity!(vf::ViscosityFields, U, V, g::Grid, model, t)
-    Nx, Ny, dx, dy = g.Nx, g.Ny, g.dx, g.dy
+    Nx, Ny, ax, ay = g.Nx, g.Ny, g.xaxis, g.yaxis
     (; νc, νn, q, s) = vf
     @inbounds for j in 1:Ny+1, i in 1:Nx+1
-        s[i, j] = (U[i, j+1] - U[i, j]) / dy + (V[i+1, j] - V[i, j]) / dx
+        s[i, j] = (U[i, j+1] - U[i, j]) / gap(ay, j) + (V[i+1, j] - V[i, j]) / gap(ax, i)
     end
     @inbounds for j in 2:Ny+1, i in 2:Nx+1
-        ux, vy = (U[i, j] - U[i-1, j]) / dx, (V[i, j] - V[i, j-1]) / dy
+        ux, vy = (U[i, j] - U[i-1, j]) / width(ax, i), (V[i, j] - V[i, j-1]) / width(ay, j)
         q[i, j] = 2ux^2 + 2vy^2
         s2 = (s[i-1, j-1]^2 + s[i, j-1]^2 + s[i-1, j]^2 + s[i, j]^2) / 4
         νc[i, j] = model(centre(g, i, j)..., t, sqrt(q[i, j] + s2))
@@ -54,28 +54,31 @@ function viscosity!(vf::ViscosityFields, U, V, g::Grid, model, t)
     repeat_ghosts!(νc, g)
     @inbounds for j in 1:Ny+1, i in 1:Nx+1
         q4 = (q[i, j] + q[i+1, j] + q[i, j+1] + q[i+1, j+1]) / 4
-        νn[i, j] = model((i - 1) * dx, (j - 1) * dy, t, sqrt(q4 + s[i, j]^2))
+        νn[i, j] = model(face_at(ax, i), face_at(ay, j), t, sqrt(q4 + s[i, j]^2))
     end
     return max(maximum(νc), maximum(νn))
 end
 
-# Su, Sv = ∇·[2ν S(u)] at the unknown faces, as (fe - fw + r fn - r fs) / Δx with r = Δx / Δy, from
-# the viscosity and shear rates viscosity! left in vf.
+# Su, Sv = ∇·[2ν S(u)] at the unknown faces, as (fe - fw + r fn - r fs) / Δx with Δx and Δy the
+# control volume's widths, r = Δx / Δy, from the viscosity and shear rates viscosity! left in vf.
 function viscous_stress!(Su, Sv, vf::ViscosityFields, U, V, g::Grid)
-    Nx, Ny, dx, dy = g.Nx, g.Ny, g.dx, g.dy
-    r = dx / dy
+    Nx, Ny, ax, ay = g.Nx, g.Ny, g.xaxis, g.yaxis
     (; νc, νn, s) = vf
     (; west, east, south, north) = g.ends
     @inbounds for j in 2:Ny+1, i in unknown_faces(west, east, Nx)
         ie, iw = face_index(west, east, Nx, i + 1), face_index(west, east, Nx, i - 1)
-        fe = 2νc[i+1, j] * (U[ie, j] - U[i, j]) / dx
-        fw = 2νc[i, j] * (U[i, j] - U[iw, j]) / dx
+        fe = 2νc[i+1, j] * (U[ie, j] - U[i, j]) / width(ax, i + 1)
+        fw = 2νc[i, j] * (U[i, j] - U[iw, j]) / width(ax, i)
+        dx = gap(ax, i)
+        r = dx / width(ay, j)
         Su[i, j] = (fe - fw + r * (νn[i, j] * s[i, j]) - r * (νn[i, j-1] * s[i, j-1])) / dx
     end
     @inbounds for j in unknown_faces(south, north, Ny), i in 2:Nx+1
         jn, js = face_index(south, north, Ny, j + 1), face_index(south, north, Ny, j - 1)
-        fn = 2νc[i, j+1] * (V[i, jn] - V[i, j]) / dy
-        fs = 2νc[i, j] * (V[i, j] - V[i, js]) / dy
+        fn = 2νc[i, j+1] * (V[i, jn] - V[i, j]) / width(ay, j + 1)
+        fs = 2νc[i, j] * (V[i, j] - V[i, js]) / width(ay, j)
+        dx = width(ax, i)
+        r = dx / gap(ay, j)
         Sv[i, j] = (νn[i, j] * s[i, j] - νn[i-1, j] * s[i-1, j] + r * fn - r * fs) / dx
     end
     return nothing

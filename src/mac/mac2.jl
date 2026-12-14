@@ -5,30 +5,34 @@
 abstract type AbstractMAC <: Discretization end
 
 # The second-order staggered (MAC) finite-volume discretization behind the Discretization interface
-# (interface.jl), with Nx x Ny cells on the problem's domain [0, Lx] x [0, Ly] (domain(pb)), so its
-# cells are Lx/Nx by Ly/Ny. Its state is Fields (U, V, P with one ghost layer and the transported
-# scalars, grid.jl); boundary conditions are imposed strongly on the known faces and through ghost
-# cells (boundary.jl, scalar_transport.jl). The scalars are convected with scalar_scheme, by
-# default the velocity's scheme, and those with a buoyancy push the flow at its faces
-# (scalar_transport.jl). A variable viscosity enters through the stresses of stress.jl, and a
-# variable density through density.jl.
-struct MAC2{S<:ConvectionScheme, T<:ConvectionScheme} <: AbstractMAC
+# (interface.jl), with Nx x Ny cells on the problem's domain [0, Lx] x [0, Ly] (domain(pb)), spaced
+# along x and along y as x and y say (uniform by default, so the cells are Lx/Nx by Ly/Ny; grid.jl).
+# Its state is Fields (U, V, P with one ghost layer and the transported scalars, grid.jl); boundary
+# conditions are imposed strongly on the known faces and through ghost cells (boundary.jl,
+# scalar_transport.jl). The scalars are convected with scalar_scheme, by default the velocity's
+# scheme, and those with a buoyancy push the flow at its faces (scalar_transport.jl). A variable
+# viscosity enters through the stresses of stress.jl, and a variable density through density.jl.
+struct MAC2{S<:ConvectionScheme, T<:ConvectionScheme, X<:Spacing, Y<:Spacing} <: AbstractMAC
     Nx::Int                     # cells along x
     Ny::Int                     # cells along y
     scheme::S
     scalar_scheme::T
-    psolver::Symbol             # :fft (DCT direct solve) or :cg
+    psolver::Symbol             # :fft (direct solve) or :cg
+    x::X                        # spacing of the cells along x
+    y::Y                        # and along y
 end
 
 function MAC2(Nx::Int, Ny::Int; scheme::ConvectionScheme = Central(), scalar_scheme::ConvectionScheme = scheme,
-              psolver::Symbol = :fft)
-    psolver in (:fft, :cg) || throw(ArgumentError("psolver must be :fft (DCT direct) or :cg (conjugate gradient)"))
-    Grid(Nx, Ny)                # checks the cell counts
-    return MAC2(Nx, Ny, scheme, scalar_scheme, psolver)
+              psolver::Symbol = :fft, x::Spacing = UniformSpacing(), y::Spacing = UniformSpacing())
+    psolver in (:fft, :cg) || throw(ArgumentError("psolver must be :fft (direct) or :cg (conjugate gradient)"))
+    psolver === :fft || x isa UniformSpacing && y isa UniformSpacing ||
+        throw(ArgumentError("the conjugate-gradient pressure solver (psolver = :cg) takes uniform cells only"))
+    Grid(Nx, Ny; x, y)          # checks the cell counts and the spacings
+    return MAC2(Nx, Ny, scheme, scalar_scheme, psolver, x, y)
 end
 MAC2(N::Int; kw...) = MAC2(N, N; kw...)
 
-grid(d::MAC2, pb::Problem) = Grid(d.Nx, d.Ny, domain(pb)..., grid_ends(boundary_conditions(pb)))
+grid(d::MAC2, pb::Problem) = Grid(d.Nx, d.Ny, domain(pb)..., grid_ends(boundary_conditions(pb)); x = d.x, y = d.y)
 supports_domain(::MAC2, Lx, Ly) = true
 # Every condition, but the conjugate-gradient solver's operator (neglap!) has a Neumann end on every
 # side, so with it walls and inflow only.
@@ -38,7 +42,8 @@ supports_buoyancy(::MAC2, pb) = true
 supports_variable_viscosity(::MAC2, pb) = true
 supports_variable_density(::MAC2, pb) = true
 
-struct MACWorkspace{S, H, BC, SC, SH, VF, DF}
+struct MACWorkspace{G, S, H, BC, SC, SH, VF, DF}
+    grid::G                     # the run's grid, for the methods that take no state
     solver::S                   # FFTSolver or PressureWS; project! leaves div(u*) in solver.D
     hz::H                       # Helmholtz for implicit viscosity, otherwise nothing
     Φ::Matrix{Float64}          # pressure increment, kept between steps (CG warm-starts from it)
@@ -64,7 +69,7 @@ function workspace(d::MAC2, pb::Problem, ts::TimeScheme)
     shz = implicit ? map(s -> scalar_fastdiag(g, s.bcs), sc) : nothing
     visc = has_variable_viscosity(pb) ? ViscosityFields(g) : nothing
     dens = has_variable_density(pb) ? DensityFields(g) : nothing
-    return MACWorkspace(solver, hz, zeros(g.Nx, g.Ny), bcs, sc, shz, implicit ? zeros(g.Nx, g.Ny) : zeros(0, 0), visc,
+    return MACWorkspace(g, solver, hz, zeros(g.Nx, g.Ny), bcs, sc, shz, implicit ? zeros(g.Nx, g.Ny) : zeros(0, 0), visc,
                         dens)
 end
 
@@ -72,9 +77,9 @@ velocity(f::Fields) = (f.U, f.V)
 pressure(f::Fields) = f.P
 scalar_fields(f::Fields) = f.C
 
-uface(g::Grid, i, j) = ((i - 1) * g.dx, (j - 1.5) * g.dy)      # position of U[i, j]
-vface(g::Grid, i, j) = ((i - 1.5) * g.dx, (j - 1) * g.dy)      # position of V[i, j]
-centre(g::Grid, i, j) = ((i - 1.5) * g.dx, (j - 1.5) * g.dy)   # position of C[i, j], a scalar
+uface(g::Grid, i, j) = (face_at(g.xaxis, i), cell_at(g.yaxis, j))     # position of U[i, j]
+vface(g::Grid, i, j) = (cell_at(g.xaxis, i), face_at(g.yaxis, j))     # position of V[i, j]
+centre(g::Grid, i, j) = (cell_at(g.xaxis, i), cell_at(g.yaxis, j))    # position of C[i, j], a scalar
 
 function initial_state(d::AbstractMAC, pb::Problem)
     g = grid(d, pb)
@@ -107,8 +112,11 @@ function stress_divergence!(S::Tuple, d::MAC2, ws::MACWorkspace, st::Fields, pb:
     return νmax
 end
 
-function add_forcing!(F::Tuple, d::AbstractMAC, ws, pb::Problem, t)
-    g = grid(d, pb)
+# MAC2 takes the run's grid from its workspace: building a stretched grid allocates.
+add_forcing!(F::Tuple, d::AbstractMAC, ws, pb::Problem, t) = add_forcing!(F, grid(d, pb), pb, t)
+add_forcing!(F::Tuple, d::MAC2, ws::MACWorkspace, pb::Problem, t) = add_forcing!(F, ws.grid, pb, t)
+
+function add_forcing!(F::Tuple, g::Grid, pb::Problem, t)
     @inbounds for j in 2:g.Ny+1, i in u_unknowns(g)
         F[1][i, j] += forcing(pb, uface(g, i, j)..., t)[1]
     end
@@ -157,7 +165,7 @@ end
 function settle_pressure!(d::MAC2, ws::MACWorkspace, st::Fields, dt, pb::Problem, t; rtol = 1e-11, maxit = 2000)
     df, g = ws.dens, st.grid
     ρ0 = df.ρ0[]
-    scale = ρ0 * max(maximum(abs, st.U), maximum(abs, st.V)) * min(g.dx, g.dy) / dt
+    scale = ρ0 * max(maximum(abs, st.U), maximum(abs, st.V)) * min(min_width(g.xaxis), min_width(g.yaxis)) / dt
     for m in 1:maxit
         ρ0 * maximum(abs, ws.Φ) <= rtol * max(maximum(abs, st.P), scale) && return m - 1
         add_pressure_gradient!(st.U, st.V, ws.Φ, g, dt)
@@ -194,13 +202,26 @@ function stable_dt(d::MAC2, pb::Problem, ts::TimeScheme)
     return dt
 end
 
-# u along x = Lx/2 and v along y = Ly/2, which are grid lines because Nx and Ny are even.
+# u along x = Lx/2 and v along y = Ly/2 at the cell centres: on a uniform grid, or one clustered
+# alike toward both sides, these are grid lines because Nx and Ny are even; on another stretched
+# grid, linear interpolation between the faces either side of the line.
 function centerlines(U, V, g::Grid)
     Nx, Ny = g.Nx, g.Ny
-    return (; yu   = [(j - 0.5) * g.dy for j in 1:Ny],
-              u_cl = U[Nx ÷ 2 + 1, 2:Ny+1],         # u along x = Lx/2
-              xv   = [(i - 0.5) * g.dx for i in 1:Nx],
-              v_cl = V[2:Nx+1, Ny ÷ 2 + 1])         # v along y = Ly/2
+    return (; yu   = [cell_at(g.yaxis, j) for j in 2:Ny+1],
+              u_cl = midline(U, g.xaxis, Nx, g.Lx, 2:Ny+1, 1),     # u along x = Lx/2
+              xv   = [cell_at(g.xaxis, i) for i in 2:Nx+1],
+              v_cl = midline(V, g.yaxis, Ny, g.Ly, 2:Nx+1, 2))     # v along y = Ly/2
+end
+
+# A's values along the middle of an axis of n cells and length L, A's faces running along dimension
+# dim of A, at the indices r along the other dimension.
+pick(A, f, r, dim) = dim == 1 ? A[f, r] : A[r, f]
+midline(A, ::UniformAxis, n, L, r, dim) = pick(A, n ÷ 2 + 1, r, dim)
+function midline(A, a::StretchedAxis, n, L, r, dim)
+    k = searchsortedlast(a.f, L / 2)
+    a.f[k] == L / 2 && return pick(A, k, r, dim)
+    w = (L / 2 - a.f[k]) / (a.f[k+1] - a.f[k])
+    return (1 - w) .* pick(A, k, r, dim) .+ w .* pick(A, k + 1, r, dim)
 end
 centerlines(d::AbstractMAC, st::Fields) = centerlines(st.U, st.V, st.grid)
 
@@ -237,6 +258,6 @@ function pressure_error(d::AbstractMAC, st::Fields, pb::Problem, t)
     check_state_domain(st, pb)
     g = st.grid
     Nx, Ny = g.Nx, g.Ny
-    pex = [exact_solution(pb, (i - 0.5) * g.dx, (j - 0.5) * g.dy, t)[3] for i in 1:Nx, j in 1:Ny]
+    pex = [exact_solution(pb, centre(g, i + 1, j + 1)..., t)[3] for i in 1:Nx, j in 1:Ny]
     return maximum(abs, (st.P .- sum(st.P) / (Nx * Ny)) .- (pex .- sum(pex) / (Nx * Ny)))
 end

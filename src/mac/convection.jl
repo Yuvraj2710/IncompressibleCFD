@@ -17,31 +17,39 @@ end
 @inline face(s::Blend, a, b, vel) = 0.5 * (a + b) - 0.5 * s.γ * sign(vel) * (b - a)
 
 # Conservative convective terms  d(uu)/dx + d(vu)/dy  and  d(uv)/dx + d(vv)/dy, each as
-# (fe - fw + r fn - r fs) / Δx with r = Δx / Δy (grid.jl), on the unknown faces. Only the normal
-# neighbours of a face on an open or wrapped side lie beyond the arrays (convected_u and convected_v,
-# boundary.jl).
+# (fe - fw + r fn - r fs) / Δx with Δx and Δy the control volume's widths, r = Δx / Δy (grid.jl), on
+# the unknown faces. Only the normal neighbours of a face on an open or wrapped side lie beyond the
+# arrays (convected_u and convected_v, boundary.jl). The control volume of U[i, j] spans halves of
+# the cells either side of face i, so the velocity carrying its flux through the north and south
+# sides is their v weighted by the cells' widths (flux_mean, the plain mean on a uniform grid): the
+# control volume then balances mass whenever both cells do, and central convection conserves
+# kinetic energy on a stretched grid too, its convected values being plain means (Verstappen &
+# Veldman 2003). Likewise for V's control volumes.
 function convection!(Cu::AbstractMatrix, Cv::AbstractMatrix, U, V, g::Grid, s::ConvectionScheme)
-    Nx, Ny, dx = g.Nx, g.Ny, g.dx
-    r = g.dx / g.dy
+    Nx, Ny, ax, ay = g.Nx, g.Ny, g.xaxis, g.yaxis
     (; west, east, south, north) = g.ends
     @inbounds for j in 2:Ny+1, i in unknown_faces(west, east, Nx)
         Ue, Uw = convected_u(U, g, i + 1, j), convected_u(U, g, i - 1, j)
         ue = 0.5 * (U[i, j] + Ue);   uw = 0.5 * (Uw + U[i, j])
-        vn = 0.5 * (V[i, j] + V[i+1, j]);   vs = 0.5 * (V[i, j-1] + V[i+1, j-1])
+        vn = flux_mean(ax, i, V[i, j], V[i+1, j]);   vs = flux_mean(ax, i, V[i, j-1], V[i+1, j-1])
         fe = ue * face(s, U[i, j],  Ue, ue)
         fw = uw * face(s, Uw, U[i, j],  uw)
         fn = vn * face(s, U[i, j],   U[i, j+1], vn)
         fs = vs * face(s, U[i, j-1], U[i, j],   vs)
+        dx = gap(ax, i)
+        r = dx / width(ay, j)
         Cu[i, j] = (fe - fw + r * fn - r * fs) / dx
     end
     @inbounds for j in unknown_faces(south, north, Ny), i in 2:Nx+1
         Vn, Vs = convected_v(V, g, i, j + 1), convected_v(V, g, i, j - 1)
-        ue = 0.5 * (U[i, j] + U[i, j+1]);   uw = 0.5 * (U[i-1, j] + U[i-1, j+1])
+        ue = flux_mean(ay, j, U[i, j], U[i, j+1]);   uw = flux_mean(ay, j, U[i-1, j], U[i-1, j+1])
         vn = 0.5 * (V[i, j] + Vn);   vs = 0.5 * (Vs + V[i, j])
         fe = ue * face(s, V[i, j],   V[i+1, j], ue)
         fw = uw * face(s, V[i-1, j], V[i, j],   uw)
         fn = vn * face(s, V[i, j],  Vn, vn)
         fs = vs * face(s, Vs, V[i, j],  vs)
+        dx = width(ax, i)
+        r = dx / gap(ay, j)
         Cv[i, j] = (fe - fw + r * fn - r * fs) / dx
     end
     return nothing
@@ -87,31 +95,37 @@ struct MC       <: Limiter end   # monotonized central
 end
 
 # The far neighbours beyond the arrays are U's and V's along their faces (cell_index) as well as
-# across them (convected_u, convected_v).
+# across them (convected_u, convected_v). On a stretched grid the limiters take their ratios of
+# differences along the indices, as on a uniform one, which is second order where the solution and
+# the spacing are smooth. Where the widths jump, as across a periodic side with the cells clustered
+# toward one end, the ratios jump too and the limiters clip there (studies/stretched_mms.jl).
 function convection!(Cu::AbstractMatrix, Cv::AbstractMatrix, U, V, g::Grid, s::Limiter)
-    Nx, Ny, dx = g.Nx, g.Ny, g.dx
-    r = g.dx / g.dy
+    Nx, Ny, ax, ay = g.Nx, g.Ny, g.xaxis, g.yaxis
     (; west, east, south, north) = g.ends
     cx(i) = cell_index(west, east, Nx, i)       # V along x, U along y: cells
     cy(j) = cell_index(south, north, Ny, j)
     @inbounds for j in 2:Ny+1, i in unknown_faces(west, east, Nx)
         Ue, Uw = convected_u(U, g, i + 1, j), convected_u(U, g, i - 1, j)
         ue = 0.5 * (U[i, j] + Ue);   uw = 0.5 * (Uw + U[i, j])
-        vn = 0.5 * (V[i, j] + V[i+1, j]);   vs = 0.5 * (V[i, j-1] + V[i+1, j-1])
+        vn = flux_mean(ax, i, V[i, j], V[i+1, j]);   vs = flux_mean(ax, i, V[i, j-1], V[i+1, j-1])
         fe = ue * facelim(s, Uw, U[i, j], Ue, convected_u(U, g, i + 2, j), ue)
         fw = uw * facelim(s, convected_u(U, g, i - 2, j), Uw, U[i, j], Ue, uw)
         fn = vn * facelim(s, U[i, j-1], U[i, j], U[i, j+1], nanread(U, i, cy(j + 2)), vn)
         fs = vs * facelim(s, nanread(U, i, cy(j - 2)), U[i, j-1], U[i, j], U[i, j+1], vs)
+        dx = gap(ax, i)
+        r = dx / width(ay, j)
         Cu[i, j] = (fe - fw + r * fn - r * fs) / dx
     end
     @inbounds for j in unknown_faces(south, north, Ny), i in 2:Nx+1
         Vn, Vs = convected_v(V, g, i, j + 1), convected_v(V, g, i, j - 1)
-        ue = 0.5 * (U[i, j] + U[i, j+1]);   uw = 0.5 * (U[i-1, j] + U[i-1, j+1])
+        ue = flux_mean(ay, j, U[i, j], U[i, j+1]);   uw = flux_mean(ay, j, U[i-1, j], U[i-1, j+1])
         vn = 0.5 * (V[i, j] + Vn);   vs = 0.5 * (Vs + V[i, j])
         fe = ue * facelim(s, V[i-1, j], V[i, j], V[i+1, j], nanread(V, cx(i + 2), j), ue)
         fw = uw * facelim(s, nanread(V, cx(i - 2), j), V[i-1, j], V[i, j], V[i+1, j], uw)
         fn = vn * facelim(s, Vs, V[i, j], Vn, convected_v(V, g, i, j + 2), vn)
         fs = vs * facelim(s, convected_v(V, g, i, j - 2), Vs, V[i, j], Vn, vs)
+        dx = width(ax, i)
+        r = dx / gap(ay, j)
         Cv[i, j] = (fe - fw + r * fn - r * fs) / dx
     end
     return nothing
