@@ -13,6 +13,15 @@ the release notes.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-14
+
+Variable properties and stretched grids (roadmap phase 3, steps 8 to 10): a viscosity that varies
+in space, in time and with the rate of strain, validated on Bingham plastics and power-law fluids
+in the lid-driven cavity; a variable density, prescribed or carried by the flow, with a pressure
+equation that keeps its constant coefficient; and stretched grids, cells clustered toward the
+sides or laid out by a map. Each is verified at second order in velocity against manufactured
+solutions through every kind of side.
+
 ### Added
 
 - Variable viscosity (roadmap step 8): `WithViscosity(pb, model)` gives any problem a viscosity that
@@ -246,7 +255,8 @@ later.
   Botella & Peyret (1998) at Re = 1000, with its reference data and a CI check; numerical studies
   in `studies/`.
 
-[Unreleased]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.1.0...v0.2.0
