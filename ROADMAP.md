@@ -191,11 +191,34 @@ merge, and each phase is released as a new minor version once all its steps have
     at rest under gravity, and a simple shear is exact whatever the density.
   - **Other discretizations.** MAC4 and the DGSEM refuse a variable density
     (`supports_variable_density`).
-
-## Phase 3: variable properties, stretched grids
-
-10. **Stretched grids.** Tensor-product stretching in MAC2 through the dense branch of the solver
-    layer. *Verify:* manufactured solutions keep second order.
+- Step 10, stretched grids: `MAC2(Nx, Ny; x, y)` spaces the cells along each direction uniformly
+  (`UniformSpacing`, the default), clustered toward one side or both by a hyperbolic tangent
+  (`ClusteredSpacing(β; toward)`), or by a map of one's own (`MappedSpacing(s)`).
+  - **How MAC2 applies it.** Each direction of the grid is an axis that holds its faces, cell
+    centres, widths and the gaps across its faces, and every kernel takes each control volume's
+    own widths. The velocity that carries the flux through a side of a face's control volume is
+    the two cells' mean weighted by their widths, so central convection still conserves kinetic
+    energy (see the notes below). Along a stretched direction the pressure, viscous and scalar
+    solves take the dense branch of the solver layer, each second difference symmetrized by the
+    widths of its control volumes; along a uniform one they keep the fast transforms. The default
+    step follows the narrowest cells. Uniform grids repeat the earlier arithmetic bit for bit, and
+    the conjugate-gradient pressure solver takes uniform cells only.
+  - **Verification.** [studies/stretched_mms.jl](studies/stretched_mms.jl). On cells clustered
+    toward both ends of each direction (β = 1.5), toward one side (β = 2), or laid out by maps (a
+    cubic, and a geometric progression), MAC2 converges at second order in velocity through every
+    kind of side (orders 1.84 to 2.09 from N = 64 to 128), and in pressure too (1.88 to 2.06),
+    except in the corners where an inflow meets another side, as on uniform cells. So do a
+    transported scalar diffused through the dense lines (2.00 to 2.09) and the flow of a fluid with
+    a variable viscosity or density (velocity 1.99 to 2.09), and the time schemes keep their orders
+    (Euler 1.06, AB2 2.00, RK3 2.99, RK3-CN 2.46). Cells of equal width laid out by a map repeat
+    the uniform runs to rounding, central convection conserves kinetic energy to rounding, and a
+    simple shear and a fluid stratified at rest stay exact.
+  - **What clustering buys.** In Stokes' second problem, cells clustered toward the oscillating
+    wall (β = 2) are 13.6 to 14.9 times as accurate as uniform ones at Re = 10, and 30 to 45 times
+    at Re = 100. In the lid-driven cavity at Re = 1000 on 64 × 64 cells, β = 1.5 makes the
+    centreline errors against Botella & Peyret 2.7 and 3.6 times smaller (u and v), in 3.5 times
+    as many steps: the default step follows the narrowest cells.
+  - **Other discretizations.** MAC4 and the DGSEM keep uniform cells.
 
 ## Phase 4: turbulence (RANS)
 
@@ -252,6 +275,8 @@ merge, and each phase is released as a new minor version once all its steps have
 - TVD limiters next to an inflow and a free-slip wall: they fall back to upwind there. A closure
   from the boundary data (the inflow's values, the free-slip wall's mirror image) would keep them
   at second order, as the scalars' ghost cells do for theirs.
+- TVD limiters that follow a stretched grid's spacing: they take their ratios of differences along
+  the indices, and clip where the widths jump (see the notes on step 10).
 - Newton–Krylov steady solver and linear stability analysis: faster steady states, and the Hopf
   point of step 21 computed directly.
 - Documentation site (Documenter.jl), Aqua.jl checks, registration in Julia's General registry.
@@ -264,9 +289,14 @@ velocity component tangential to the boundaries), "face" unknowns on the faces n
 direction (the normal velocity). Each side's condition picks, for the pressure and each velocity
 component along each direction, the cell or face line and its closure at that end
 ([src/mac/boundary.jl](src/mac/boundary.jl)). A Dirichlet pressure at an outlet removes the
-pressure null space. On a stretched grid MAC2's 1D
-operator is similar to a symmetric matrix, so its spectrum stays real (eigenvector condition
-number about 2 in a test) and the dense branch (`DenseLine`) is safe.
+pressure null space. On a stretched axis (step 10) MAC2's 1D operators are symmetric once their
+rows are weighted by the widths of their control volumes, ω .* A = (ω .* A)ᵀ, so
+`DenseLine(A, ω)` diagonalizes the symmetric W^½ A W^-½: its eigenvalues are real by
+construction and its eigenvector matrix has the condition number √(max ω / min ω): on 64 cells
+2.3 to 3.3 clustered toward both ends by β = 1.5, and 3.7 toward one by β = 2. A general
+eigendecomposition of A is as accurate on these lines, but finds the eigenvalues real only to
+rounding and picks an arbitrary basis where they nearly coincide, as a periodic line's do in
+pairs (condition numbers up to 4 on nearly uniform periodic lines, against 1).
 
 **Exact solutions and wall closures.** MAC2's ghost-cell no-slip walls shift the discrete
 Poiseuille profile by exactly G h²/(8ν), so Poiseuille flow tests second-order convergence, not
@@ -341,6 +371,32 @@ its contours, so a prescribed one suits manufactured solutions and flows such as
 fluid at rest. RK3-CN's first step disturbs a fluid at rest under gravity (by 3 × 10⁻⁵ on
 12 × 16 cells with dt = 0.01 and ν = 0.01), with a constant density as with a variable one: its
 implicit viscous solve sees the weight before the projection, whose pressure starts from zero.
+
+**Stretched grids** (step 10). The control volume of a velocity on a face is made of halves of
+the two cells either side of the face, so its other two sides cut through both cells. The
+velocity that carries the flux through such a side is the two cells' mean weighted by their
+widths: the flux is then the sum of the two half-sides' fluxes, so the control volume balances
+mass whenever both cells do, and central convection, whose convected values stay plain means,
+conserves kinetic energy, as in Verstappen & Veldman's (2003) symmetry-preserving
+discretization. On a stirred, divergence-free field the energy rate Σ Ω u·C(u) vanishes to
+6 × 10⁻¹⁷ of its terms; with the plain mean as the carrying velocity it reached 1.6 × 10⁻³ to
+0.54. On a uniform axis the accessors return the spacing itself and the weighted mean is the
+plain one, so the generic kernels repeat the uniform arithmetic exactly. Only the Laplacians
+have methods of their own on a stretched grid, ((u_e − u)/Δ_e − (u − u_w)/Δ_w)/Ω along each
+direction, since the uniform ones' r² weighting must stay for bit-identity. Cells of equal width
+laid out by a map (`MappedSpacing(identity)`) send uniform cells through every stretched kernel
+and the dense lines, so their runs must repeat the uniform ones to rounding: the quickest check
+of a new stretched kernel. Keep those runs within the explicit schemes' limits: a Bingham
+plastic with RK3 at 35 times its default step drifted 4.7 × 10⁻⁵ from the uniform run, the
+unstable step amplifying rounding. The default step takes the narrowest widths along each
+direction, which bound the stretched operators' spectra (Gershgorin): safe, but conservative
+where the narrowest cells lie by walls at rest. The TVD limiters take their ratios of
+differences along the indices. That stays second order on a smooth stretching (van Leer and
+Koren 1.95 to 2.37 from N = 64 to 128), but where the widths jump, as across a periodic side
+with the cells clustered toward one end (14-fold for β = 2), they clip: the periodic
+Taylor–Green vortex converges at 1.52 to 1.66, against 1.84 and 1.96 with central convection.
+Where the middle of the domain is not a face, the centreline profiles interpolate linearly
+between the faces either side.
 
 **Bit-identical cavity results.** Write a generalized kernel as (f_e − f_w + r f_n − r f_s)/Δx with
 r = Δx/Δy, multiplying term by term and keeping the left-to-right order; with r = 1.0 it repeats
