@@ -342,7 +342,14 @@ within a substep the velocity is not solenoidal, and on a gradient the stress is
 largest ν at the substep's start, leaving ν room to grow within it. Where ν is far below ν₀ the
 explicit remainder decays only by about 1 − 4ν/ν₀ per substep, so a steady run of a fluid whose
 viscosity spans a large range (a Bingham plastic with a large Bn·m, a shear-thinning power law
-with a high cap) takes longer to settle, not a smaller step. The shear rate at the domain's
+with a high cap) takes longer to settle, not a smaller step. The pressure update corrects for the
+Crank–Nicolson half (Brown, Cortez & Minion's term) with the viscous term's own coefficient on a
+gradient where the pressure lives, 2ν/ρ for the stress, not with ν₀. The predictor's velocity
+carries the pressure gradient, on which the explicit remainder is (2ν/ρ − ν₀)∇², so with ν₀ the
+correction handed an error of the pressure on to its increment multiplied by up to 2 where ν/ρ is
+far below ν₀; with 2ν/ρ, by a factor between 0 and 1. With ν₀, a variable density's extrapolation
+of the pressure (below) made such errors grow, and RK3-CN diverged at its default step from
+64 × 64 cells on whenever both the viscosity and the density varied. The shear rate at the domain's
 corners reads V's ghosts beyond the west and east sides in the south and north rows, which an
 inflow on the south or north side used to leave stale; `apply_bc!` now sets them again. An eddy
 viscosity can reuse the stress and RK3CN's split: Smagorinsky's (step 23) is a model of γ̇ as
@@ -366,10 +373,11 @@ first order (1.04 to 1.06). Each repetition shrinks the error by at least 1 − 
 repetitions reach 10⁻¹¹ with a threefold density, but the 1000:1 of Phase 5 would take some
 25 000. There a conjugate gradient preconditioned by the constant-coefficient solve, taking of the
 order of √(ρmax/ρ0) times fewer, should replace the repetitions. RK3-CN takes 1.2 νmax/ρmin
-implicitly. A density that the flow does not carry conserves no mass unless the flow runs along
-its contours, so a prescribed one suits manufactured solutions and flows such as a stratified
-fluid at rest. RK3-CN's first step disturbs a fluid at rest under gravity (by 3 × 10⁻⁵ on
-12 × 16 cells with dt = 0.01 and ν = 0.01), with a constant density as with a variable one: its
+implicitly, and corrects the pressure for it with ν/ρ where the pressure lives (2ν/ρ with a
+viscosity model, see above). A density that the flow does not carry conserves no mass unless the
+flow runs along its contours, so a prescribed one suits manufactured solutions and flows such as a
+stratified fluid at rest. RK3-CN's first step disturbs a fluid at rest under gravity (by 3 × 10⁻⁵
+on 12 × 16 cells with dt = 0.01 and ν = 0.01), with a constant density as with a variable one: its
 implicit viscous solve sees the weight before the projection, whose pressure starts from zero.
 
 **Stretched grids** (step 10). The control volume of a velocity on a face is made of halves of

@@ -38,7 +38,8 @@ add_pressure_gradient!(d::Discretization, st, c) = missing_method(:add_pressure_
 project!(d::Discretization, ws, st, dt, pb, t) = missing_method(:project!, d)
 # p += φ - (nu_cn / 2) div(u*); nu_cn is ν for Crank–Nicolson viscosity and 0 otherwise. With a
 # variable density, p += ρ0 (φ - (nu_cn / 2) div(u*)), ρ0 being the least density of the pressure
-# term (update_density!).
+# term (update_density!); RK3CN calls update_pressure_variable! instead then, and with a variable
+# viscosity.
 update_pressure!(d::Discretization, ws, st, nu_cn) = missing_method(:update_pressure!, d)
 # Replace u by the solution of (I - c L) u = u, boundary data at t (schemes with implicit viscosity).
 # RK3CN calls it with three different c per step (α_k dt ν), so cache one factorization per c; with
@@ -82,14 +83,21 @@ add_buoyancy!(F, d::Discretization, ws, st, pb, t) = missing_method(:add_buoyanc
 # Optional: a variable viscosity (viscosity.jl), called only for a problem with a viscosity model,
 # in place of laplacian! in the explicit terms. S (like the velocity) = discrete ∇·[2ν S(u)], ν being
 # the model's at time t along the state's velocity; returns the largest ν it took, of which RK3CN
-# then takes a constant part implicitly (implicit_viscous!, update_pressure!).
+# then takes a constant part implicitly (implicit_viscous!).
 supports_variable_viscosity(d::Discretization, pb) = !has_variable_viscosity(pb)
 stress_divergence!(S, d::Discretization, ws, st, pb, t) = missing_method(:stress_divergence!, d)
+# With a viscous term whose coefficient varies, a viscosity model's or a density's, RK3CN calls this
+# in place of update_pressure!: p += ρ0 (φ - (θ/2) div(u*)), θ being the viscous term's coefficient
+# on a gradient where p lives: 2ν/ρ for the stress ∇·[2ν S(u)] over ρ, ν from the last
+# stress_divergence!, and ν/ρ for (ν/ρ)∇²u with ν = viscosity(pb); ρ is the last update_density!'s
+# (ρ = ρ0 = 1 without a density model).
+update_pressure_variable!(d::Discretization, ws, st, pb) = missing_method(:update_pressure_variable!, d)
 # Optional: a variable density (density.jl), called only for a problem with a density model. The
 # time schemes divide the viscous term by ρ (taking it as a variable viscosity's: stress_divergence!
 # or ν laplacian!, then divide_by_density!) and take the pressure term as (1/ρ)∇p, split as Dodd &
 # Ferrante (2014) do: the predictor adds (1/ρ)∇p̂ for a pressure p̂ extrapolated in time
-# (add_pressure_acceleration!), project! is unchanged, and update_pressure! adds ρ0 φ.
+# (add_pressure_acceleration!), project! is unchanged, and update_pressure! adds ρ0 φ (RK3CN's
+# update_pressure_variable!, with the viscous correction above).
 supports_variable_density(d::Discretization, pb) = !has_variable_density(pb)
 # Update the density to time t, from the state's scalars; the time schemes call it at the start and
 # at the end of each (sub)step. Keep the previous one: the pressure term takes the mean of the two,

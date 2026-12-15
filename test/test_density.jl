@@ -2,7 +2,7 @@
 # them, MAC2's projection with the coefficient 1/ρ at the start of a run, flows a density cannot
 # disturb (a uniform density, a stratified fluid at rest, a simple shear), and manufactured
 # solutions through every kind of side, in space and in time, the density prescribed or carried by
-# the flow.
+# the flow; and RK3CN at its default step with a viscosity that varies too.
 
 @testset "density models" begin
     f = PrescribedDensity((x, y, t) -> 1 + x * y + t; bounds = (1, 4))
@@ -244,4 +244,21 @@ end
                                    density = ScalarDensity(c -> c.ρ; bounds = (0.5, 1.5)))
     r = mms_temporal_order(MAC2(16), RK3CN(); pb = carried)
     @test r.order[end] > 1.9 && r.order_c.ρ[end] > 1.9                                       # 2.93 and 2.90
+end
+
+# RK3CN at its default step with both a viscosity and a density that vary: a Carreau fluid whose
+# viscosity falls tenfold with the rate of strain, and a steady ν(x, y) as wide, with ρ from 0.5
+# to 1.5. While its pressure update corrected for the Crank–Nicolson half with the viscosity it
+# solves for implicitly, ν₀ = 1.2 νmax/ρmin, rather than with the viscous term's own, these runs
+# diverged (at steps 68 and 48); now they reach RK3's errors.
+@testset "RK3CN takes a variable viscosity and density at its default step" begin
+    ms = ManufacturedSolution(generic = true)
+    carreau = Carreau(zero_shear = 0.2, infinite_shear = 0.02, time = 1.0, index = 0.5)
+    field = PrescribedViscosity((x, y, t) -> 0.11 + 0.09 * sin(2π * x + 0.3) * cos(2π * y + 0.7); bounds = (0.02, 0.2))
+    d = MAC2(64)
+    for (model, e) in ((carreau, 1.2e-2), (field, 6.6e-3))       # RK3's 1.166e-2 and 6.41e-3
+        pb = manufactured_density(manufactured_viscosity(ms; viscosity = model); transient = true)
+        s = simulate(pb, d, RK3CN(); tend = 0.25)
+        @test ICFD.velocity_error(d, s.state, pb, s.t) < e
+    end
 end

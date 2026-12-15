@@ -155,6 +155,20 @@ function update_pressure!(d::MAC2, ws::MACWorkspace, st::Fields, nu_cn)
     return nothing
 end
 
+# The viscous term's coefficient on a gradient at the cell centres, where the pressure lives: 2ν/ρ
+# for the stress, ν being the last stress_divergence!'s there, and ν/ρ for (ν/ρ)∇²u, ρ being the
+# last update_density!'s there.
+function update_pressure_variable!(d::MAC2, ws::MACWorkspace, st::Fields, pb::Problem)
+    P, Φ, D, ν = st.P, ws.Φ, ws.solver.D, viscosity(pb)
+    ρ0 = ws.dens === nothing ? 1.0 : ws.dens.ρ0[]
+    @inbounds for j in 1:st.grid.Ny, i in 1:st.grid.Nx
+        θ = ws.visc === nothing ? ν : 2 * ws.visc.νc[i+1, j+1]
+        ws.dens === nothing || (θ /= ws.dens.ρc[i+1, j+1])
+        P[i, j] += ρ0 * (Φ[i, j] - 0.5 * θ * D[i, j])
+    end
+    return nothing
+end
+
 # The first projection of a run with a variable density starts from the pressure zero, so Dodd and
 # Ferrante's split leaves the velocity off by dt (1/ρ - 1/ρ0) ∇δ, δ being the whole pressure: repeat
 # the projection, the velocity taking the last increment over the density (1/ρ) rather than over
