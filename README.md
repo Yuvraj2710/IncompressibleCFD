@@ -309,7 +309,9 @@ velocity and pressure:
 | order | – | 2.11 | 2.04 | 2.01 |
 
 With its forcing varying in time, the time schemes keep their orders (N = 16, steps up to each
-scheme's default): Euler 1.05, AB2 2.00, RK3 3.04, RK3-CN 2.01. A temporal-convergence study on
+scheme's default): Euler 1.05, AB2 2.00, RK3 3.04, RK3-CN 2.55. RK3-CN is second order, but on
+these steps the third-order part of its error, from RK3, still outweighs the second-order part,
+which shows on 32 × 32 cells, whose steps are half as large (2.02). A temporal-convergence study on
 the cavity, with the lid ramped up smoothly, confirms each time integrator's formal order in `dt`:
 Euler is 1st order, AB2 2nd, RK3 3rd and RK3-CN 2nd. At `dt = 0.004` RK3's velocity error is 150
 times smaller than AB2's:
@@ -335,7 +337,7 @@ MAC2 on 128 × 128. The pressure is fourth order because the divergence closure 
 third-order one leaves an O(h³) error in the normal velocity of the wall cells, whose viscous
 stress shifts the pressure by O(νh³); with one, the pressure order on the default solution fell to
 3.2 between N = 64 and 128. The time schemes keep their orders on MAC4 (Euler 1.05, AB2 2.00,
-RK3 3.01, RK3-CN 2.01). An independent check: the slowest decay rate of the discrete Stokes
+RK3 3.01, RK3-CN 2.03). An independent check: the slowest decay rate of the discrete Stokes
 operator, 52.3447 for the unit square (the buckling eigenvalue of a clamped square plate), comes
 out as 52.3342 and 52.3439 at N = 16 and 32, against 51.62 and 52.16 with MAC2.
 
@@ -406,16 +408,16 @@ every kind of side (errors at N = 128, orders from N = 64):
 
 | Flow | Scalar's sides | central | order | van Leer | order |
 |---|---|---|---|---|---|
-| generic manufactured solution | Dirichlet | 6.09e-4 | 2.00 | 4.44e-4 | 2.36 |
-| generic manufactured solution | Neumann on three | 7.98e-4 | 2.00 | 5.77e-4 | 2.10 |
-| Poiseuille, inflow and outflow (256 × 128) | Dirichlet in, Neumann out, one of each on the walls | 1.42e-4 | 1.96 | 1.42e-4 | 1.95 |
+| generic manufactured solution | Dirichlet | 6.08e-4 | 2.00 | 4.44e-4 | 2.36 |
+| generic manufactured solution | Neumann on three | 7.97e-4 | 2.00 | 5.77e-4 | 2.10 |
+| Poiseuille, inflow and outflow (256 × 128) | Dirichlet in, Neumann out, one of each on the walls | 1.42e-4 | 1.96 | 1.42e-4 | 1.96 |
 | Taylor–Green, periodic | periodic | 1.02e-4 | 2.00 | 2.41e-4 | 2.32 |
 | Couette, periodic across | Neumann and Dirichlet walls | 3.32e-4 | 2.00 | 2.30e-4 | 2.21 |
 
 The limiters stay second order up to every side, because their far neighbours there are the
 ghost cells, which carry the side's condition; the velocity's limiters fall back to upwind next to
 a closed side, for want of such a value. With a source varying in time, the time schemes keep their
-orders on the scalar (N = 16): Euler 1.05, AB2 2.00, RK3 3.11, RK3-CN 1.99. A front between 0 and
+orders on the scalar (N = 16): Euler 1.05, AB2 2.00, RK3 3.11, RK3-CN 2.00. A front between 0 and
 1 carried around the cavity without diffusion stays within [0, 1] to 6e-14 with every limiter and
 with upwinding (N = 64, t = 1), where central differences overshoot to −0.41 and 1.8. The tests
 also check MAC2's scalar operators directly. The ghosts reproduce linear fields under every
@@ -433,19 +435,19 @@ N = 128, orders from N = 64):
 
 | Flow | Scalar's sides | velocity | order | scalar | order |
 |---|---|---|---|---|---|
-| generic manufactured solution | Dirichlet on two, Neumann on two | 1.95e-3 | 1.99 | 8.06e-4 | 2.00 |
-| Poiseuille, inflow and outflow (256 × 128) | Dirichlet in, Neumann out, one of each on the walls | 6.34e-5 | 1.99 | 1.42e-4 | 1.96 |
+| generic manufactured solution | Dirichlet on two, Neumann on two | 1.95e-3 | 1.99 | 8.05e-4 | 2.00 |
+| Poiseuille, inflow and outflow (256 × 128) | Dirichlet in, Neumann out, one of each on the walls | 6.26e-5 | 2.00 | 1.42e-4 | 1.96 |
 | Taylor–Green, periodic | periodic | 5.83e-5 | 2.00 | 1.01e-4 | 2.00 |
 | Couette, periodic across | Neumann and Dirichlet walls | 3.10e-5 | 2.00 | 3.33e-4 | 2.00 |
 
 At a steady state on the manufactured solution's walls, the pressure converges at second order too
 (orders 2.00, 2.03 and 2.01 for the velocity, pressure and scalar from N = 32 to 64), and with a
 source varying in time the time schemes keep their orders on the coupled solution (N = 16,
-velocity and scalar): Euler 1.05 and 1.05, AB2 2.00 and 2.00, RK3 3.03 and 3.11, RK3-CN 2.00 and
-1.99. The force at a face, the mean of the two cells either side, is exact for a linear scalar, so
-a layer heated from below stays at rest in its conduction state: the buoyancy is a gradient there,
-which the pressure takes up to within 1e-10. The examples validate the coupling against published
-benchmarks of natural and mixed convection.
+velocity and scalar): Euler 1.05 and 1.05, AB2 2.00 and 2.00, RK3 3.03 and 3.11, RK3-CN 2.44 and
+2.00 (its velocity 2.06 on 32 × 32 cells, as above). The force at a face, the mean of the two cells
+either side, is exact for a linear scalar, so a layer heated from below stays at rest in its
+conduction state: the buoyancy is a gradient there, which the pressure takes up to within 1e-10. The
+examples validate the coupling against published benchmarks of natural and mixed convection.
 
 **Variable viscosity (MAC2).** `manufactured_viscosity(pb; viscosity)` puts a problem with an exact
 solution in a fluid of variable viscosity and keeps the solution exact: its forcing gains the
@@ -461,7 +463,7 @@ through every kind of side (errors at N = 128, orders from N = 64):
 |---|---|---|---|---|---|
 | generic manufactured solution | walls | 1.74e-3 | 1.99 | 1.96e-3 | 2.03 |
 | the same on 2 × 1 (256 × 128) | walls | 3.29e-3 | 2.01 | 3.44e-3 | 2.01 |
-| Poiseuille (256 × 128) | inflow, outflow, walls | 6.03e-5 | 1.98 | 5.94e-5 | 1.96 |
+| Poiseuille (256 × 128) | inflow, outflow, walls | 6.01e-5 | 1.98 | 5.91e-5 | 1.95 |
 | Kovasznay (192 × 256) | inflow on every side | 4.01e-4 | 1.91 | 4.06e-4 | 1.92 |
 | Couette | walls, periodic across | 8.20e-6 | 2.00 | 8.10e-6 | 2.00 |
 | Taylor–Green | periodic | 1.57e-6 | 2.00 | 3.05e-6 | 3.23 |
@@ -470,15 +472,16 @@ through every kind of side (errors at N = 128, orders from N = 64):
 
 Kovasznay's order is that of its constant viscosity (1.90), and the periodic Taylor–Green vortex
 in the Carreau fluid converges faster than second order on these grids. The pressure converges at
-second order too (orders 1.88 to 2.02 from N = 64), except where an inflow meets another side. As
-with a constant viscosity, it is first order there (0.98 to 1.04), and second order a quarter of
+second order too (orders 1.91 to 2.02 from N = 64), except where an inflow meets another side. As
+with a constant viscosity, it is first order there (0.98 to 1.05), and second order a quarter of
 the shorter side away from every corner (1.88 to 2.00). Couette's and Stokes' flows shear along a
 single direction, so the Carreau fluid's viscosity varies only across them and their pressure
 stays zero to rounding. Couette's needs the small step: at the default one, which shrinks with the
-cells, its pressure's order falls to 1.19 from N = 64 to 128. At a steady state on the
+cells, its pressure's order falls to 1.12 from N = 64 to 128. At a steady state on the
 manufactured solution's walls, the pressure converges at second order with both viscosities
 (orders 2.05 from N = 32 to 64). With a viscosity that varies in time as well, the time schemes
-keep their orders (N = 16): Euler 1.05, AB2 2.00, RK3 3.04, RK3-CN 2.02.
+keep their orders (N = 16): Euler 1.05, AB2 2.00, RK3 3.04, RK3-CN 2.30 (2.05 on 32 × 32 cells, as
+above).
 
 The tests also check MAC2's stress directly. Where ν is constant, it equals ν∇²u on a projected
 velocity to rounding, at every unknown face but those on an outflow, under the ten combinations of
@@ -496,33 +499,32 @@ the variable viscosity, and MAC2 converges at second order in velocity through e
 
 | Flow | Sides | ρ(x, y) | order | ρ(x, y, t) | order |
 |---|---|---|---|---|---|
-| generic manufactured solution | walls | 2.98e-3 | 2.00 | 3.10e-3 | 2.00 |
+| generic manufactured solution | walls | 2.97e-3 | 2.00 | 3.10e-3 | 2.00 |
 | the same on 2 × 1 (256 × 128) | walls | 4.48e-3 | 2.00 | 4.69e-3 | 2.00 |
-| Poiseuille (256 × 128) | inflow, outflow, walls | 5.99e-5 | 1.98 | 5.99e-5 | 1.98 |
+| Poiseuille (256 × 128) | inflow, outflow, walls | 5.95e-5 | 1.96 | 5.97e-5 | 1.96 |
 | Kovasznay (192 × 256) | inflow on every side | 3.97e-4 | 1.91 | 3.96e-4 | 1.91 |
 | Couette | walls, periodic across | 1.05e-5 | 2.00 | 1.05e-5 | 2.00 |
-| Taylor–Green | periodic | 5.14e-5 | 2.00 | 5.18e-5 | 2.00 |
+| Taylor–Green | periodic | 5.15e-5 | 2.00 | 5.18e-5 | 2.00 |
 | Taylor–Green | free-slip walls | 3.00e-5 | 2.00 | 3.08e-5 | 2.00 |
 | Stokes' second problem | an oscillating wall, free-slip, periodic across | 4.67e-4 | 1.96 | 4.67e-4 | 1.96 |
 
 Kovasznay's order is that of its constant density (1.90). The pressure converges at second order
 too (orders 1.94 to 2.01 from N = 64), except where an inflow meets another side, where it is first
-order as with a constant density (Poiseuille 1.22 and 1.24, Kovasznay 0.96). Carried by the flow as
-a manufactured scalar without diffusion, the density converges at second order along with the
-velocity and pressure (orders 1.94, 2.00 and 2.00 from N = 64, on the walls). At a steady state on
-the walls, the pressure converges at second order too (2.04 from N = 32 to 64). In time, with the
-density travelling (N = 16), Euler is first order (1.06) and AB2 second (2.00). RK3 and RK3-CN fall
-toward second order, the order of the pressure term's split: from 2.77 and 2.80 on the largest
-steps to 2.05 and 2.52 on the smallest. With the density carried by the flow they reach 2.77 and
-2.93 in velocity, and 3.00 and 2.90 in density.
+order as with a constant density (Poiseuille 1.03, Kovasznay 0.96). Carried by the flow as a
+manufactured scalar without diffusion, the density converges at second order along with the velocity
+and pressure (orders 1.94, 2.00 and 2.00 from N = 64, on the walls). At a steady state on the walls,
+the pressure converges at second order too (2.04 from N = 32 to 64). In time, with the density
+travelling (N = 16), Euler is first order (1.06) and AB2 second (2.00). RK3 and RK3-CN fall toward
+second order, the order of the pressure term's split: from 2.77 and 2.94 on the largest steps to
+2.05 and 2.51 on the smallest. With the density carried by the flow they reach 2.77 and 2.96 in
+velocity, and 3.00 and 2.89 in density.
 
 The tests also check the projection and flows that a density cannot disturb. The first projection
 of a run, settled, is the projection with the coefficient 1/ρ under the ten combinations of sides.
 A uniform density repeats the constant density's flow at ν/ρ, its pressure ρ times as large. A
-fluid stratified in height stays at rest under gravity to rounding with Euler, AB2 and RK3, its
-pressure balancing its weight from the first step; RK3-CN's implicit viscous step disturbs that
-rest at the first step, whose pressure starts from zero, as much as it does with a constant
-density. A simple shear is exact for any density, and a step allocates nothing. With a viscosity
+fluid stratified in height stays at rest under gravity to rounding with every scheme, its pressure
+balancing its weight from the first step. A simple shear is exact for any density, and a step
+allocates nothing. With a viscosity
 that varies too, a Carreau fluid or a steady ν(x, y) each varying tenfold, and ρ from 0.5 to 1.5,
 RK3-CN at its default step on 64 × 64 cells comes within 0.3% of RK3's velocity error.
 
@@ -540,7 +542,7 @@ through every kind of side (errors at N = 128, orders from N = 64):
 |---|---|---|---|---|---|---|---|---|
 | generic manufactured solution | walls | 1.94e-3 | 2.80e-3 | 2.00 | 1.07e-2 | 1.99 | 1.07e-2 | 2.01 |
 | the same on 2 × 1 (256 × 128) | walls | 3.06e-3 | 7.23e-3 | 2.00 | 8.46e-3 | 2.01 | 9.10e-3 | 2.09 |
-| Poiseuille (256 × 128) | inflow, outflow, walls | 5.97e-5 | 1.63e-5 | 1.99 | 2.53e-4 | 1.94 | 3.12e-4 | 1.93 |
+| Poiseuille (256 × 128) | inflow, outflow, walls | 5.95e-5 | 1.69e-5 | 1.99 | 2.53e-4 | 1.94 | 3.12e-4 | 1.93 |
 | Kovasznay (192 × 256) | inflow on every side | 3.98e-4 | 4.72e-4 | 1.99 | 1.60e-3 | 1.92 | 1.96e-3 | 1.91 |
 | Couette | walls, periodic across | 4.84e-6 | 2.78e-5 | 2.00 | 2.41e-5 | 2.00 | 1.96e-5 | 2.00 |
 | Taylor–Green | periodic | 9.99e-7 | 3.20e-4 | 2.00 | 7.02e-4 | 1.96 | 7.32e-4 | 1.84 |
@@ -552,7 +554,7 @@ from N = 16 on), its cells jumping sevenfold in width across the periodic sides 
 smooth flows need no clustering, so the stretched cells are mostly less accurate than uniform ones,
 the Taylor–Green vortices most of all: uniform cells repeat their Fourier modes almost exactly.
 Where a flow has a layer the cells cluster toward, they gain. Poiseuille's flow between walls is
-3.7 times as accurate on cells clustered toward both ends, and Stokes' layer by the oscillating
+3.5 times as accurate on cells clustered toward both ends, and Stokes' layer by the oscillating
 wall 7.6 times, and 9.9 times on the geometric progression, whose narrowest cells lie at that
 wall. The pressure converges at second order too (orders 1.88 to 2.06 from N = 64), except where
 an inflow meets another side, where it is first order as on uniform cells (Poiseuille 1.00 to
@@ -564,7 +566,7 @@ explicitly by RK3. So does the flow of a fluid with a variable viscosity or dens
 Carreau fluid, ρ(x, y, t), and the Carreau fluid with ρ(x, y, t) (velocity 1.99 to 2.09, pressure
 1.99 to 2.03). At a steady state the pressure converges at second order (1.98 to 2.07 from N = 32
 to 64). On cells clustered toward both ends the time schemes keep their orders (N = 16): Euler
-1.06, AB2 2.00, RK3 2.99, and RK3-CN 2.46 on the smallest steps (2.76 on the largest). The TVD
+1.06, AB2 2.00, RK3 2.99, and RK3-CN 2.47 on the smallest steps (2.76 on the largest). The TVD
 limiters take their ratios of differences along the indices. Where the spacing is smooth they stay
 second order (van Leer and Koren, 1.95 to 2.37 from N = 64), but where the widths jump across a
 periodic side they clip there: the periodic Taylor–Green vortex's velocity converges at 1.52 to
@@ -713,6 +715,10 @@ Conventions a discretization must respect:
   schemes update them in place; `simulate` checks this.
 - `workspace` allocates everything up front; the time loop itself allocates nothing.
 - A prescribed initial velocity is projected once before the first step.
+- RK3CN's first step starts from the pressure that balances the initial state: an Euler step from
+  it, projected, whose velocity is then discarded (`initial_pressure!`). From the pressure zero,
+  its implicit viscous solve, which comes before the projection, would turn a force that the
+  pressure balances, such as the weight of a fluid at rest, into a flow next to no-slip walls.
 - A steady run stops when the change of the first velocity component per unit time falls below
   `tol`, and that of every scalar too, and never before the problem's `ramp_time`.
 - A new problem subtypes `Problem` and defines `viscosity(pb)`, `velocity_scale(pb)` (used for the
@@ -911,9 +917,9 @@ julia --project=test test/runtests.jl
 Unit tests cover the solver layer (each fast line solver against the operator assembled from its
 closures, and every pair of lines, fast or dense, inverting the 2D Poisson and Helmholtz operators
 to rounding), the pressure solves (CG and DCT), the Helmholtz solve, convection schemes and
-limiters, time-stepping coefficients and temporal order, full cavity solves, the interface
-(`simulate` against `solve_cavity`, method ambiguities, manufactured-solution orders in space and
-time), rectangles (MAC2's solvers inverting its operators with Δx ≠ Δy, every operator and whole
+limiters, time-stepping coefficients, temporal order and a fluid at rest under gravity staying at
+rest with every scheme, full cavity solves, the interface (`simulate` against `solve_cavity`,
+method ambiguities, manufactured-solution orders in space and time), rectangles (MAC2's solvers inverting its operators with Δx ≠ Δy, every operator and whole
 runs commuting with the exchange of x and y, second order on 2:1 rectangles in both orientations,
 diagnostics reading every face and cell, default steps following the cells, other discretizations
 refusing other domains), boundary conditions (each discretization refusing those it does not

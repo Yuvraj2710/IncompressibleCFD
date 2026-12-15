@@ -107,9 +107,10 @@ update_density!(d::Discretization, ws, st, pb, t) = missing_method(:update_densi
 divide_by_density!(F, d::Discretization, ws, st) = missing_method(:divide_by_density!, d)
 # u += c (1/ρ) grad(p), ρ being the pressure term's density.
 add_pressure_acceleration!(d::Discretization, ws, st, c) = missing_method(:add_pressure_acceleration!, d)
-# After the first projection and update_pressure! of a run, whose pressure starts from zero: repeat
-# the projection until the velocity and pressure are those of the projection with the variable
-# coefficient (dt the projection's step); returns the number of repetitions.
+# After the first projection and update_pressure! of a run, which has no earlier increment to
+# extrapolate the pressure by (its pressure starts from zero, or with RK3CN from the initial
+# state's): repeat the projection until the velocity and pressure are those of the projection with
+# the variable coefficient (dt the projection's step); returns the number of repetitions.
 settle_pressure!(d::Discretization, ws, st, dt, pb, t) = missing_method(:settle_pressure!, d)
 
 # simulate's checks, which a discretization may also call in its own methods.

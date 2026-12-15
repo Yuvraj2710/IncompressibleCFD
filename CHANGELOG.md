@@ -23,6 +23,16 @@ the release notes.
   interface method, `update_pressure_variable!`. It took the viscosity solved for implicitly, 1.2
   times the largest ν/ρ, and so passed up to twice an error of the pressure on to the next step's
   extrapolated pressure, where it grew.
+- RK3CN keeps a fluid at rest under a body force at rest, as the explicit schemes do: a fluid
+  stratified under gravity, or a layer heated from below in its conduction state. Its first step
+  now starts from the pressure that balances the initial state, found by a projected Euler step.
+  From the pressure zero, its implicit viscous solve set such a fluid moving next to no-slip walls
+  (by 2 × 10⁻⁴ after one step on 32 × 32 cells, 10⁻³ in a Rayleigh–Bénard box), the motion then
+  decaying on the viscous time scale. That first step also dominated RK3CN's time error on the
+  manufactured flows that change in time: at its default step its velocity error is now 9 to 16
+  times smaller on 32 × 32 cells (1.1 to 1.4 times with a variable density). With it gone, the
+  third-order part of RK3CN's error shows at the default steps of coarse grids, where its measured
+  order now exceeds 2 (2.55 on 16 × 16 cells, 2.02 on 32 × 32).
 
 ## [0.5.0] - 2026-12-14
 

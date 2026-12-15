@@ -169,9 +169,10 @@ function update_pressure_variable!(d::MAC2, ws::MACWorkspace, st::Fields, pb::Pr
     return nothing
 end
 
-# The first projection of a run with a variable density starts from the pressure zero, so Dodd and
-# Ferrante's split leaves the velocity off by dt (1/ρ - 1/ρ0) ∇δ, δ being the whole pressure: repeat
-# the projection, the velocity taking the last increment over the density (1/ρ) rather than over
+# The first projection of a run with a variable density has no earlier increment to extrapolate the
+# pressure by, so Dodd and Ferrante's split leaves the velocity off by dt (1/ρ - 1/ρ0) ∇δ, δ being
+# the whole pressure from zero (with RK3CN, the increment from the initial state's): repeat the
+# projection, the velocity taking the last increment over the density (1/ρ) rather than over
 # ρ0, until the increments vanish. That converges to the projection with the variable coefficient,
 # the error shrinking at least as 1 - ρ0/ρmax per repetition. The increments vanish to rtol of the
 # pressure, or of the pressure ρ0 |u| h/dt whose increment moves the velocity by about |u| (a flow

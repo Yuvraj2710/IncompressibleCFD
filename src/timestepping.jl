@@ -21,8 +21,9 @@
 # multiplies b by a factor between 0 and 1, see its advance!.) The pressure term takes the mean of
 # the densities at the (sub)step's start and end, the density halfway through it: with the end's
 # alone a density that changes in time would leave the steps first order. The first projection of
-# a run starts from the pressure zero, where p - p̂ is the whole pressure; settle_pressure! repeats
-# it until it is the projection with the variable coefficient.
+# a run has no earlier increment to extrapolate by, and with Euler, AB2 and RK3 its pressure starts
+# from zero, where p - p̂ is the whole pressure (RK3CN's from the initial state's, initial_pressure!);
+# settle_pressure! repeats it until it is the projection with the variable coefficient.
 struct Euler <: TimeScheme end
 struct AB2   <: TimeScheme end
 struct RK3   <: TimeScheme end      # low-storage RK3, convection and diffusion explicit
@@ -244,6 +245,7 @@ function advance!(st, tw::TimeWorkspace, ws, d::Discretization, pb::Problem, ts:
     u, nu, cs = velocity(st), viscosity(pb), scalar_fields(st)
     implicit = uses_implicit_viscous(ts)
     variable = variable_viscous(pb)
+    implicit && it == 1 && initial_pressure!(st, tw, ws, d, pb, t, dt)
     for k in 1:3
         γ, ρ, α = RK3_γ[k], RK3_ρ[k], RK3_α[k]
         convection!(tw.C, d, ws, st, pb, t)
@@ -303,6 +305,46 @@ function advance!(st, tw::TimeWorkspace, ws, d::Discretization, pb::Problem, ts:
         has_variable_density(pb) && pressure_corrector!(tw, d, ws, st, pb, 2α * dt, t, k, it == 1 && k == 1)
     end
     return t
+end
+
+# RK3CN's first step starts from the pressure that balances the state's explicit terms at t, the
+# one Euler's first step finds: an Euler predictor over dt from the state, projected (and settled
+# with a variable density), after which the velocity is the state's again. From the pressure zero,
+# the first predictor would carry all that the pressure balances, the weight of a fluid at rest say,
+# and the implicit viscous solve would turn that gradient into a field that is no longer one next
+# to a no-slip wall, whose difference the projection leaves in the velocity: the fluid at rest
+# would move. The explicit schemes need no such start, their first projection removing it all.
+# Fprev, which the first substep does not read, keeps the velocity meanwhile.
+function initial_pressure!(st, tw, ws, d, pb, t, dt)
+    u = velocity(st)
+    for (B, X) in zip(tw.Fprev, u)
+        B .= X
+    end
+    convection!(tw.C, d, ws, st, pb, t)
+    has_variable_density(pb) && update_density!(d, ws, st, pb, t)
+    viscous_terms!(tw, d, ws, st, pb, t)
+    explicit_rhs!(tw, viscosity(pb), pb)
+    has_forcing(pb) && add_forcing!(tw.F, d, ws, pb, t)
+    has_buoyancy(pb) && add_buoyancy!(tw.F, d, ws, st, pb, t)
+    for (X, F) in zip(u, tw.F)
+        X .+= dt .* F
+    end
+    if has_variable_density(pb)
+        update_density!(d, ws, st, pb, t + dt)
+        add_pressure_acceleration!(d, ws, st, -dt)
+    else
+        add_pressure_gradient!(d, st, -dt)
+    end
+    apply_bc!(d, st, pb, t + dt)
+    project!(d, ws, st, dt, pb, t + dt)
+    update_pressure!(d, ws, st, 0.0)
+    has_variable_density(pb) && settle_pressure!(d, ws, st, dt, pb, t + dt)
+    for (X, B) in zip(u, tw.Fprev)
+        X .= B
+        fill!(B, 0.0)
+    end
+    apply_bc!(d, st, pb, t)
+    return nothing
 end
 
 # RK3CN's predictor with a variable viscosity, from u holding R = u_{k-1} + the substep's explicit

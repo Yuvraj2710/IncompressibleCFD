@@ -165,9 +165,11 @@ end
     @test g.order_u[1] > 1.9 && g.order_p[1] > 1.9    # 2.14 and 2.0 observed
 end
 
+# RK3CN shows its second order on 32 cells (2.02): on 16, at steps twice as large, the third-order
+# part of its error still outweighs the second-order one (2.55).
 @testset "time schemes keep their order with time-dependent forcing" begin
     for (ts, p) in ((Euler(), 1), (AB2(), 2), (RK3(), 3), (RK3CN(), 2))
-        r = mms_temporal_order(MAC2(16), ts)
+        r = mms_temporal_order(MAC2(ts isa RK3CN ? 32 : 16), ts)
         @test abs(r.order[end] - p) < 0.15
     end
 end

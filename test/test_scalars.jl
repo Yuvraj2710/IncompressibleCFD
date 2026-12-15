@@ -364,6 +364,6 @@ end
     pb = WithScalars(ms, (; c = manufactured_scalar(ms; transient = true, sides = scalar_sides(:dirichlet, :neumann, :dirichlet, :neumann))))
     for (ts, p) in ((Euler(), 1), (AB2(), 2), (RK3(), 3), (RK3CN(), 2))
         r = mms_temporal_order(MAC2(8), ts; pb)
-        @test abs(r.order_c.c[end] - p) < 0.15                # 1.05, 2.00, 3.05 and 1.96 observed
+        @test abs(r.order_c.c[end] - p) < 0.15                # 1.05, 2.00, 3.05 and 2.04 observed
     end
 end

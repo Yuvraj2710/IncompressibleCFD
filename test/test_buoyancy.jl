@@ -111,16 +111,14 @@ end
 
 # The conduction state, θ = 1/2 − y at rest, is an exact steady solution at every Ra: its buoyancy
 # θ(y) ĵ is a gradient, which the pressure takes up exactly, the discrete pressure gradient at each
-# V face matching the face's mean of the two cells. The explicit schemes keep it from the first
-# step. RK3CN starts from zero pressure, and its first implicit viscous solve smooths the buoyancy
-# near the no-slip side walls into a part the projection cannot remove (1e-3 after the first step
-# here); that part decays on the viscous time scale, to 1e-14 by t = 10.
+# V face matching the face's mean of the two cells. Every scheme keeps it from the first step.
+# (RK3CN once started from zero pressure, and its first implicit viscous solve smoothed the
+# buoyancy near the no-slip side walls into a part the projection could not remove, 1e-3 here.)
 @testset "the conduction state stays at rest" begin
     box = RayleighBenard(Ra = 1e3, perturbation = 0.0)
     periodic = RayleighBenard(Ra = 5e3, L = 2.0, periodic = true, perturbation = 0.0)
-    for (pb, ts, tend) in ((box, AB2(), 2.0), (box, RK3(), 2.0), (box, RK3CN(), 20.0),
-                           (periodic, AB2(), 2.0), (periodic, RK3(), 2.0), (periodic, RK3CN(), 2.0))
-        st = simulate(pb, MAC2(16, 8), ts; tend).state
+    for pb in (box, periodic), ts in (AB2(), RK3(), RK3CN())
+        st = simulate(pb, MAC2(16, 8), ts; tend = 2.0).state
         g = st.grid
         @test maximum(abs, st.U) < 1e-13 && maximum(abs, st.V) < 1e-13
         @test maximum(abs(st.C.T[i, j] - (0.5 - (j - 1.5) * g.dy)) for i in 2:g.Nx+1, j in 2:g.Ny+1) < 1e-13
@@ -160,12 +158,12 @@ end
     @test r.order_u[end] > 1.9 && r.order_p[end] > 1.9 && r.order_c.c[end] > 1.9   # 1.96, 2.08 and 2.03 observed
 end
 
-# RK3CN's velocity needs 16 cells to show its order: 2.29 on 8 cells, 2.00 on 16.
+# RK3CN's velocity needs 32 cells to show its order: 2.64 on 8 cells, 2.45 on 16, 2.06 on 32.
 @testset "time schemes keep their order with buoyancy" begin
     ms = ManufacturedSolution(transient = true)
     pb = manufactured_buoyancy(ms; transient = true, sides = scalar_sides(:dirichlet, :neumann, :dirichlet, :neumann))
     for (ts, p) in ((Euler(), 1), (AB2(), 2), (RK3(), 3), (RK3CN(), 2))
-        r = mms_temporal_order(MAC2(ts isa RK3CN ? 16 : 8), ts; pb)
+        r = mms_temporal_order(MAC2(ts isa RK3CN ? 32 : 8), ts; pb)
         @test abs(r.order[end] - p) < 0.15 && abs(r.order_c.c[end] - p) < 0.15
     end
 end

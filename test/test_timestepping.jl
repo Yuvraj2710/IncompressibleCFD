@@ -93,3 +93,25 @@ end
         @test maximum(abs, s.fields.U .- ab) < tol
     end
 end
+
+# A fluid at rest in a closed box under gravity, (0, -1) per unit mass, which test_density.jl and
+# test_stretched.jl stratify.
+struct StillBox <: Problem end
+IncompressibleCFD.viscosity(::StillBox) = 0.01
+IncompressibleCFD.velocity_scale(::StillBox) = 1.0
+IncompressibleCFD.lid_speed(::StillBox, t) = 0.0
+IncompressibleCFD.has_forcing(::StillBox) = true
+IncompressibleCFD.forcing(::StillBox, x, y, t) = (0.0, -1.0)
+
+# Every scheme keeps it at rest from the first step, its pressure balancing its weight. RK3CN's
+# first step starts from that pressure (initial_pressure!): from the pressure zero, its implicit
+# viscous solve set the fluid moving next to the walls (by 2.2e-4 after a step of 0.01 on 32 × 32
+# cells).
+@testset "a fluid at rest under gravity stays at rest" begin
+    for N in (16, 32), ts in (Euler(), AB2(), RK3(), RK3CN()), tend in (0.01, 0.5)
+        s = simulate(StillBox(), MAC2(N), ts; tend, dt = 0.01)
+        g, P = s.state.grid, s.state.P
+        @test maximum(abs, s.state.U) < 1e-14 && maximum(abs, s.state.V) < 1e-14
+        @test maximum(abs, diff(P; dims = 2) ./ g.dy .+ 1) < 1e-12 && maximum(abs, diff(P; dims = 1)) < 1e-12
+    end
+end
