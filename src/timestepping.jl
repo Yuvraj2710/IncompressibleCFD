@@ -17,7 +17,8 @@
 # step (p̂ = 2pⁿ - pⁿ⁻¹ for Euler and AB2), so p - p̂ = O(dt²) and the dropped term costs O(dt³) per
 # (sub)step: second order, one below RK3's own. Mode by mode the extrapolation's error follows
 # ε' = c (2ε - ε_old), c = 1 - b between 0 and 1 - ρ0/ρmax for b an eigenvalue of ρ0 [∇·(1/ρ)∇]/∇²,
-# so it decays as √c: stable because ρ0 is at most ρ (b ≤ 1). The pressure term takes the mean of
+# so it decays as √c: stable because ρ0 is at most ρ (b ≤ 1). (RK3CN's Crank–Nicolson correction
+# multiplies b by a factor between 0 and 1, see its advance!.) The pressure term takes the mean of
 # the densities at the (sub)step's start and end, the density halfway through it: with the end's
 # alone a density that changes in time would leave the steps first order. The first projection of
 # a run starts from the pressure zero, where p - p̂ is the whole pressure; settle_pressure! repeats
@@ -227,8 +228,18 @@ end
 # 2ν∇², not ν∇². (With ν₀ = 0.6 max ν, a steady ν(x, y) varying by ±50% made the linearized step
 # grow tenfold at large steps; from ν₀ = max ν on, no step grew.) So ν₀ = IMPLICIT_FRACTION × the
 # largest ν at the substep's start, which leaves ν room to grow within it; larger multiples damp
-# where ν is near its largest faster, and where it is far below it more slowly. The pressure update
-# takes ν₀. A constant ν = ν₀ leaves E = 0: the scheme is RK3CN, the corrector changing nothing.
+# where ν is near its largest faster, and where it is far below it more slowly. A constant ν = ν₀
+# leaves E = 0: the scheme is RK3CN, the corrector changing nothing.
+#
+# The pressure update corrects for the Crank–Nicolson half with V's own coefficient on a gradient,
+# θ = 2ν/ρ where the pressure lives (ν/ρ for a constant ν over a variable ρ), not with ν₀
+# (update_pressure_variable!). The predictor's velocity carries the pressure gradient, on which E
+# is (θ - ν₀)∇², so mode by mode the substep passes an error of the pressure on to its increment
+# multiplied by β = 1 + (1 - θ/ν₀) m with ν₀'s correction, m = cν₀k²/(1 + cν₀k²) between 0 and 1
+# for c = α_k dt and a wavenumber k, and by β = 1 - (1 - θ/ν₀)² m² with θ's, between 0 and 1 as
+# θ ≤ 2ν₀. With a variable density the extrapolation's error then follows ε' = (1 - βb)(2ε - ε_old)
+# (b as above), which grows once βb > 4/3: with ν₀'s correction a variable viscosity and density
+# diverged at the default step from 64 × 64 cells on, β reaching 2 where ν/ρ is far below ν₀.
 function advance!(st, tw::TimeWorkspace, ws, d::Discretization, pb::Problem, ts::Union{RK3, RK3CN}, it, t, dt)
     u, nu, cs = velocity(st), viscosity(pb), scalar_fields(st)
     implicit = uses_implicit_viscous(ts)
@@ -284,7 +295,11 @@ function advance!(st, tw::TimeWorkspace, ws, d::Discretization, pb::Problem, ts:
         implicit && implicit_viscous!(d, ws, st, α * dt * ν0, pb, t)
         apply_bc!(d, st, pb, t)
         project!(d, ws, st, 2α * dt, pb, t)
-        update_pressure!(d, ws, st, implicit ? ν0 : 0.0)
+        if implicit && variable
+            update_pressure_variable!(d, ws, st, pb)
+        else
+            update_pressure!(d, ws, st, implicit ? ν0 : 0.0)
+        end
         has_variable_density(pb) && pressure_corrector!(tw, d, ws, st, pb, 2α * dt, t, k, it == 1 && k == 1)
     end
     return t

@@ -13,6 +13,17 @@ the release notes.
 
 ## [Unreleased]
 
+### Fixed
+
+- RK3CN no longer diverges when both the viscosity and the density vary, as it did at its default
+  step from 64 × 64 cells on: a Carreau fluid or a steady ν(x, y), each varying tenfold, in a fluid
+  whose density varied by as little as ±10%. Its pressure update corrects for the Crank–Nicolson
+  half of the viscous term with that term's own coefficient on a gradient where the pressure
+  lives, 2ν/ρ for the stress and ν/ρ for a constant ν over a variable density, through a new
+  interface method, `update_pressure_variable!`. It took the viscosity solved for implicitly, 1.2
+  times the largest ν/ρ, and so passed up to twice an error of the pressure on to the next step's
+  extrapolated pressure, where it grew.
+
 ## [0.5.0] - 2026-12-14
 
 Variable properties and stretched grids (roadmap phase 3, steps 8 to 10): a viscosity that varies

@@ -522,7 +522,9 @@ A uniform density repeats the constant density's flow at ν/ρ, its pressure ρ 
 fluid stratified in height stays at rest under gravity to rounding with Euler, AB2 and RK3, its
 pressure balancing its weight from the first step; RK3-CN's implicit viscous step disturbs that
 rest at the first step, whose pressure starts from zero, as much as it does with a constant
-density. A simple shear is exact for any density, and a step allocates nothing.
+density. A simple shear is exact for any density, and a step allocates nothing. With a viscosity
+that varies too, a Carreau fluid or a steady ν(x, y) each varying tenfold, and ρ from 0.5 to 1.5,
+RK3-CN at its default step on 64 × 64 cells comes within 0.3% of RK3's velocity error.
 
 **Stretched grids (MAC2).** The exact and manufactured flows above run again on three kinds of
 stretched cells, and on uniform ones for comparison: clustered toward both ends of each direction
@@ -745,7 +747,8 @@ Conventions a discretization must respect:
   `viscosity_model`. `stress_divergence!` gives ∇·[2ν S(u)] and returns the largest ν. The explicit
   schemes take it in place of ν∇²u; RK3CN takes ν₀∇²u implicitly through `implicit_viscous!`, ν₀
   being 1.2 times that largest ν, and the rest explicitly, solving twice per substep (a predictor
-  and a corrector).
+  and a corrector). Its pressure update then corrects for the Crank–Nicolson half with the stress's
+  own coefficient on a gradient, 2ν where the pressure lives, through `update_pressure_variable!`.
 - A variable density is optional as well. A discretization that applies it says so with
   `supports_variable_density` (MAC2); for the others `simulate` refuses a problem with a
   `density_model`. `update_density!` takes the density at time t from the model and the scalars,
@@ -754,7 +757,9 @@ Conventions a discretization must respect:
   term (1/ρ)∇p is split as Dodd & Ferrante (2014) do: `add_pressure_acceleration!` adds (1/ρ)∇p̂,
   p̂ extrapolated in time, `project!` stays the projection with a constant coefficient,
   `update_pressure!` adds ρ0 φ, ρ0 being the least density, and after the run's first projection
-  `settle_pressure!` makes it the projection with the coefficient 1/ρ.
+  `settle_pressure!` makes it the projection with the coefficient 1/ρ. RK3CN's
+  `update_pressure_variable!` adds ρ0 (φ − (θ/2)∇·u*), θ being the viscous term's coefficient on a
+  gradient where the pressure lives, ν/ρ (2ν/ρ with a viscosity model).
 
 ## Adding a discretization (e.g. DGSEM)
 
@@ -816,8 +821,8 @@ it shares MAC2's state layout and solver layer but has its own operators.
    | `supports_boundary_conditions(d, pb)` | optional: true if it imposes `boundary_conditions(pb)`; without it, the cavity's walls only | every condition; with `psolver = :cg`, walls and inflows | the default, the cavity's walls |
    | `supports_scalars(d, pb)` and the scalar methods | optional, for transported scalars: `scalar_fields(st)`, `apply_scalar_bc!`, `scalar_convection!` (∇·(uc)), `scalar_laplacian!`, `add_scalar_sources!`, `implicit_scalar_diffusion!` and `scalar_error`, each mirroring the velocity's; without them, problems with scalars are refused | cell centres with a ghost layer, fluxes through the velocity's faces, implicit diffusion by fast transforms | the default, no scalars |
    | `supports_buoyancy(d, pb)` and `add_buoyancy!(F, d, ws, st, pb, t)` | optional, for scalars that push the flow: F += −β(c − c₀)g of every such scalar; without them, problems whose scalars have a buoyancy are refused | at the faces, the mean of the two cells either side | the default, no buoyancy |
-   | `supports_variable_viscosity(d, pb)` and `stress_divergence!(S, d, ws, st, pb, t)` | optional, for a `viscosity_model(pb)`: S = ∇·[2ν S(u)] with ν from the model, returning the largest ν; without them, problems with a model are refused | normal stresses at the cell centres, shear stresses at the nodes, each with the model's viscosity there | the default, constant viscosity |
-   | `supports_variable_density(d, pb)`, `update_density!(d, ws, st, pb, t)`, `divide_by_density!(F, d, ws, st)`, `add_pressure_acceleration!(d, ws, st, c)` and `settle_pressure!(d, ws, st, dt, pb, t)` | optional, for a `density_model(pb)`: the density at t, keeping the one before, returning the least; F ./= ρ; u += c(1/ρ)∇p with the pressure term's density; the run's first projection repeated until it is the one with the coefficient 1/ρ; without them, problems with a model are refused | ρ at the cell centres, a face taking the mean of the two cells either side, and the pressure term the mean of the (sub)step's start and end | the default, constant density |
+   | `supports_variable_viscosity(d, pb)`, `stress_divergence!(S, d, ws, st, pb, t)` and `update_pressure_variable!(d, ws, st, pb)` | optional, for a `viscosity_model(pb)`: S = ∇·[2ν S(u)] with ν from the model, returning the largest ν; RK3CN's p += ρ0(φ − (θ/2)∇·u*), θ = 2ν/ρ where p lives (ρ = ρ0 = 1 without a density); without them, problems with a model are refused | normal stresses at the cell centres, shear stresses at the nodes, each with the model's viscosity there; θ at the cell centres | the default, constant viscosity |
+   | `supports_variable_density(d, pb)`, `update_density!(d, ws, st, pb, t)`, `divide_by_density!(F, d, ws, st)`, `add_pressure_acceleration!(d, ws, st, c)`, `settle_pressure!(d, ws, st, dt, pb, t)` and `update_pressure_variable!(d, ws, st, pb)` | optional, for a `density_model(pb)`: the density at t, keeping the one before, returning the least; F ./= ρ; u += c(1/ρ)∇p with the pressure term's density; the run's first projection repeated until it is the one with the coefficient 1/ρ; RK3CN's p += ρ0(φ − (θ/2)∇·u*), θ = ν/ρ where p lives (2ν/ρ with a viscosity model); without them, problems with a model are refused | ρ at the cell centres, a face taking the mean of the two cells either side, and the pressure term the mean of the (sub)step's start and end | the default, constant density |
 
 4. Verify it with the same calls used for MAC2, and add them to `test/` the way
    [test/test_interface.jl](test/test_interface.jl) does (for the DGSEM,
