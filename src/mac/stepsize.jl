@@ -26,6 +26,16 @@ stable_dt(g::Grid, p::Params, ::AB2; safety = 0.5) = safety * min(hconv(g) / abs
 # Schemes whose step does not depend on the convection scheme ignore it.
 stable_dt(g::Grid, p::Params, ts::TimeScheme, ::ConvectionScheme; kw...) = stable_dt(g, p, ts; kw...)
 
+# A scalar's step (MAC2's stable_dt), p.nu being its diffusivity. Convected by a TVD limiter, a
+# scalar needs no diffusion to be stable with Euler or AB2, so its step drops their last limit,
+# which central convection needs: the limiter's upwind bias spreads the eigenvalues over a disc
+# reaching -2(|u|/Δx + |v|/Δy) (see RK3's below), inside Euler's stability region while
+# (|u|/Δx + |v|/Δy) dt <= 1 and AB2's while it is at most 1/2. The velocity's own step, which
+# keeps that last limit with ν > 0, holds it to 0.71 for Euler and 0.35 for AB2 on square cells.
+scalar_stable_dt(g::Grid, p::Params, ts::TimeScheme, cs::ConvectionScheme) = stable_dt(g, p, ts, cs)
+scalar_stable_dt(g::Grid, p::Params, ::Euler, ::Limiter; safety = 0.5) = safety * min(hconv(g) / abs(p.ulid), hvisc2(g) / (4p.nu))
+scalar_stable_dt(g::Grid, p::Params, ::AB2, ::Limiter; safety = 0.5) = safety * min(hconv(g) / abs(p.ulid), hvisc2(g) / (8p.nu))
+
 # RK3 is stable to |λ dt| = √3 on the imaginary axis and 2.51 on the negative real axis.
 # Central convection has |λ| <= |u| / Δx + |v| / Δy <= 2U / h_c and the Laplacian 8ν / h_ν².
 # Upwind-biased convection (Blend and the TVD limiters) spreads the eigenvalues over a disc

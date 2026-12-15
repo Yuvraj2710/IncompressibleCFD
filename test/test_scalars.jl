@@ -341,7 +341,19 @@ end
     @test dt(with(1.0), RK3CN()) == dt(pb, RK3CN())         # implicit: does not
     @test dt(WithScalars(pb, (; T = insulated(0.02), Y = insulated(1e-4))), AB2()) == dt(with(1e-4), AB2())
     @test_throws "scalar diffusivities" simulate(with(0.0), d, Euler(); tend = 0.1)
+    @test_throws "only if a TVD limiter convects it" simulate(with(0.0), d, AB2(); tend = 0.1)
     @test dt(with(0.0), RK3()) == dt(pb, RK3())
+    # A TVD limiter needs no diffusion, so with one Euler and AB2 take the velocity's step, unless
+    # the scalar's diffusion binds; at that step the limiter keeps the scalar within its bounds
+    # (from 1/32 to 31/32 here), which central differences overshoot (to -0.059 and -0.040).
+    tvd = MAC2(16; scalar_scheme = VanLeer())
+    for ts in (Euler(), AB2())
+        @test IncompressibleCFD.stable_dt(tvd, with(0.0), ts) == IncompressibleCFD.stable_dt(tvd, with(1e-4), ts) == dt(pb, ts)
+        @test IncompressibleCFD.stable_dt(tvd, with(1.0), ts) < dt(pb, ts)
+        ramp = WithScalars(pb, (; c = Scalar(diffusivity = 0.0, bcs = INSULATED, initial = (x, y) -> x)))
+        c = simulate(ramp, tvd, ts; tend = 2.0).state.C.c[2:end-1, 2:end-1]
+        @test 1/32 - 1e-12 < minimum(c) && maximum(c) < 31/32 + 1e-12
+    end
 end
 
 # Second order through every kind of side, the flow's velocity known exactly (examples/exact_solutions/).

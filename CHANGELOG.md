@@ -33,6 +33,11 @@ the release notes.
   times smaller on 32 × 32 cells (1.1 to 1.4 times with a variable density). With it gone, the
   third-order part of RK3CN's error shows at the default steps of coarse grids, where its measured
   order now exceeds 2 (2.55 on 16 × 16 cells, 2.02 on 32 × 32).
+- Euler and AB2 no longer limit the step of a scalar convected by a TVD limiter to 2κ/U² and
+  κ/U², which central convection needs and a limiter does not: without diffusion such a scalar had
+  no default step, and `simulate` asked for `dt`. Its step is now the velocity's, unless its
+  diffusion needs a smaller one, and at it the limiter keeps the scalar within its bounds. With
+  central differences or a blend, the error now says that a limiter, or RK3 and RK3CN, give one.
 
 ## [0.5.0] - 2026-12-14
 

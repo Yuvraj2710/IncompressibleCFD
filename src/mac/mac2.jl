@@ -199,9 +199,10 @@ implicit_viscous!(d::MAC2, ws::MACWorkspace, st::Fields, c, pb::Problem, t) =
 
 # The velocity's step, and each scalar's with its diffusivity and convection scheme, whichever is
 # smallest. A small diffusivity can bind as well as a large one: Euler and AB2 with central
-# convection need diffusion to be stable, dt <= 2κ/U² and κ/U². So the velocity's step with a
-# variable viscosity is the smaller of those for the bounds of its model, and with a variable
-# density, whose viscous term has the coefficient ν/ρ, for the bounds of ν/ρ.
+# convection need diffusion to be stable, dt <= 2κ/U² and κ/U² (a scalar convected by a TVD
+# limiter does not, scalar_stable_dt). So the velocity's step with a variable viscosity is the
+# smaller of those for the bounds of its model, and with a variable density, whose viscous term
+# has the coefficient ν/ρ, for the bounds of ν/ρ.
 function stable_dt(d::MAC2, pb::Problem, ts::TimeScheme)
     U, (νlo, νhi) = velocity_scale(pb), viscosity_bounds(pb)
     if has_variable_density(pb)
@@ -212,7 +213,7 @@ function stable_dt(d::MAC2, pb::Problem, ts::TimeScheme)
     dt = stable_dt(g, Params(U / νhi, U, νhi), ts, d.scheme)
     νlo == νhi || (dt = min(dt, stable_dt(g, Params(U / νlo, U, νlo), ts, d.scheme)))
     for κ in diffusivities(pb)
-        dt = min(dt, stable_dt(g, Params(U / κ, U, κ), ts, d.scalar_scheme))
+        dt = min(dt, scalar_stable_dt(g, Params(U / κ, U, κ), ts, d.scalar_scheme))
     end
     return dt
 end
