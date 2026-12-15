@@ -134,25 +134,16 @@ end
     end
 end
 
-# Fluid at rest in a closed box under gravity, (0, -1) per unit mass.
-struct StillBox <: Problem end
-ICFD.viscosity(::StillBox) = 0.01
-ICFD.velocity_scale(::StillBox) = 1.0
-ICFD.lid_speed(::StillBox, t) = 0.0
-ICFD.has_forcing(::StillBox) = true
-ICFD.forcing(::StillBox, x, y, t) = (0.0, -1.0)
-
-# A fluid whose density varies with height alone stays at rest under gravity, the pressure
-# balancing its weight, dp/dy = -ρ at every face: from the first step, which settles the pressure
-# from zero to that, whether the density is prescribed or carried by the flow. (RK3CN's implicit
-# viscous step disturbs the rest at the first step, its pressure from zero, as much as with a
-# constant density; the disturbance then decays.)
+# A fluid whose density varies with height alone stays at rest under gravity (StillBox,
+# test_timestepping.jl), the pressure balancing its weight, dp/dy = -ρ at every face: from the
+# first step, which settles the pressure to that, whether the density is prescribed or carried by
+# the flow.
 @testset "a stratified fluid at rest stays at rest" begin
     ρ(y) = 2 - tanh((y - 0.5) / 0.1)                              # heavier below, from 3 to 1
     prescribed = WithDensity(StillBox(), PrescribedDensity((x, y, t) -> ρ(y); bounds = (1, 3)))
     carried = WithDensity(WithScalars(StillBox(), (; ρ = insulated(0.0; initial = (x, y) -> ρ(y)))),
                           ScalarDensity(c -> c.ρ; bounds = (1, 3)))
-    for pb in (prescribed, carried), ts in (Euler(), AB2(), RK3())
+    for pb in (prescribed, carried), ts in (Euler(), AB2(), RK3(), RK3CN())
         s = simulate(pb, MAC2(12, 16), ts; tend = 1.0, dt = 0.01)
         g, P = s.state.grid, s.state.P
         @test maximum(abs, s.state.U) < 1e-14 && maximum(abs, s.state.V) < 1e-14
@@ -207,7 +198,7 @@ end
                            (manufactured_density(PoiseuilleFlow(periodic = false)), n -> (2n, n), false),
                            (manufactured_density(CouetteFlow(); transient = true), n -> (n, n), false))
         r = mms_convergence(n -> MAC2(cells(n)...), (16, 32, 64); pb, tend = 0.25)
-        @test r.order_u[end] > 1.9                                    # 1.96 to 2.00 observed
+        @test r.order_u[end] > 1.9                                    # 1.92 to 2.00 observed
         p && @test r.order_p[end] > 1.9                               # 2.03 and 2.00
     end
     carried = manufactured_density(WithScalars(ms, (; ρ = manufactured_scalar(ms; diffusivity = 0.0, a = 0.3, b = 0.2)));
@@ -238,12 +229,12 @@ end
     @test abs(mms_temporal_order(MAC2(8), Euler(); pb, T = 0.1).order[end] - 1) < 0.15     # 1.05 observed
     @test mms_temporal_order(MAC2(8), AB2(); pb, T = 0.1).order[end] > 1.9                  # 2.00
     @test mms_temporal_order(MAC2(16), RK3(); pb).order[end] > 1.9                          # 2.25
-    @test mms_temporal_order(MAC2(16), RK3CN(); pb).order[end] > 1.9                        # 2.84
+    @test mms_temporal_order(MAC2(16), RK3CN(); pb).order[end] > 1.9                        # 3.00
     # with the density carried by the flow, updated at each substep's end from the scalar there
     carried = manufactured_density(WithScalars(tms, (; ρ = manufactured_scalar(tms; diffusivity = 0.0, a = 0.3, b = 0.2, transient = true)));
                                    density = ScalarDensity(c -> c.ρ; bounds = (0.5, 1.5)))
     r = mms_temporal_order(MAC2(16), RK3CN(); pb = carried)
-    @test r.order[end] > 1.9 && r.order_c.ρ[end] > 1.9                                       # 2.93 and 2.90
+    @test r.order[end] > 1.9 && r.order_c.ρ[end] > 1.9                                       # 2.96 and 2.89
 end
 
 # RK3CN at its default step with both a viscosity and a density that vary: a Carreau fluid whose

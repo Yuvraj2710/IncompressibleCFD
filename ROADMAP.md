@@ -94,9 +94,9 @@ merge, and each phase is released as a new minor version once all its steps have
     solve per scalar on the solver layer). The scalars are passive: the flow is unchanged by them
     bit for bit, and runs without them repeat the earlier arithmetic bit for bit.
   - **Verification.** Manufactured scalars carried by exact flows through every kind of side
-    converge at second order with central and van Leer convection (orders 1.95 to 2.36 from
+    converge at second order with central and van Leer convection (orders 1.96 to 2.36 from
     N = 64 to 128), and the time schemes keep their orders (Euler 1.05, AB2 2.00, RK3 3.11,
-    RK3-CN 1.99). A front between 0 and 1 stays within its bounds to 6e-14 with every limiter.
+    RK3-CN 2.00). A front between 0 and 1 stays within its bounds to 6e-14 with every limiter.
   - **Other discretizations.** MAC4 and the DGSEM refuse problems with scalars
     (`supports_scalars`).
 - Step 7, Boussinesq buoyancy: a scalar with a `Buoyancy` (expansion β, gravity g, reference c₀)
@@ -111,7 +111,7 @@ merge, and each phase is released as a new minor version once all its steps have
     that pushes it, converge at second order in both through every kind of side (orders 1.96 to
     2.00 from N = 64 to 128), the pressure too at a steady state, and the time schemes keep their
     orders (velocity and scalar: Euler 1.05 and 1.05, AB2 2.00 and 2.00, RK3 3.03 and 3.11, RK3-CN
-    2.00 and 1.99).
+    2.44 and 2.00; its velocity 2.06 on 32 × 32 cells).
   - **Validation.** Four examples, each extrapolated from three grids where the flow is steady:
     - [examples/differentially_heated_cavity/](examples/differentially_heated_cavity/): de Vahl
       Davis (1983) at Ra = 10³–10⁶ and Le Quéré (1991) up to 10⁸. The mean Nusselt numbers agree
@@ -152,7 +152,7 @@ merge, and each phase is released as a new minor version once all its steps have
     side (orders 1.91 to 2.03 from N = 64 to 128; 3.23 for the periodic Taylor–Green vortex in the
     Carreau fluid). The pressure converges at second order too, except in the corners where an
     inflow meets another side, where it is first order as with a constant viscosity. The time
-    schemes keep their orders (Euler 1.05, AB2 2.00, RK3 3.04, RK3-CN 2.02).
+    schemes keep their orders (Euler 1.05, AB2 2.00, RK3 3.04, RK3-CN 2.30; 2.05 on 32 × 32 cells).
   - **Validation.** [examples/non_newtonian_cavity/](examples/non_newtonian_cavity/):
     - Bingham plastics against Syrakos, Georgiou & Alexandrou. In creeping flow at Bn = 2 (2013),
       our centreline is within 9.7 × 10⁻⁴ of theirs on 256², and the two extrapolations within
@@ -186,7 +186,7 @@ merge, and each phase is released as a new minor version once all its steps have
     meets another side, where it is first order as with a constant density. With the density
     carried by the flow as a scalar without diffusion, the velocity, pressure and density converge
     at second order (2.00, 2.00 and 1.94). In time Euler is first order (1.06) and AB2 second
-    (2.00), and RK3 and RK3-CN fall toward second order (2.05 and 2.52 on the smallest steps). A
+    (2.00), and RK3 and RK3-CN fall toward second order (2.05 and 2.51 on the smallest steps). A
     uniform density repeats the constant density's flow at ν/ρ, a fluid stratified in height stays
     at rest under gravity, and a simple shear is exact whatever the density.
   - **Other discretizations.** MAC4 and the DGSEM refuse a variable density
@@ -210,7 +210,7 @@ merge, and each phase is released as a new minor version once all its steps have
     except in the corners where an inflow meets another side, as on uniform cells. So do a
     transported scalar diffused through the dense lines (2.00 to 2.09) and the flow of a fluid with
     a variable viscosity or density (velocity 1.99 to 2.09), and the time schemes keep their orders
-    (Euler 1.06, AB2 2.00, RK3 2.99, RK3-CN 2.46). Cells of equal width laid out by a map repeat
+    (Euler 1.06, AB2 2.00, RK3 2.99, RK3-CN 2.47). Cells of equal width laid out by a map repeat
     the uniform runs to rounding, central convection conserves kinetic energy to rounding, and a
     simple shear and a fluid stratified at rest stay exact.
   - **What clustering buys.** In Stokes' second problem, cells clustered toward the oscillating
@@ -376,9 +376,10 @@ order of √(ρmax/ρ0) times fewer, should replace the repetitions. RK3-CN take
 implicitly, and corrects the pressure for it with ν/ρ where the pressure lives (2ν/ρ with a
 viscosity model, see above). A density that the flow does not carry conserves no mass unless the
 flow runs along its contours, so a prescribed one suits manufactured solutions and flows such as a
-stratified fluid at rest. RK3-CN's first step disturbs a fluid at rest under gravity (by 3 × 10⁻⁵
-on 12 × 16 cells with dt = 0.01 and ν = 0.01), with a constant density as with a variable one: its
-implicit viscous solve sees the weight before the projection, whose pressure starts from zero.
+stratified fluid at rest. RK3-CN's first step starts from the pressure that balances the initial
+state, found by a projected Euler step: from the pressure zero, its implicit viscous solve saw the
+weight of a fluid at rest before the projection did and set it moving (by 3 × 10⁻⁵ on 12 × 16
+cells with dt = 0.01 and ν = 0.01), with a constant density as with a variable one.
 
 **Stretched grids** (step 10). The control volume of a velocity on a face is made of halves of
 the two cells either side of the face, so its other two sides cut through both cells. The

@@ -469,7 +469,7 @@ end
 @testset "MAC2 is second order with no-slip walls moving on every side" begin
     tg = TaylorGreenVortex(Re = 10.0)
     r = mms_convergence(n -> MAC2(n), (16, 32); pb = WithBCs(tg, sliding_walls(tg)), tend = 2.0, dt = 2.0 / 3200)
-    @test r.order_u[1] > 1.9 && r.order_p[1] > 1.9                    # 1.95 and 2.03 observed
+    @test r.order_u[1] > 1.9 && r.order_p[1] > 1.9                    # 1.95 and 2.02 observed
 end
 
 # Manufactured flows for each kind of side: the stream function ψ = U0 y + A g(t) X(x/Lx) Y(y/Ly)

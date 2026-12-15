@@ -36,6 +36,10 @@ function mms(; Ns = (16, 32, 64, 128), schemes = (Central(), VanLeer()))
             println(rpad(nameof(typeof(ts)), 6), " error ", round.(r.e, sigdigits = 3), "  order ", round.(r.order, digits = 2))
         end
     end
+    # RK3CN's error has a third-order part, from RK3, which outweighs its second-order one at the
+    # default steps on MAC2's 16 cells; on 32, whose steps are half as large, the second order shows.
+    r = mms_temporal_order(MAC2(32), RK3CN())
+    println("\nMAC2, RK3CN on N = 32: error ", round.(r.e, sigdigits = 3), "  order ", round.(r.order, digits = 2))
 end
 
 mms()

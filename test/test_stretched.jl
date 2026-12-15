@@ -154,7 +154,7 @@ end
     end
     ρ(y) = 2 - tanh((y - 0.5) / 0.1)
     still = WithDensity(StillBox(), PrescribedDensity((x, y, t) -> ρ(y); bounds = (1, 3)))
-    for ts in (Euler(), AB2(), RK3())
+    for ts in (Euler(), AB2(), RK3(), RK3CN())
         s = simulate(still, MAC2(12, 16; x = BOTH, y = ClusteredSpacing(1.5; toward = :south)), ts; tend = 0.5, dt = 0.01)
         g, P = s.state.grid, s.state.P
         @test maximum(abs, s.state.U) < 1e-14 && maximum(abs, s.state.V) < 1e-14
