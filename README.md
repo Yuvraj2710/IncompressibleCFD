@@ -165,8 +165,10 @@ side, take functions of `(s, t)` as the velocity's do:
 A scalar without a buoyancy is passive: the flow is the same, bit for bit, with it or without.
 MAC2 convects the scalars with its velocity's scheme or with another
 (`MAC2(n; scalar_scheme = VanLeer())`), and diffuses them implicitly with RK3-CN and explicitly
-with the other schemes; the default step accounts for each one's diffusivity, and a steady run
-waits for them too. MAC4 and the DGSEM refuse problems with scalars.
+with the other schemes; the default step accounts for each one's diffusivity and scheme, and a
+steady run waits for them too. Euler and AB2 have a default step for a scalar without diffusion
+only if a TVD limiter convects it: with central differences they need it to diffuse. MAC4 and the
+DGSEM refuse problems with scalars.
 
 A scalar with a `buoyancy` pushes the flow. `Buoyancy(expansion = β, gravity = (gx, gy),
 reference = c₀)` adds the body force −β(c − c₀)g to the momentum equation (the Boussinesq

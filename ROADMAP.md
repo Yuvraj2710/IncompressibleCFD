@@ -322,7 +322,10 @@ backward-facing step), the first step convects with the fluid still at rest insi
 ∇·(uc) alone moved a uniform scalar by up to 0.1 there in one step. The scalars' explicit terms are
 taken at the (sub)step's start, like the velocity's, with their sides' data at that time. Loops
 over the scalars go through `map` (`each_scalar` in [src/timestepping.jl](src/timestepping.jl)):
-a `for` loop over `zip` of their NamedTuples allocated once there were two of them.
+a `for` loop over `zip` of their NamedTuples allocated once there were two of them. A scalar's
+default step adds its own limits to the velocity's. With central convection, Euler and AB2 need
+the scalar to diffuse, dt ≤ 2κ/U² and κ/U²; a TVD limiter's upwind bias keeps it stable without,
+so with one they drop that limit, and the velocity's own step, which keeps it with ν, binds.
 
 **Buoyancy** (step 7). The force at a face is the mean of the scalar in the two cells either side,
 which is exact for a linear scalar: a stratified fluid at rest stays at rest, its buoyancy a
