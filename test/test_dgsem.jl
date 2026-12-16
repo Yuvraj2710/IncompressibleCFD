@@ -46,6 +46,18 @@ end
         @test F[1][2, 3] == ICFD.forcing(pb, ICFD.nodexy(d, 2, 3)..., 0.3)[1]
         @test 0 < ICFD.stable_dt(d, pb, RK3CN())
     end
+    # point_value: exact on polynomials of degree p in each element, wherever the point (walls,
+    # faces, corners), and the mean of the two traces on a face between elements.
+    d = DGSEM(3, 4)
+    f(x, y) = x^4 - 2x^2 * y^3 + y^4 + 0.3x * y
+    A = [f(ICFD.nodexy(d, I, J)...) for I in 1:d.line.N, J in 1:d.line.N]
+    for (x, y) in ((0.0, 0.0), (1.0, 1.0), (0.123, 0.987), (1 / 3, 0.5), (2 / 3, 1 / 3), (0.999, 0.001))
+        @test ICFD.point_value(d, A, x, y) ≈ f(x, y) atol = 1e-14
+    end
+    A[1:d.p+1, :] .+= 1                                    # a jump of 1 across the face x = 1/3
+    @test ICFD.point_value(d, A, 1 / 3, 0.4) ≈ f(1 / 3, 0.4) + 0.5
+    @test ICFD.point_value(d, A, 0.2, 0.4) ≈ f(0.2, 0.4) + 1
+    @test_throws ArgumentError ICFD.point_value(d, A, 1.01, 0.5)
 end
 
 @testset "DGSEM 1D operators" begin

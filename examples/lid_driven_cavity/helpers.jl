@@ -18,6 +18,23 @@ function centreline_errors(s, (yr, ur), (xr, vr); interp = interp1)
             v = maximum(abs(interp(p.xs, p.vs, x) - v) for (x, v) in zip(xr, vr)))
 end
 
+# The same for a DGSEM solution, its polynomials evaluated at the reference points: interpolating
+# between its nodes would add an error of its own.
+function dg_centreline_errors(s, (yr, ur), (xr, vr))
+    d, (U, V) = s.discretization, IncompressibleCFD.velocity(s.state)
+    return (u = maximum(abs(IncompressibleCFD.point_value(d, U, 0.5, y) - u) for (y, u) in zip(yr, ur)),
+            v = maximum(abs(IncompressibleCFD.point_value(d, V, x, 0.5) - v) for (x, v) in zip(xr, vr)))
+end
+
+# A DGSEM solution's centrelines sampled at n equally spaced points, the walls included, laid out
+# as profiles' are: for the extrema (extremum needs equal spacing) and the plots.
+function dg_profiles(s; n = 2001)
+    d, (U, V) = s.discretization, IncompressibleCFD.velocity(s.state)
+    t = collect(range(0, 1, length = n))
+    return (ys = t, us = [IncompressibleCFD.point_value(d, U, 0.5, y) for y in t],
+            xs = t, vs = [IncompressibleCFD.point_value(d, V, x, 0.5) for x in t])
+end
+
 # Centreline extrema at Re = 1000 from Papadopoulos's independent benchmark (acenumerics.com),
 # which agrees with Botella & Peyret to ~1e-7 where both tabulate values.
 const REF_UMIN = (-0.3885698, 0.1716968)    # (min u, y) on x = 0.5
