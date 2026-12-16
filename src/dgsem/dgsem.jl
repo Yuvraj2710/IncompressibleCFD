@@ -150,6 +150,24 @@ function centerlines(d::DGSEM, st::DGState)
     return (; yu, u_cl, xv, v_cl)
 end
 
+# A velocity component's polynomial at (x, y) in the unit square. Interpolating between the nodes
+# instead would add an error of its own. A point on a face between two elements gets the mean of
+# their traces, as in line_profile.
+point_value(d::DGSEM, A, x, y) = dot(line_weights(d, x), A, line_weights(d, y))
+
+# The weights over a line's N nodes that evaluate the polynomial at x: the Lagrange basis of the
+# element holding x, or the mean of both elements' at a face between two.
+function line_weights(d::DGSEM, x)
+    0 <= x <= 1 || throw(ArgumentError("x = $x is outside the unit square"))
+    K, n, t = d.K, d.p + 1, x * d.K
+    r = round(Int, t)
+    es = isapprox(t, r; atol = 1e-12) && 0 < r < K ? (r, r + 1) : (min(floor(Int, t) + 1, K),)
+    w = zeros(d.line.N)
+    for e in es
+        w[element(e, n)] .+= vec(interpolation_matrix(d.ξ, [2 * (t - e + 1) - 1])) ./ length(es)
+    end
+    return w
+end
 
 function velocity_error(d::DGSEM, st::DGState, pb, t)
     check_exact(pb)

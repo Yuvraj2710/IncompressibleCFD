@@ -20,6 +20,19 @@ include(joinpath(@__DIR__, "helpers.jl"))
             @test e.u ≈ 0.01 && e.v ≈ 0.01
         end
     end
+    # A DGSEM solution is scored by its polynomials, exact here for fields of degree p.
+    d = DGSEM(3, 4)
+    st = IncompressibleCFD.DGState(d)
+    for I in CartesianIndices(st.U)
+        x, y = IncompressibleCFD.nodexy(d, Tuple(I)...)
+        st.U[I], st.V[I] = y^2 - y, x^3
+    end
+    s = (discretization = d, state = st)
+    (yr, _), (xr, _) = reference("botella_re1000_u.csv"), reference("botella_re1000_v.csv")
+    e = dg_centreline_errors(s, (yr, yr .^ 2 .- yr .+ 0.01), (xr, xr .^ 3 .- 0.01))
+    @test e.u ≈ 0.01 && e.v ≈ 0.01
+    p = dg_profiles(s)
+    @test p.us ≈ p.ys .^ 2 .- p.ys && p.vs ≈ p.xs .^ 3 && first(p.ys) == 0 && last(p.ys) == 1
     xs = range(0, 1, length = 11)                     # vertices between the samples
     @test all(extremum(xs, (xs .- 0.33) .^ 2 .- 0.5, argmin) .≈ (-0.5, 0.33))
     @test all(extremum(xs, 0.5 .- (xs .- 0.71) .^ 2, argmax) .≈ (0.5, 0.71))
@@ -30,13 +43,13 @@ end
 # solution differs from it by that much), so at Re = 100 this checks the setup, not the accuracy.
 @testset "Re = 100 against Ghia, Ghia & Shin (1982)" begin
     ref = (reference("ghia_re100_u.csv"), reference("ghia_re100_v.csv"))
-    for (d, ts, interp) in ((MAC2(32), AB2(), interp1), (MAC4(16), RK3CN(), interp3))
+    for (d, ts, interp) in ((MAC2(32), AB2(), interp1), (MAC4(16), RK3CN(), interp3), (DGSEM(4, 6), RK3CN(), nothing))
         s = simulate(LidDrivenCavity(Re = 100.0), d, ts; tol = 1e-6)
         @test s.residual <= 1e-6                     # reached steady state
         @test s.divmax < 1e-8                        # projection works
-        e = centreline_errors(s, ref...; interp)
-        @test e.u < 8e-3                             # 2.0e-3 (MAC2) and 4.5e-3 (MAC4) observed
-        @test e.v < 1.2e-2                           # 8.4e-3 and 3.8e-3
+        e = d isa DGSEM ? dg_centreline_errors(s, ref...) : centreline_errors(s, ref...; interp)
+        @test e.u < 8e-3                             # 2.0e-3 (MAC2), 4.5e-3 (MAC4) and 4.7e-3 (DGSEM) observed
+        @test e.v < 1.2e-2                           # 8.4e-3, 3.8e-3 and 8.9e-3
     end
 end
 
@@ -77,4 +90,24 @@ end
     e = centreline_errors(s, ref...; interp = interp3)
     @test e.u < 8e-3
     @test e.v < 8e-3
+end
+
+# The DGSEM on 8 × 8 elements of degree 6 (56 nodes a side), scored by its polynomials: errors
+# 3.25e-3 (u) and 4.71e-3 (v), against MAC4's 6.96e-3 and 6.90e-3 on 48 × 48 cells, and extrema
+# within 4.7e-3 of the reference and 9e-4 of their locations. The error bounds sit about 20% above.
+@testset "Re = 1000 against Botella & Peyret (1998), DGSEM" begin
+    ref = (reference("botella_re1000_u.csv"), reference("botella_re1000_v.csv"))
+    s = simulate(LidDrivenCavity(Re = 1000.0), DGSEM(8, 6), RK3CN(); tol = 1e-5)
+    @test s.residual <= 1e-5
+    @test s.divmax < 1e-10
+    e = dg_centreline_errors(s, ref...)
+    @test e.u < 4e-3
+    @test e.v < 5.6e-3
+    c = dg_profiles(s)
+    for (ex, r, bound) in ((extremum(c.ys, c.us, argmin), REF_UMIN, 3e-3),
+                           (extremum(c.xs, c.vs, argmax), REF_VMAX, 3e-3),
+                           (extremum(c.xs, c.vs, argmin), REF_VMIN, 6e-3))
+        @test abs(ex[1] - r[1]) < bound            # 2.1e-3, 2.3e-3 and 4.7e-3 observed
+        @test abs(ex[2] - r[2]) < 2e-3             # 9e-4, 6e-4 and 4e-4
+    end
 end
