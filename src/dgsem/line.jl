@@ -1,0 +1,136 @@
+# The one-dimensional operators of the DGSEM, on a line of K elements across [0, 1]. The velocity
+# has degree p, at the p + 1 LGL nodes of each element, numbered element by element, N = K(p + 1)
+# in all: every face between two elements holds two velocity nodes, the traces either side. The
+# pressure has degree p - 1, at the p Gauss nodes of each element, Np = Kp in all. Equal degrees
+# would not be stable: solved directly, the Stokes problem with a degree-p pressure and central
+# fluxes does not converge at p = 1 and loses its order with refinement at p = 3, while this pair
+# converges at p + 1 in the velocity for p = 1 to 4.
+#
+# On the Cartesian mesh each linear operator of the DGSEM is one of these along x combined with one
+# along y (operators.jl): a face's integral is the LGL quadrature along the face, whose weights the
+# 2D mass matrix divides out again, so the face terms act along the line across the face alone.
+# With the quadrature weights ω of the velocity nodes and ωp of the pressure nodes (the mass
+# matrices, diagonal):
+#   Π   interpolates the pressure to the velocity nodes, and R = Ωp⁻¹ Πᵀ Ω projects back: R Π = I,
+#       as p + 1 LGL nodes integrate products of two pressures (degree 2p - 2) exactly;
+#   G   the pressure's gradient at the velocity nodes in strong form, with the central flux {p} on
+#       the faces between elements and none on the walls;
+#   Dv  the divergence of the velocity component normal to the walls, at the pressure nodes: R
+#       times the strong form with the central flux {u} and the walls' normal velocity, zero.
+#       ωp Dv = -(ω G)ᵀ, so the projection's operator Dv G is symmetric in ωp and negative
+#       semidefinite, with the constants as its null space;
+#   Lv  the velocity's Laplacian by the symmetric interior penalty method (Arnold, Brezzi, Cockburn
+#       & Marini 2002), the walls' values imposed weakly by Nitsche's terms: Lv u + g₀ lo + g₁ hi
+#       for the values g₀ at 0 and g₁ at 1. With the penalty (p + 1)²/h, ω Lv is symmetric and
+#       negative definite up to p = 10 at least (0.8 times that penalty is not, from p = 10 on).
+struct DGLine
+    n::Int                      # velocity nodes per element, p + 1
+    N::Int                      # velocity nodes on the line, K(p + 1)
+    Np::Int                     # pressure nodes on the line, Kp
+    jac::Float64                # the elements' Jacobian, h/2
+    Dj::Matrix{Float64}         # derivative within an element, D/jac
+    x::Vector{Float64}          # velocity node coordinates
+    ω::Vector{Float64}          # and weights, jac w_i (LGL)
+    xp::Vector{Float64}         # pressure node coordinates
+    ωp::Vector{Float64}         # and weights (Gauss)
+    Π::Matrix{Float64}          # N x Np
+    R::Matrix{Float64}          # Np x N
+    G::Matrix{Float64}          # N x Np
+    Dv::Matrix{Float64}         # Np x N
+    Lv::Matrix{Float64}         # N x N
+    lo::Vector{Float64}         # response of the Laplacian to the value 1 at x = 0
+    hi::Vector{Float64}         # and at x = 1
+    ρv::Float64                 # spectral radius of Lv
+    ρc::Float64                 # of the convection operator at unit speed (upwind_advection)
+end
+
+element(e, n) = (e - 1) * n + 1:e * n           # the nodes of element e
+
+function DGLine(K::Int, ξ, w, D)
+    n = length(ξ)
+    p, N, h = n - 1, K * n, 1 / K
+    jac = h / 2
+    ξg, wg = gauss_nodes_weights(p)
+    x = [(e - 1) * h + (ξ[i] + 1) * jac for e in 1:K for i in 1:n]
+    ω = repeat(jac .* w, K)
+    xp = [(e - 1) * h + (ξg[k] + 1) * jac for e in 1:K for k in 1:p]
+    ωp = repeat(jac .* wg, K)
+    Dj = D ./ jac
+    # gradient and divergence of degree-p fields at the velocity nodes
+    Gv = zeros(N, N)
+    for e in 1:K
+        Gv[element(e, n), element(e, n)] .= Dj
+    end
+    for e in 1:K-1                      # central flux: the correction ({p} - p) n / ω at each trace
+        a, b = e * n, e * n + 1
+        Gv[a, a] -= 0.5 / ω[a];  Gv[a, b] += 0.5 / ω[a]
+        Gv[b, b] += 0.5 / ω[b];  Gv[b, a] -= 0.5 / ω[b]
+    end
+    Dvv = copy(Gv)                      # and on the walls (0 - u) n / ω
+    Dvv[1, 1] += 1 / ω[1]
+    Dvv[N, N] -= 1 / ω[N]
+    Π = zeros(N, K * p)
+    Πe = interpolation_matrix(ξg, ξ)
+    for e in 1:K
+        Π[element(e, n), element(e, p)] .= Πe
+    end
+    R = (Π' .* ω') ./ ωp
+    τ = n^2 / h
+    lap(u, g0, g1) = sipg(u, g0, g1, D, w, jac, K, τ)
+    E = Matrix(1.0I, N, N)
+    Lv = reduce(hcat, (lap(E[:, k], 0.0, 0.0) for k in 1:N))
+    r = sqrt.(ω)
+    ρv = maximum(abs, eigvals(Symmetric(r .* Lv ./ r')))
+    ρc = maximum(abs, eigvals(upwind_advection(Dj, ω, n, K)))
+    return DGLine(n, N, K * p, jac, Dj, x, ω, xp, ωp, Π, R, Gv * Π, R * Dvv, Lv,
+                  lap(zeros(N), 1.0, 0.0), lap(zeros(N), 0.0, 1.0), ρv, ρc)
+end
+
+# The SIPG Laplacian of u with the values g₀ and g₁ on the walls: -a(u, v)/ω for each nodal basis
+# function v, with
+#   a(u, v) = Σ_e ∫ u'v' - Σ_faces ({u'}[v] + [u]{v'} - τ[u][v])
+#             - Σ_walls (∂ₙu v + (u - g) ∂ₙv - τ (u - g) v),
+# [u] = u⁻ - u⁺ across a face (- on the left), ∂ₙ the derivative along the wall's outward normal.
+# The volume integral is exact with the LGL quadrature (u'v' has degree 2p - 2).
+function sipg(u, g0, g1, D, w, jac, K, τ)
+    n = length(w)
+    N = n * K
+    r, du = zeros(N), zeros(N)
+    for e in 1:K
+        b = element(e, n)
+        du[b] .= (D * u[b]) ./ jac
+        r[b] .-= D' * (w .* du[b])                  # -∫ u'v' = -Σ_k jac w_k u'_k v'_k
+    end
+    for e in 1:K-1
+        a, b = e * n, e * n + 1
+        jump, avg = u[a] - u[b], (du[a] + du[b]) / 2
+        r[a] += avg - τ * jump
+        r[b] -= avg - τ * jump
+        r[element(e, n)] .+= (jump / 2 / jac) .* D[n, :]
+        r[element(e + 1, n)] .+= (jump / 2 / jac) .* D[1, :]
+    end
+    j1 = u[N] - g1                                  # wall x = 1, outward normal +1
+    r[N] += du[N] - τ * j1
+    r[element(K, n)] .+= (j1 / jac) .* D[n, :]
+    j0 = u[1] - g0                                  # wall x = 0, outward normal -1
+    r[1] += -du[1] - τ * j0
+    r[element(1, n)] .-= (j0 / jac) .* D[1, :]
+    return r ./ (jac .* repeat(w, K))
+end
+
+# The convection operator's linear part at the velocity 1 on a periodic line: d/dx with the upwind
+# flux, which the Lax–Friedrichs flux of operators.jl is at unit speed. Its spectral radius sets
+# the default step's convective limit.
+function upwind_advection(Dj, ω, n, K)
+    N = n * K
+    A = zeros(N, N)
+    for e in 1:K
+        A[element(e, n), element(e, n)] .= Dj
+    end
+    for e in 1:K                        # into the first node b of the next element: (u_a - u_b) / ω
+        a, b = e * n, mod(e * n, N) + 1
+        A[b, a] -= 1 / ω[b]
+        A[b, b] += 1 / ω[b]
+    end
+    return A
+end

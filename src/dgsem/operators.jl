@@ -1,40 +1,204 @@
-# The DGSEM numerics: each method below is a stub to replace with the real operator. Until all of
-# them work, test/test_dgsem.jl skips the manufactured-solution checks; afterwards it runs them.
-# Conventions (time derivatives with the mass matrix applied, boundary data at the time passed,
-# arrays shaped like the state's) are in interface.jl and the README section "Adding a
-# discretization". A proven design is the incremental-projection DG of Fehn, Wall & Kronbichler
-# (2017, 2018): SIPG viscous and pressure operators plus divergence and continuity penalty terms.
-
-struct DGSEMTodo <: Exception
-    method::Symbol
-end
-Base.showerror(io::IO, e::DGSEMTodo) =
-    print(io, "DGSEM: `", e.method, "` is not implemented yet (src/dgsem/operators.jl)")
-
-# Boundary conditions are imposed weakly, in the fluxes and penalty terms of the operators below
-# (the lid moves at lid_speed(pb, t), the other walls are at rest), so there is nothing to do here.
+# The DGSEM's operators. Conventions (time derivatives with the mass matrix applied, boundary data
+# at the time passed, arrays shaped like the state's) are in interface.jl and the README section
+# "Adding a discretization". Every linear operator is a 1D operator of line.jl along x plus one
+# along y: with the state's layout, A[I, J] at (x[I], x[J]), the one along x multiplies A from the
+# left and the one along y from the right, by its transpose.
+#
+# The projection is exact: its operator is the divergence of the gradient, Dv G along x plus along
+# y, with the central fluxes of line.jl, inverted by fast diagonalization. The projected velocity
+# is discretely divergence-free to rounding (its divergence, the jumps of the normal velocity across
+# element faces included, vanishes against every pressure of degree p - 1), as on the staggered
+# grids, so the time schemes run as they do there: incremental pressure correction with an
+# orthogonal projection. Fehn, Wall & Kronbichler
+# (2017, 2018) instead solve an SIPG Poisson problem, which is not Dv G, and need divergence and
+# continuity penalty terms to keep the splitting stable at small steps; with Dv G there is no
+# splitting error of that kind to stabilize.
+#
+# The boundary conditions are weak, in the fluxes and Nitsche's terms of the operators below: the
+# walls' normal velocity is zero and their tangential one is wall_velocity!'s.
 apply_bc!(d::DGSEM, st, pb, t) = nothing
 
-# C = div(u ⊗ u) at every node. Volume term with the derivative matrix d.D (in split form, or
-# over-integrated, against aliasing), interface terms with a Lax–Friedrichs or upwind flux, wall
-# fluxes with the wall velocity at time t; divide by the diagonal mass matrix.
-convection!(C, d::DGSEM, ws, st, pb, t) = throw(DGSEMTodo(:convection!))
+# The tangential velocity of each wall at the nodes along it, at time t: x along the south and
+# north walls, y along the west and east ones.
+# (The sides are written out: a loop over them would see a different type of wall at each, and
+# allocate.)
+function wall_velocity!(ws::DGWorkspace, d::DGSEM, pb, t)
+    bcs, x = boundary_conditions(pb), d.line.x
+    tangential!(ws.ut.south, bcs.south, x, t)
+    tangential!(ws.ut.east, bcs.east, x, t)
+    tangential!(ws.ut.north, bcs.north, x, t)
+    tangential!(ws.ut.west, bcs.west, x, t)
+    return nothing
+end
 
-# L = lap(u) for each velocity component: symmetric interior penalty (SIPG) with a penalty of about
-# (p + 1)² / h, boundary terms with the wall velocity at time t; divide by the mass matrix.
-laplacian!(L, d::DGSEM, ws, st, pb, t) = throw(DGSEMTodo(:laplacian!))
+function tangential!(g, bc::NoSlip, x, t)
+    for I in eachindex(g)
+        g[I] = bc.wall_velocity(x[I], t)
+    end
+    return nothing
+end
 
-# u += c grad(p): DG gradient with a central flux on the interfaces.
-add_pressure_gradient!(d::DGSEM, st, c) = throw(DGSEMTodo(:add_pressure_gradient!))
+# --- Convection --------------------------------------------------------------------------------
+# C = ∇·(u ⊗ u) in the skew-symmetric form ½[∇·(u ⊗ u) + (u·∇)u], equal to it where ∇·u = 0: along
+# each line, for the component Q carried by the velocity W normal to the line's faces, ½[∂(WQ) +
+# W ∂Q] in strong form with the face values {WQ} of WQ and {Q} of Q. With the SBP property of the
+# LGL derivative it conserves kinetic energy whatever W's divergence, which matters here: the
+# projection makes the divergence vanish against pressures of degree p - 1 only. The split form
+# ½[∇·(u ⊗ u) + (u·∇)u + u(∇·u)], which conserves it only where the divergence vanishes at the
+# velocity nodes, let coarse manufactured flows oscillate for good where this form settles
+# (generic, Re = 100, K = 4 at p = 2 and K = 2 at p = 4). The faces add the local
+# Lax–Friedrichs dissipation λ/2 [Q], λ = max |W|. On a wall the exterior state mirrors the interior
+# about the wall's velocity, so {W} is the wall's normal velocity, zero, and {Q} the wall's Q.
+function convection!(C, d::DGSEM, ws, st, pb, t)
+    wall_velocity!(ws, d, pb, t)
+    l, U, V, ut = d.line, st.U, st.V, ws.ut
+    CU, CV = C
+    fill!(CU, 0.0)
+    fill!(CV, 0.0)
+    convect_x!(CU, U, U, l, ws.zero, ws.zero)          # u's wall values: normal on the west and east walls
+    convect_y!(CU, V, U, l, ut.south, ut.north)        # and tangential on the south and north ones
+    convect_x!(CV, U, V, l, ut.west, ut.east)
+    convect_y!(CV, V, V, l, ws.zero, ws.zero)
+    return nothing
+end
 
-# Solve the pressure Poisson problem lap(φ) = div(u*) / dt (SIPG; pure Neumann, so remove the mean)
-# with preconditioned CG, set u -= dt grad(φ), then apply the divergence and continuity penalty
-# step. Leave φ in ws.Φ and div(u*) in ws.div for update_pressure!.
-project!(d::DGSEM, ws, st, dt, pb, t) = throw(DGSEMTodo(:project!))
+# The corrections, times ω, at the traces a (behind the face) and b of a face: ½(f* - WQ) + ½W(Q* - Q)
+# with f* = {WQ} and Q* = {Q}, and the Lax–Friedrichs term, on the side of each.
+@inline function face_terms(Wa, Wb, Qa, Qb)
+    f, q = (Wa * Qa + Wb * Qb) / 2, (Qa + Qb) / 2
+    lf = max(abs(Wa), abs(Wb)) * (Qa - Qb) / 2
+    return f / 2 + Wa * q / 2 - Wa * Qa + lf, -(f / 2 + Wb * q / 2 - Wb * Qb + lf)
+end
 
-# Replace u by the solution of (I - c L) u = u (SIPG Helmholtz, boundary data at t) with
-# preconditioned CG. RK3CN calls this with three values of c per step: keep one preconditioner each.
-implicit_viscous!(d::DGSEM, ws, st, c, pb, t) = throw(DGSEMTodo(:implicit_viscous!))
+# C += the x part, W = U, with Q's values g0[J] on the wall x = 0 and g1[J] on x = 1.
+function convect_x!(C, W, Q, l::DGLine, g0, g1)
+    n, N, Dj, ω = l.n, l.N, l.Dj, l.ω
+    @inbounds for J in 1:N
+        for o in 0:n:N-n, m in 1:n
+            Wm, Qm = W[o+m, J], Q[o+m, J]
+            @simd for i in 1:n                         # ½ Σ_m D_im (W_m Q_m + W_i Q_m)
+                C[o+i, J] += 0.5 * Dj[i, m] * Qm * (Wm + W[o+i, J])
+            end
+        end
+        for a in n:n:N-n
+            ca, cb = face_terms(W[a, J], W[a+1, J], Q[a, J], Q[a+1, J])
+            C[a, J] += ca / ω[a]
+            C[a+1, J] += cb / ω[a+1]
+        end
+        C[1, J] += face_terms(-W[1, J], W[1, J], 2g0[J] - Q[1, J], Q[1, J])[2] / ω[1]
+        C[N, J] += face_terms(W[N, J], -W[N, J], Q[N, J], 2g1[J] - Q[N, J])[1] / ω[N]
+    end
+    return nothing
+end
 
-# Largest discrete divergence: element divergence together with the jumps of the normal velocity.
-max_divergence(d::DGSEM, ws, st) = throw(DGSEMTodo(:max_divergence))
+# C += the y part, W = V, with Q's values g0[I] on the wall y = 0 and g1[I] on y = 1.
+function convect_y!(C, W, Q, l::DGLine, g0, g1)
+    n, N, Dj, ω = l.n, l.N, l.Dj, l.ω
+    @inbounds for o in 0:n:N-n, j in 1:n, m in 1:n
+        c = 0.5 * Dj[j, m]
+        J, M = o + j, o + m
+        @simd for I in 1:N
+            C[I, J] += c * Q[I, M] * (W[I, M] + W[I, J])
+        end
+    end
+    @inbounds for a in n:n:N-n, I in 1:N
+        ca, cb = face_terms(W[I, a], W[I, a+1], Q[I, a], Q[I, a+1])
+        C[I, a] += ca / ω[a]
+        C[I, a+1] += cb / ω[a+1]
+    end
+    @inbounds for I in 1:N
+        C[I, 1] += face_terms(-W[I, 1], W[I, 1], 2g0[I] - Q[I, 1], Q[I, 1])[2] / ω[1]
+        C[I, N] += face_terms(W[I, N], -W[I, N], Q[I, N], 2g1[I] - Q[I, N])[1] / ω[N]
+    end
+    return nothing
+end
+
+# --- Viscous terms ----------------------------------------------------------------------------
+# The SIPG Laplacian of each component, Lv along x plus along y, with the walls' values: u's
+# tangential ones on the south and north walls, v's on the west and east ones; the normal ones are
+# zero.
+function laplacian!(L, d::DGSEM, ws, st, pb, t)
+    wall_velocity!(ws, d, pb, t)
+    laplacian_u!(L[1], d, ws, st.U)
+    laplacian_v!(L[2], d, ws, st.V)
+    return nothing
+end
+
+function laplacian_u!(A, d::DGSEM, ws, U)
+    l, ut = d.line, ws.ut
+    mul!(A, l.Lv, U)
+    mul!(A, U, transpose(l.Lv), 1.0, 1.0)
+    @inbounds for J in 1:l.N
+        @simd for I in 1:l.N
+            A[I, J] += ut.south[I] * l.lo[J] + ut.north[I] * l.hi[J]
+        end
+    end
+    return A
+end
+
+function laplacian_v!(A, d::DGSEM, ws, V)
+    l, ut = d.line, ws.ut
+    mul!(A, l.Lv, V)
+    mul!(A, V, transpose(l.Lv), 1.0, 1.0)
+    @inbounds for J in 1:l.N
+        @simd for I in 1:l.N
+            A[I, J] += l.lo[I] * ut.west[J] + l.hi[I] * ut.east[J]
+        end
+    end
+    return A
+end
+
+# (I - c L) u = r with the walls' values at t: u = r + δ, where (I - c L₀) δ = c L(r) and L₀ is L
+# with the walls at rest, inverted exactly by fast diagonalization for any c.
+function implicit_viscous!(d::DGSEM, ws, st, c, pb, t)
+    wall_velocity!(ws, d, pb, t)
+    add_increment!(st.U, laplacian_u!(ws.R, d, ws, st.U), ws, c)
+    add_increment!(st.V, laplacian_v!(ws.R, d, ws, st.V), ws, c)
+    return nothing
+end
+
+# X += δ, (I - c L₀) δ = c L, L holding the Laplacian L(X); L is overwritten.
+function add_increment!(X, L, ws, c)
+    L .*= c
+    X .+= solve_helmholtz!(L, L, ws.v, c)
+    return nothing
+end
+
+# --- Pressure ---------------------------------------------------------------------------------
+# U += c ∂p/∂x and V += c ∂p/∂y at the velocity nodes: G P Πᵀ and Π P Gᵀ (line.jl), through the
+# buffer T.
+function add_gradient!(U, V, d::DGSEM, P, c, T)
+    l = d.line
+    mul!(T, P, transpose(l.Π))
+    mul!(U, l.G, T, c, 1.0)
+    mul!(T, P, transpose(l.G))
+    mul!(V, l.Π, T, c, 1.0)
+    return nothing
+end
+
+# D = ∇·u at the pressure nodes, Dv U Rᵀ + R V Dvᵀ: the divergence with the central flux and the
+# walls' normal velocity, zero, including the jumps of the normal velocity across element faces,
+# projected onto the pressure's degree.
+function divergence!(D, d::DGSEM, U, V, T)
+    l = d.line
+    mul!(T, l.Dv, U)
+    mul!(D, T, transpose(l.R))
+    mul!(T, l.R, V)
+    mul!(D, T, transpose(l.Dv), 1.0, 1.0)
+    return D
+end
+
+add_pressure_gradient!(d::DGSEM, st, c) = add_gradient!(st.U, st.V, d, st.P, c, st.T)
+
+# Φ solves (Dv G) Φ = ∇·u*/dt, Dv G along x plus along y (R Π = I), with the constant mode dropped:
+# the right-hand side has none, as ωp Dv = -(ω G)ᵀ and G 1 = 0. Then u -= dt G Φ, after which
+# ∇·u = 0 to rounding.
+function project!(d::DGSEM, ws, st, dt, pb, t)
+    divergence!(ws.div, d, st.U, st.V, st.T)
+    @. ws.b = ws.div / dt
+    solve_poisson!(ws.Φ, ws.b, ws.p)
+    add_gradient!(st.U, st.V, d, ws.Φ, -dt, st.T)
+    return nothing
+end
+
+max_divergence(d::DGSEM, ws, st) = maximum(abs, divergence!(ws.b, d, st.U, st.V, st.T))
