@@ -27,7 +27,8 @@ include("mac/scalar_transport.jl")
 include("mac/stencils.jl")       # MAC4: fourth-order staggered finite differences
 include("mac/mac4.jl")
 
-include("dgsem/basis.jl")        # DGSEM: nodal discontinuous Galerkin (skeleton, operators to write)
+include("dgsem/basis.jl")        # DGSEM: nodal discontinuous Galerkin spectral elements
+include("dgsem/line.jl")
 include("dgsem/dgsem.jl")
 include("dgsem/operators.jl")
 
