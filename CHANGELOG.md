@@ -13,6 +13,27 @@ the release notes.
 
 ## [Unreleased]
 
+### Added
+
+- The DGSEM's operators (DGSEM phase, D1): `DGSEM(K, p)` solves the cavity's flows on K × K square
+  elements, the velocity of degree p at the Legendre–Gauss–Lobatto nodes and the pressure of
+  degree p − 1 at the Gauss nodes (equal degrees are not inf-sup stable). Convection is
+  skew-symmetric with a local Lax–Friedrichs flux, the viscous term is the symmetric interior
+  penalty Laplacian, and the walls enter weakly. The projection inverts the divergence of the
+  discrete gradient, so the velocity is divergence-free to rounding; it and RK3CN's viscous
+  step are direct solves by fast diagonalization. Every time scheme runs on it, with default steps
+  from the spectral radii of its operators and safety factors measured on the cavity. Against the
+  generic manufactured solution the velocity's error falls at order p + 1 or faster with the
+  elements' size (5.43 at p = 4, from 16 × 16 elements to 32 × 32) and exponentially with p (3.0e-6
+  on 4 × 4 elements of degree 8), and the time schemes keep their orders. On the cavity at
+  Re = 1000, 8 × 8 elements of degree 8 come within 1.5e-3 (u) and 1.6e-3 (v) of Botella &
+  Peyret's centrelines. The DGSEM covers the unit square with the cavity's walls, without scalars
+  or a variable viscosity or density. `studies/dgsem_mms.jl` and `studies/dgsem_stability.jl` run
+  the verification and the stability margins.
+- `IncompressibleCFD.point_value(d, A, x, y)` evaluates a DGSEM velocity component's polynomial
+  anywhere in the square. The cavity example scores DGSEM solutions with it, and its CI check runs
+  the DGSEM against Ghia et al. at Re = 100 and against Botella & Peyret at Re = 1000.
+
 ### Fixed
 
 - RK3CN no longer diverges when both the viscosity and the density vary, as it did at its default

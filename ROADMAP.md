@@ -28,9 +28,9 @@ merge, and each phase is released as a new minor version once all its steps have
 ## Done
 
 - Lid-driven cavity with three discretizations: MAC2 (central or TVD convection), MAC4 (fourth
-  order), DGSEM (skeleton; operators in progress).
+  order), DGSEM (spectral elements of any degree).
 - Time schemes Euler, AB2, RK3 and RK3-CN; exact pressure and viscous solves by fast cosine/sine
-  transforms (MAC2) and fast diagonalization (MAC4).
+  transforms (MAC2) and fast diagonalization (MAC4, DGSEM).
 - Verification: manufactured solutions (second and fourth order in space, temporal orders), the
   slowest Stokes eigenvalue.
 - Validation: Ghia, Ghia & Shin (1982) at Re = 100; Botella & Peyret (1998) at Re = 1000.
@@ -219,6 +219,34 @@ merge, and each phase is released as a new minor version once all its steps have
     centreline errors against Botella & Peyret 2.7 and 3.6 times smaller (u and v), in 3.5 times
     as many steps: the default step follows the narrowest cells.
   - **Other discretizations.** MAC4 and the DGSEM keep uniform cells.
+- D1, DGSEM core operators: `DGSEM(K, p)` runs the cavity's flows with every time scheme, on K × K
+  square elements, the velocity of degree p at the LGL nodes and the pressure of degree p − 1 at
+  the Gauss nodes (equal degrees are not inf-sup stable).
+  - **How it works.** Each linear operator is a 1D operator along x plus one along y
+    ([src/dgsem/line.jl](src/dgsem/line.jl)). Convection is skew-symmetric with a local
+    Lax–Friedrichs flux, the viscous term is the symmetric interior penalty Laplacian (penalty
+    (p + 1)²/h), and the walls enter weakly. The divergence is minus the adjoint of the gradient,
+    so the projection's operator is symmetric and separable, and fast diagonalization solves it
+    exactly, leaving the velocity divergence-free to rounding; RK3-CN's viscous step is solved the
+    same way. The default steps come from the 1D operators' spectral radii, with safety factors
+    measured on the cavity that keep margins of at least 1.4
+    ([studies/dgsem_stability.jl](studies/dgsem_stability.jl)).
+  - **Verification.** [studies/dgsem_mms.jl](studies/dgsem_mms.jl). Against the generic
+    manufactured solution (Re = 10) the velocity converges at order p + 1 or a little faster
+    (3.28, 4.45 and 5.43 for p = 2, 3 and 4, from K = 16 to 32), the pressure at p + 1 (3.01, 3.98,
+    4.98), and on 4 × 4 elements the velocity error falls exponentially with p, to 2.98e-6 at
+    p = 8. The time schemes keep their orders (Euler 1.06, AB2 2.00, RK3 3.03, RK3-CN 1.99).
+    Convection conserves the kinetic energy of continuous fields to rounding, the projection
+    leaves a divergence at rounding, and runs with x and y exchanged are each other's transposes
+    to rounding.
+  - **Validation.** At Re = 100, 8 × 8 elements of degree 6 deviate from Ghia et al.'s table by
+    5.02e-3 (u) and 9.24e-3 (v), MAC4's deviations on 64 × 64 cells to 4e-5: the table's own error.
+    At Re = 1000, 8 × 8 elements of degree 7 (64 nodes a side) come within 2.50e-3 and 2.20e-3 of
+    Botella & Peyret's centrelines, closer than MAC4 on 64 × 64 cells, and of degree 8 within
+    1.54e-3 and 1.63e-3. On coarser meshes the largest errors are the velocities on the walls,
+    imposed weakly.
+  - **Other features.** The DGSEM covers the unit square with the cavity's walls, without scalars
+    or a variable viscosity or density, until D2 to D4.
 
 ## DGSEM phase (before Phase 4)
 
@@ -226,12 +254,6 @@ The DGSEM catches up with MAC2, one step at a time, each verified and validated 
 were. Each step lifts a restriction that `supports_domain`, `supports_boundary_conditions` or
 `supports_scalars` declares today. The phase is released as v0.6.0, and Phase 4 then as v0.7.0.
 
-- **D1, core operators** on the unit square with the cavity's walls: convection, viscous terms,
-  pressure gradient and projection, implicit viscous solves, and default steps measured by a
-  stability sweep like [studies/rk3_stability.jl](studies/rk3_stability.jl). *Verify:*
-  manufactured solutions at order p + 1 in h and exponentially in p; the time schemes' orders.
-  *Validate:* the cavity against Ghia, Ghia & Shin (1982) at Re = 100 and Botella & Peyret (1998)
-  at Re = 1000.
 - **D2, rectangles**, `DGSEM(Kx, Ky, p)`. *Verify:* manufactured solutions on 2 × 1 rectangles in
   both orientations; runs equal to their transposes to rounding.
 - **D3, boundary conditions per side** (moving no-slip, free-slip, periodic, time-dependent
