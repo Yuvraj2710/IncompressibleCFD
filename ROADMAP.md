@@ -220,6 +220,29 @@ merge, and each phase is released as a new minor version once all its steps have
     as many steps: the default step follows the narrowest cells.
   - **Other discretizations.** MAC4 and the DGSEM keep uniform cells.
 
+## DGSEM phase (before Phase 4)
+
+The DGSEM catches up with MAC2, one step at a time, each verified and validated as MAC2's steps
+were. Each step lifts a restriction that `supports_domain`, `supports_boundary_conditions` or
+`supports_scalars` declares today. The phase is released as v0.6.0, and Phase 4 then as v0.7.0.
+
+- **D1, core operators** on the unit square with the cavity's walls: convection, viscous terms,
+  pressure gradient and projection, implicit viscous solves, and default steps measured by a
+  stability sweep like [studies/rk3_stability.jl](studies/rk3_stability.jl). *Verify:*
+  manufactured solutions at order p + 1 in h and exponentially in p; the time schemes' orders.
+  *Validate:* the cavity against Ghia, Ghia & Shin (1982) at Re = 100 and Botella & Peyret (1998)
+  at Re = 1000.
+- **D2, rectangles**, `DGSEM(Kx, Ky, p)`. *Verify:* manufactured solutions on 2 × 1 rectangles in
+  both orientations; runs equal to their transposes to rounding.
+- **D3, boundary conditions per side** (moving no-slip, free-slip, periodic, time-dependent
+  inflow, outflow). *Verify:* the exact solutions of [examples/exact_solutions/](examples/exact_solutions/)
+  and the combinations of sides MAC2 is tested on. *Validate:* the backward-facing step at
+  Re = 800 against Gartling (1990).
+- **D4, scalars and buoyancy**: advection–diffusion with an upwind flux and interior-penalty
+  diffusion, implicit under RK3-CN. *Verify:* `manufactured_scalar` and `manufactured_buoyancy`.
+  *Validate:* the buoyancy examples MAC2 validates.
+- **Later:** variable viscosity and density; elements of unequal sizes.
+
 ## Phase 4: turbulence (RANS)
 
 11. **Standard k-ε with wall functions** (Launder & Spalding 1974). *Verify:* manufactured
