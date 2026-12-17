@@ -1,4 +1,4 @@
-# The one-dimensional operators of the DGSEM, on a line of K elements across [0, 1]. The velocity
+# The one-dimensional operators of the DGSEM, on a line of K elements across [0, L]. The velocity
 # has degree p, at the p + 1 LGL nodes of each element, numbered element by element, N = K(p + 1)
 # in all: every face between two elements holds two velocity nodes, the traces either side. The
 # pressure has degree p - 1, at the p Gauss nodes of each element, Np = Kp in all. Equal degrees
@@ -21,13 +21,19 @@
 #       semidefinite, with the constants as its null space;
 #   Lv  the velocity's Laplacian by the symmetric interior penalty method (Arnold, Brezzi, Cockburn
 #       & Marini 2002), the walls' values imposed weakly by Nitsche's terms: Lv u + g₀ lo + g₁ hi
-#       for the values g₀ at 0 and g₁ at 1. With the penalty (p + 1)²/h, ω Lv is symmetric and
+#       for the values g₀ at 0 and g₁ at L. With the penalty (p + 1)²/h, ω Lv is symmetric and
 #       negative definite up to p = 10 at least (0.8 times that penalty is not, from p = 10 on).
+# The length L scales them as it scales x: ω and ωp by L, G, Dv and ρc by 1/L, Lv, lo, hi and ρv by
+# 1/L², while Π and R do not change.
 struct DGLine
+    K::Int                      # elements
+    L::Float64                  # length, the line being [0, L]
+    h::Float64                  # element size, L / K
     n::Int                      # velocity nodes per element, p + 1
     N::Int                      # velocity nodes on the line, K(p + 1)
     Np::Int                     # pressure nodes on the line, Kp
     jac::Float64                # the elements' Jacobian, h/2
+    ξ::Vector{Float64}          # LGL nodes on the reference element [-1, 1]
     Dj::Matrix{Float64}         # derivative within an element, D/jac
     x::Vector{Float64}          # velocity node coordinates
     ω::Vector{Float64}          # and weights, jac w_i (LGL)
@@ -39,16 +45,18 @@ struct DGLine
     Dv::Matrix{Float64}         # Np x N
     Lv::Matrix{Float64}         # N x N
     lo::Vector{Float64}         # response of the Laplacian to the value 1 at x = 0
-    hi::Vector{Float64}         # and at x = 1
+    hi::Vector{Float64}         # and at x = L
     ρv::Float64                 # spectral radius of Lv
     ρc::Float64                 # of the convection operator at unit speed (upwind_advection)
 end
 
 element(e, n) = (e - 1) * n + 1:e * n           # the nodes of element e
 
-function DGLine(K::Int, ξ, w, D)
+function DGLine(K::Int, L::Real, ξ, w, D)
+    K >= 1 || throw(ArgumentError("need at least one element, not $K"))
+    0 < L < Inf || throw(ArgumentError("the length must be positive and finite, not $L"))
     n = length(ξ)
-    p, N, h = n - 1, K * n, 1 / K
+    p, N, h = n - 1, K * n, Float64(L) / K
     jac = h / 2
     ξg, wg = gauss_nodes_weights(p)
     x = [(e - 1) * h + (ξ[i] + 1) * jac for e in 1:K for i in 1:n]
@@ -82,7 +90,7 @@ function DGLine(K::Int, ξ, w, D)
     r = sqrt.(ω)
     ρv = maximum(abs, eigvals(Symmetric(r .* Lv ./ r')))
     ρc = maximum(abs, eigvals(upwind_advection(Dj, ω, n, K)))
-    return DGLine(n, N, K * p, jac, Dj, x, ω, xp, ωp, Π, R, Gv * Π, R * Dvv, Lv,
+    return DGLine(K, L, h, n, N, K * p, jac, collect(Float64, ξ), Dj, x, ω, xp, ωp, Π, R, Gv * Π, R * Dvv, Lv,
                   lap(zeros(N), 1.0, 0.0), lap(zeros(N), 0.0, 1.0), ρv, ρc)
 end
 
@@ -109,7 +117,7 @@ function sipg(u, g0, g1, D, w, jac, K, τ)
         r[element(e, n)] .+= (jump / 2 / jac) .* D[n, :]
         r[element(e + 1, n)] .+= (jump / 2 / jac) .* D[1, :]
     end
-    j1 = u[N] - g1                                  # wall x = 1, outward normal +1
+    j1 = u[N] - g1                                  # wall x = L, outward normal +1
     r[N] += du[N] - τ * j1
     r[element(K, n)] .+= (j1 / jac) .* D[n, :]
     j0 = u[1] - g0                                  # wall x = 0, outward normal -1

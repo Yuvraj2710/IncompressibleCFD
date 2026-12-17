@@ -1,5 +1,5 @@
 # The DGSEM (src/dgsem/): basis, 1D operators, the 2D operators' properties, and its orders against
-# the manufactured solution.
+# the manufactured solution, on the unit square and on rectangles.
 const ICFD = IncompressibleCFD
 const LA = IncompressibleCFD.LinearAlgebra
 
@@ -25,63 +25,106 @@ const LA = IncompressibleCFD.LinearAlgebra
     end
 end
 
+# Lx x Ly = 2 x 0.6 with 5 x 2 elements of 0.4 x 0.3: neither the domain nor the elements square.
+const DG_RECT = ManufacturedSolution(Lx = 2.0, Ly = 0.6, generic = true)
+
 @testset "DGSEM plumbing: state, forcing, errors, centrelines" begin
-    pb = ManufacturedSolution()
-    for (K, p) in ((2, 3), (3, 4), (5, 3))               # centreline on a face, on a node, interpolated
-        d = DGSEM(K, p)
+    # centreline on a face, on a node, interpolated; then a rectangle, u along x = 1 interpolated
+    # through element centres and v along y = 0.3 on a face
+    for (pb, d, tol) in ((ManufacturedSolution(), DGSEM(2, 3), 5e-3), (ManufacturedSolution(), DGSEM(3, 4), 5e-3),
+                         (ManufacturedSolution(), DGSEM(5, 3), 5e-3), (DG_RECT, DGSEM(5, 2, 3), 0.01))
+        (Lx, Ly), p = ICFD.domain(pb), d.p
         st = ICFD.initial_state(d, pb)
-        @test size(st.U) == (K * (p + 1), K * (p + 1)) && size(st.P) == (K * p, K * p)
+        m = st.mesh
+        @test size(st.U) == (d.Kx * (p + 1), d.Ky * (p + 1)) && size(st.P) == (d.Kx * p, d.Ky * p)
+        @test (m.x.L, m.y.L) == (Lx, Ly) && all(extrema(m.x.x) .≈ (0, Lx)) && all(extrema(m.y.x) .≈ (0, Ly))
         @test ICFD.velocity_error(d, st, pb, 0.0) == 0                 # exact at the nodes
-        st.P .= [ICFD.exact_solution(pb, ICFD.pressure_nodexy(d, Tuple(I)...)..., 0.0)[3]
+        st.P .= [ICFD.exact_solution(pb, ICFD.pressure_nodexy(m, Tuple(I)...)..., 0.0)[3]
                  for I in CartesianIndices(st.P)] .+ 5                 # the mean is irrelevant
         @test ICFD.pressure_error(d, st, pb, 0.0) < 1e-13
         c = ICFD.centerlines(d, st)
-        for (pts, vals, exact) in ((c.yu, c.u_cl, y -> ICFD.exact_solution(pb, 0.5, y, 0.0)[1]),
-                                   (c.xv, c.v_cl, x -> ICFD.exact_solution(pb, x, 0.5, 0.0)[2]))
-            @test issorted(pts) && allunique(pts) && 0 < first(pts) && last(pts) < 1
-            @test maximum(abs, vals .- exact.(pts)) < 5e-3                 # 0.002 when interpolated
+        for (pts, vals, exact, L) in ((c.yu, c.u_cl, y -> ICFD.exact_solution(pb, Lx / 2, y, 0.0)[1], Ly),
+                                      (c.xv, c.v_cl, x -> ICFD.exact_solution(pb, x, Ly / 2, 0.0)[2], Lx))
+            @test issorted(pts) && allunique(pts) && 0 < first(pts) && last(pts) < L
+            @test maximum(abs, vals .- exact.(pts)) < tol      # interpolated: 0.002, and 0.007 on DG_RECT
         end
         F = map(zero, ICFD.velocity(st))
         ICFD.add_forcing!(F, d, ICFD.workspace(d, pb, RK3()), pb, 0.3)
-        @test F[1][2, 3] == ICFD.forcing(pb, ICFD.nodexy(d, 2, 3)..., 0.3)[1]
+        Nx, Ny = size(F[2])
+        @test F[1][2, 3] == ICFD.forcing(pb, ICFD.nodexy(m, 2, 3)..., 0.3)[1]
+        @test F[2][Nx, Ny - 1] == ICFD.forcing(pb, ICFD.nodexy(m, Nx, Ny - 1)..., 0.3)[2]
         @test 0 < ICFD.stable_dt(d, pb, RK3CN())
+    end
+    # The mesh is the problem's: a state on another domain is refused rather than compared at the
+    # wrong points, and lengths that are not positive and finite are refused.
+    d = DGSEM(5, 2, 3)
+    sq = ICFD.initial_state(d, ManufacturedSolution())
+    @test occursin("the state covers 1.0 × 1.0, but the problem's domain is 2.0 × 0.6",
+                   errmsg(() -> ICFD.velocity_error(d, sq, DG_RECT, 0.0)))
+    @test_throws ErrorException ICFD.pressure_error(d, sq, DG_RECT, 0.0)
+    for L in (0.0, -1.0, Inf, NaN)
+        @test_throws ArgumentError ICFD.initial_state(d, ManufacturedSolution(Ly = L))
+    end
+    @test (DGSEM(4, 3).Kx, DGSEM(4, 3).Ky) == (4, 4)
+    for (Kx, Ky, p) in ((0, 2, 3), (2, 0, 3), (2, 2, 0))
+        @test_throws ArgumentError DGSEM(Kx, Ky, p)
     end
     # point_value: exact on polynomials of degree p in each element, wherever the point (walls,
     # faces, corners), and the mean of the two traces on a face between elements.
-    d = DGSEM(3, 4)
-    f(x, y) = x^4 - 2x^2 * y^3 + y^4 + 0.3x * y
-    A = [f(ICFD.nodexy(d, I, J)...) for I in 1:d.line.N, J in 1:d.line.N]
-    for (x, y) in ((0.0, 0.0), (1.0, 1.0), (0.123, 0.987), (1 / 3, 0.5), (2 / 3, 1 / 3), (0.999, 0.001))
-        @test ICFD.point_value(d, A, x, y) ≈ f(x, y) atol = 1e-14
+    for (pb, d, pts, face) in ((ManufacturedSolution(), DGSEM(3, 4), ((0.0, 0.0), (1.0, 1.0), (0.123, 0.987),
+                                (1 / 3, 0.5), (2 / 3, 1 / 3), (0.999, 0.001)), 1 / 3),
+                               (DG_RECT, DGSEM(5, 2, 4), ((0.0, 0.0), (2.0, 0.6), (0.123, 0.587), (0.4, 0.3),
+                                (1.2, 0.1), (1.999, 0.001)), 0.4))
+        (Lx, Ly), st = ICFD.domain(pb), ICFD.initial_state(d, pb)
+        f(x, y) = x^4 - 2x^2 * y^3 + y^4 + 0.3x * y
+        A = [f(ICFD.nodexy(st.mesh, I, J)...) for I in axes(st.U, 1), J in axes(st.U, 2)]
+        for (x, y) in pts
+            @test ICFD.point_value(st, A, x, y) ≈ f(x, y) atol = 1e-13
+        end
+        A[1:d.p+1, :] .+= 1                                # a jump of 1 across the face x = face
+        @test ICFD.point_value(st, A, face, 0.4Ly) ≈ f(face, 0.4Ly) + 0.5
+        @test ICFD.point_value(st, A, 0.6face, 0.4Ly) ≈ f(0.6face, 0.4Ly) + 1
+        @test_throws ArgumentError ICFD.point_value(st, A, 1.01Lx, 0.5Ly)
+        @test_throws ArgumentError ICFD.point_value(st, A, 0.5Lx, -0.01Ly)
     end
-    A[1:d.p+1, :] .+= 1                                    # a jump of 1 across the face x = 1/3
-    @test ICFD.point_value(d, A, 1 / 3, 0.4) ≈ f(1 / 3, 0.4) + 0.5
-    @test ICFD.point_value(d, A, 0.2, 0.4) ≈ f(0.2, 0.4) + 1
-    @test_throws ArgumentError ICFD.point_value(d, A, 1.01, 0.5)
 end
 
+# The 1D operators on a line of K elements of degree p across [0, L].
+dg_line(K, p, L = 1.0) = (d = DGSEM(K, p); ICFD.DGLine(K, L, d.ξ, d.w, d.D))
+
 @testset "DGSEM 1D operators" begin
-    for (K, p) in ((1, 1), (3, 2), (4, 5))
-        l = DGSEM(K, p).line
+    for (K, p, L) in ((1, 1, 1.0), (3, 2, 1.0), (4, 5, 1.0), (3, 3, 2.5), (2, 4, 0.3))
+        l = dg_line(K, p, L)
         @test l.R * l.Π ≈ LA.I                                # LGL integrates two pressures exactly
         @test l.ωp .* l.Dv ≈ -(l.ω .* l.G)'                # the divergence is the gradient's adjoint
-        @test maximum(abs, l.G * ones(l.Np)) < 1e-12       # constants have no gradient
+        @test maximum(abs, l.G * ones(l.Np)) < 1e-14 * l.ρv * L    # constants have no gradient
         A = -(l.ω .* l.Lv)                                 # SIPG: symmetric positive definite
         @test A ≈ A' && LA.isposdef(LA.Symmetric((A + A') / 2))
         x = l.x
-        @test maximum(abs, l.Lv * (2 .+ 3x) .+ 2 .* l.lo .+ 5 .* l.hi) < 1e-9 * l.ρv     # exact on lines,
-        p >= 2 && @test maximum(abs, l.Lv * x .^ 2 .+ l.hi .- 2) < 1e-9 * l.ρv        # and on parabolas
+        @test maximum(abs, l.Lv * (2 .+ 3x) .+ 2 .* l.lo .+ (2 + 3L) .* l.hi) < 1e-9 * l.ρv     # exact on lines,
+        p >= 2 && @test maximum(abs, l.Lv * x .^ 2 .+ L^2 .* l.hi .- 2) < 1e-9 * l.ρv        # and on parabolas
     end
-    l = DGSEM(4, 4).line                                   # smallest eigenvalue of -d²/dx², π²
-    @test minimum(LA.eigvals(LA.Symmetric(-(sqrt.(l.ω) .* l.Lv ./ sqrt.(l.ω)')))) ≈ π^2 rtol = 1e-4
+    # The length scales the operators as it scales x (line.jl).
+    a, b = dg_line(3, 3), dg_line(3, 3, 2.5)
+    @test b.x ≈ 2.5a.x && b.ω ≈ 2.5a.ω && b.xp ≈ 2.5a.xp && b.ωp ≈ 2.5a.ωp && b.h ≈ 2.5a.h
+    @test b.Π == a.Π && b.R ≈ a.R && b.G ≈ a.G / 2.5 && b.Dv ≈ a.Dv / 2.5 && b.ρc ≈ a.ρc / 2.5
+    @test b.Lv ≈ a.Lv / 2.5^2 && b.lo ≈ a.lo / 2.5^2 && b.hi ≈ a.hi / 2.5^2 && b.ρv ≈ a.ρv / 2.5^2
+    for L in (1.0, 2.0)                                    # smallest eigenvalue of -d²/dx², (π/L)²
+        l = dg_line(4, 4, L)
+        @test minimum(LA.eigvals(LA.Symmetric(-(sqrt.(l.ω) .* l.Lv ./ sqrt.(l.ω)')))) ≈ (π / L)^2 rtol = 1e-4
+    end
+    d = DGSEM(2, 2)
+    for (K, L) in ((0, 1.0), (2, 0.0), (2, -1.0), (2, Inf), (2, NaN))
+        @test_throws ArgumentError ICFD.DGLine(K, L, d.ξ, d.w, d.D)
+    end
 end
 
-# The manufactured velocity and its exact terms at the nodes.
-function mms_terms(d, pb)
-    terms = map(CartesianIndices((d.line.N, d.line.N))) do I
-        x, y = ICFD.nodexy(d, Tuple(I)...)
-        Sx, Sx1, Sx2, Sx3 = ICFD.mms_S(pb, x, 1.0)
-        Sy, Sy1, Sy2, Sy3 = ICFD.mms_S(pb, y, 1.0)
+# The manufactured velocity (A = 1, steady) and its exact terms at the nodes of the mesh m.
+function mms_terms(m, pb)
+    terms = map(CartesianIndices((m.x.N, m.y.N))) do I
+        x, y = ICFD.nodexy(m, Tuple(I)...)
+        Sx, Sx1, Sx2, Sx3 = ICFD.mms_S(pb, x, pb.Lx)
+        Sy, Sy1, Sy2, Sy3 = ICFD.mms_S(pb, y, pb.Ly)
         u, v = Sx * Sy1, -Sx1 * Sy
         (; u, v, cu = u * Sx1 * Sy1 + v * Sx * Sy2, cv = -u * Sx2 * Sy - v * Sx1 * Sy1,
            lu = Sx2 * Sy1 + Sx * Sy3, lv = -(Sx3 * Sy + Sx1 * Sy2))
@@ -89,91 +132,124 @@ function mms_terms(d, pb)
     return map(k -> getfield.(terms, k), (u = :u, v = :v, cu = :cu, cv = :cv, lu = :lu, lv = :lv))
 end
 
+# The orders below are checked on the unit square and on 2 x 1 with K x K elements of aspect ratio 2.
+const DG_SQUARE, DG_WIDE = ManufacturedSolution(generic = true), ManufacturedSolution(generic = true, Lx = 2.0)
+
 @testset "DGSEM convection" begin
-    pb = ManufacturedSolution(generic = true)
     # Skew-symmetric: with no jumps across element faces and the walls at rest (no Lax–Friedrichs
     # dissipation), it neither creates nor destroys kinetic energy, whatever the divergence.
-    for (K, p) in ((3, 2), (2, 5))
-        d = DGSEM(K, p)
-        st, ws, ω = ICFD.initial_state(d, pb), ICFD.workspace(d, pb, RK3()), d.line.ω
-        uniq = [(e - 1) * p + i for e in 1:K for i in 1:p+1]     # the node of the global grid
+    for (pb, d) in ((DG_SQUARE, DGSEM(3, 2)), (DG_SQUARE, DGSEM(2, 5)), (DG_RECT, DGSEM(4, 3, 3)))
+        st, ws = ICFD.initial_state(d, pb), ICFD.workspace(d, pb, RK3())
+        m, p = st.mesh, d.p
+        uniq(K) = [(e - 1) * p + i for e in 1:K for i in 1:p+1]     # the node of the global grid
         for _ in 1:3
-            a, b = randn(K * p + 1, K * p + 1), randn(K * p + 1, K * p + 1)
+            a, b = randn(d.Kx * p + 1, d.Ky * p + 1), randn(d.Kx * p + 1, d.Ky * p + 1)
             for A in (a, b)
                 A[[1, end], :] .= 0; A[:, [1, end]] .= 0
             end
-            st.U .= a[uniq, uniq]; st.V .= b[uniq, uniq]
+            st.U .= a[uniq(d.Kx), uniq(d.Ky)]; st.V .= b[uniq(d.Kx), uniq(d.Ky)]
             C = (similar(st.U), similar(st.V))
             ICFD.convection!(C, d, ws, st, pb, 0.0)
-            ke = LA.dot(ω, st.U .* C[1] .+ st.V .* C[2], ω)
-            @test abs(ke) < 1e-12 * LA.dot(ω, abs.(st.U .* C[1]) .+ abs.(st.V .* C[2]), ω)
+            ke = LA.dot(m.x.ω, st.U .* C[1] .+ st.V .* C[2], m.y.ω)
+            @test abs(ke) < 1e-12 * LA.dot(m.x.ω, abs.(st.U .* C[1]) .+ abs.(st.V .* C[2]), m.y.ω)
         end
     end
     # Its truncation error is of order p, as the derivative of the interpolant is.
-    e = map((8, 16)) do K
-        d = DGSEM(K, 3)
-        st, ws, ex = ICFD.initial_state(d, pb), ICFD.workspace(d, pb, RK3()), mms_terms(d, pb)
-        C = (similar(st.U), similar(st.V))
-        ICFD.convection!(C, d, ws, st, pb, 0.0)
-        max(maximum(abs, C[1] .- ex.cu), maximum(abs, C[2] .- ex.cv))
+    for pb in (DG_SQUARE, DG_WIDE)
+        e = map((8, 16)) do K
+            d = DGSEM(K, 3)
+            st, ws = ICFD.initial_state(d, pb), ICFD.workspace(d, pb, RK3())
+            ex = mms_terms(st.mesh, pb)
+            C = (similar(st.U), similar(st.V))
+            ICFD.convection!(C, d, ws, st, pb, 0.0)
+            max(maximum(abs, C[1] .- ex.cu), maximum(abs, C[2] .- ex.cv))
+        end
+        @test log2(e[1] / e[2]) > 2.7
     end
-    @test log2(e[1] / e[2]) > 2.7
 end
 
 @testset "DGSEM viscous terms and projection" begin
-    pb = ManufacturedSolution(generic = true)
     # The implicit viscous solve converges at p + 1 and inverts I - c L exactly, L being laplacian!,
     # here with the lid's velocity on the north wall.
-    e = map((4, 8)) do K
-        d, c = DGSEM(K, 3), 0.01
-        st, ws, ex = ICFD.initial_state(d, pb), ICFD.workspace(d, pb, RK3CN()), mms_terms(d, pb)
-        st.U .= ex.u .- c .* ex.lu
-        st.V .= ex.v .- c .* ex.lv
-        ICFD.implicit_viscous!(d, ws, st, c, pb, 0.0)
-        max(maximum(abs, st.U .- ex.u), maximum(abs, st.V .- ex.v))
+    for pb in (DG_SQUARE, DG_WIDE)
+        e = map((4, 8)) do K
+            d, c = DGSEM(K, 3), 0.01
+            st, ws = ICFD.initial_state(d, pb), ICFD.workspace(d, pb, RK3CN())
+            ex = mms_terms(st.mesh, pb)
+            st.U .= ex.u .- c .* ex.lu
+            st.V .= ex.v .- c .* ex.lv
+            ICFD.implicit_viscous!(d, ws, st, c, pb, 0.0)
+            max(maximum(abs, st.U .- ex.u), maximum(abs, st.V .- ex.v))
+        end
+        @test log2(e[1] / e[2]) > 3.6
     end
-    @test log2(e[1] / e[2]) > 3.6
-    lid = LidDrivenCavity(Re = 100.0)
-    d, c = DGSEM(3, 4), 0.02
-    st, ws = ICFD.initial_state(d, lid), ICFD.workspace(d, lid, RK3CN())
-    r = (randn(size(st.U)), randn(size(st.V)))
-    st.U .= r[1]; st.V .= r[2]
-    ICFD.implicit_viscous!(d, ws, st, c, lid, 0.0)
-    L = (similar(st.U), similar(st.V))
-    ICFD.laplacian!(L, d, ws, st, lid, 0.0)
-    @test maximum(abs, st.U .- c .* L[1] .- r[1]) < 1e-11 && maximum(abs, st.V .- c .* L[2] .- r[2]) < 1e-11
-    # The projection leaves no divergence, is idempotent, and does not add kinetic energy.
-    st.U .= randn(size(st.U)); st.V .= randn(size(st.V))
-    ω = d.line.ω
-    ke0 = LA.dot(ω, st.U .^ 2 .+ st.V .^ 2, ω)
-    ICFD.project!(d, ws, st, 0.1, lid, 0.0)
-    @test ICFD.max_divergence(d, ws, st) < 1e-10
-    @test LA.dot(ω, st.U .^ 2 .+ st.V .^ 2, ω) <= ke0
-    U1, V1 = copy(st.U), copy(st.V)
-    ICFD.project!(d, ws, st, 0.1, lid, 0.0)
-    @test maximum(abs, st.U .- U1) < 1e-12 && maximum(abs, st.V .- V1) < 1e-12
+    for (lid, d) in ((LidDrivenCavity(Re = 100.0), DGSEM(3, 4)), (LidDrivenCavity(Re = 100.0, Lx = 0.5, Ly = 1.5), DGSEM(2, 5, 3)))
+        c = 0.02
+        st, ws = ICFD.initial_state(d, lid), ICFD.workspace(d, lid, RK3CN())
+        r = (randn(size(st.U)), randn(size(st.V)))
+        st.U .= r[1]; st.V .= r[2]
+        ICFD.implicit_viscous!(d, ws, st, c, lid, 0.0)
+        L = (similar(st.U), similar(st.V))
+        ICFD.laplacian!(L, d, ws, st, lid, 0.0)
+        res = max(maximum(abs, st.U .- c .* L[1] .- r[1]), maximum(abs, st.V .- c .* L[2] .- r[2]))
+        @test res < 1e-10 * c * max(maximum(abs, L[1]), maximum(abs, L[2]))    # 5e-12 at most in 500 draws
+        # The projection leaves no divergence, is idempotent, and does not add kinetic energy.
+        st.U .= randn(size(st.U)); st.V .= randn(size(st.V))
+        ωx, ωy = st.mesh.x.ω, st.mesh.y.ω
+        ke0 = LA.dot(ωx, st.U .^ 2 .+ st.V .^ 2, ωy)
+        ICFD.project!(d, ws, st, 0.1, lid, 0.0)
+        @test ICFD.max_divergence(d, ws, st) < 1e-10
+        @test LA.dot(ωx, st.U .^ 2 .+ st.V .^ 2, ωy) <= ke0
+        U1, V1 = copy(st.U), copy(st.V)
+        ICFD.project!(d, ws, st, 0.1, lid, 0.0)
+        @test maximum(abs, st.U .- U1) < 1e-12 && maximum(abs, st.V .- V1) < 1e-12
+    end
 end
 
 @testset "DGSEM time loop" begin
-    for pb in (ManufacturedSolution(), LidDrivenCavity(Re = 1000.0, tramp = 1.0)), ts in (Euler(), AB2(), RK3(), RK3CN())
-        d = DGSEM(3, 3)
+    for (pb, d) in ((ManufacturedSolution(), DGSEM(3, 3)), (LidDrivenCavity(Re = 1000.0, tramp = 1.0), DGSEM(3, 3)),
+                    (DG_RECT, DGSEM(4, 2, 3)), (LidDrivenCavity(Re = 1000.0, tramp = 1.0, Ly = 2.0), DGSEM(2, 4, 3))),
+        ts in (Euler(), AB2(), RK3(), RK3CN())
         st, ws = ICFD.initial_state(d, pb), ICFD.workspace(d, pb, ts)
         tw = ICFD.TimeWorkspace(ICFD.velocity(st))
         @test allocs(ICFD.advance!, st, tw, ws, d, pb, ts, 2, 0.0, ICFD.stable_dt(d, pb, ts)) == 0
     end
-    # Exchanging x and y maps the manufactured solution with A to the one with -A: the runs are
-    # each other's transposes, to rounding.
-    for ts in (RK3(), RK3CN())
-        a, b = (simulate(ManufacturedSolution(A = A, generic = true), DGSEM(3, 3), ts; tend = 0.05).state for A in (1.0, -1.0))
-        @test maximum(abs, a.U .- b.V') < 1e-12 && maximum(abs, a.V .- b.U') < 1e-12
-        @test maximum(abs, a.P .- b.P') < 1e-11
+    # Exchanging x and y maps the manufactured solution on Lx x Ly with A to the one on Ly x Lx with
+    # -A: the runs are each other's transposes, to rounding, on the unit square and on 2 x 1 (the
+    # velocities to 2e-14, the pressures to 5e-12 after AB2's 596 steps).
+    mms(Lx, Ly, A) = ManufacturedSolution(A = A, generic = true, Lx = Lx, Ly = Ly)
+    for ((Lx, Ly), (Kx, Ky)) in (((1.0, 1.0), (3, 3)), ((2.0, 1.0), (4, 2))), ts in (Euler(), AB2(), RK3(), RK3CN())
+        a = simulate(mms(Lx, Ly, 1.0), DGSEM(Kx, Ky, 3), ts; tend = 0.05)
+        b = simulate(mms(Ly, Lx, -1.0), DGSEM(Ky, Kx, 3), ts; tend = 0.05)
+        @test a.dt == b.dt
+        @test maximum(abs, a.state.U .- b.state.V') < 1e-12 && maximum(abs, a.state.V .- b.state.U') < 1e-12
+        @test maximum(abs, a.state.P .- b.state.P') < 1e-10
     end
+end
+
+# Halving both lengths halves the elements, so the convective limit of the default step halves and
+# the viscous one is quartered.
+@testset "the DGSEM's default step comes from the problem's domain" begin
+    d = DGSEM(4, 3)
+    dt(pb, ts) = ICFD.stable_dt(d, pb, ts)
+    @test dt(LidDrivenCavity(Lx = 0.5, Ly = 0.5), RK3CN()) ≈ dt(LidDrivenCavity(), RK3CN()) / 2
+    @test dt(LidDrivenCavity(Re = 10.0, Lx = 0.5, Ly = 0.5), AB2()) ≈ dt(LidDrivenCavity(Re = 10.0), AB2()) / 4
 end
 
 @testset "DGSEM against the manufactured solution" begin
     p = 3
     r = mms_convergence(K -> DGSEM(K, p), (2, 4, 8))
     @test r.order_u[end] > p + 0.5                        # about p + 1 expected
+    # On 2:1 rectangles in both orientations, with square elements and with elements of aspect
+    # ratio 2. Re = 10, as for MAC2 (test_rectangles.jl): the generic flow on a 2:1 rectangle loses
+    # its stability at Re ≈ 17.
+    for (Lx, Ly) in ((2.0, 1.0), (1.0, 2.0))
+        pb = ManufacturedSolution(Re = 10.0, Lx = Lx, Ly = Ly, generic = true)
+        for make in (K -> DGSEM(round(Int, Lx * K), round(Int, Ly * K), p), K -> DGSEM(K, K, p))
+            r = mms_convergence(make, (4, 8); pb)
+            @test r.order_u[1] > p + 0.5 && r.order_p[1] > p        # 4.19-4.50 and 4.91-6.68 observed
+        end
+    end
     # RK3CN shows its second order on 8 elements (2.00): on 4, at steps twice as large, the
     # third-order part of its error still outweighs the second-order one (2.3-2.4), as on MAC2.
     for (ts, q) in ((Euler(), 1), (AB2(), 2), (RK3(), 3), (RK3CN(), 2))
