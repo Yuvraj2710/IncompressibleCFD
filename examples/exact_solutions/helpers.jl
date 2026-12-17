@@ -26,25 +26,34 @@ flow(name) = only(f for f in FLOWS if f.name == name)
 # only (README), and its error is also measured at least a quarter of the shorter side away.
 has_inflow(pb) = any(bc -> bc isa Inflow, ICFD.boundary_conditions(pb))
 
-# The largest pressure error over the cells at least r from every corner, the means removed as in
-# pressure_error.
+# The largest pressure error at least r from every corner, the means removed as in pressure_error.
 function pressure_error_away(s, pb; r = minimum(ICFD.domain(pb)) / 4)
-    P, g, t = ICFD.pressure(s.state), s.state.grid, s.t
+    xs, ys, P, mean = pressure_points(s.state)
     Lx, Ly = ICFD.domain(pb)
-    xs, ys = [(i - 0.5) * g.dx for i in 1:g.Nx], [(j - 0.5) * g.dy for j in 1:g.Ny]
-    pex = [ICFD.exact_solution(pb, x, y, t)[3] for x in xs, y in ys]
-    E = (P .- sum(P) / length(P)) .- (pex .- sum(pex) / length(pex))
+    pex = [ICFD.exact_solution(pb, x, y, s.t)[3] for x in xs, y in ys]
+    E = (P .- mean(P)) .- (pex .- mean(pex))
     far(x, y) = min(hypot(x, y), hypot(Lx - x, y), hypot(x, Ly - y), hypot(Lx - x, Ly - y)) >= r
     return maximum(abs(E[i, j]) for i in eachindex(xs), j in eachindex(ys) if far(xs[i], ys[j]))
 end
 
+# Where a state's pressure lives, its values there, and the mean that pressure_error removes: MAC2's
+# cell centres and their mean, the DGSEM's Gauss nodes and the mean by its quadrature.
+function pressure_points(st::Fields)
+    g = st.grid
+    return [(i - 0.5) * g.dx for i in 1:g.Nx], [(j - 0.5) * g.dy for j in 1:g.Ny], ICFD.pressure(st), A -> sum(A) / length(A)
+end
+pressure_points(st::ICFD.DGState) = (st.mesh.x.xp, st.mesh.y.xp, st.P, A -> ICFD.pressure_mean(st.mesh, A))
+
 # The errors of the flow f at the resolutions ns, and their orders: the largest velocity error on
-# the unknown faces, the largest pressure error (means removed), and with an inflow the pressure
-# error away from the corners.
-function convergence(f, ns; ts = RK3CN(), scheme = Central(), tol = 1e-10)
+# the unknowns, the largest pressure error (means removed), and with an inflow the pressure error
+# away from the corners. make builds the discretization on f's nx x ny cells (MAC2, by default) or
+# elements: (nx, ny) -> DGSEM(nx, ny, p) for the DGSEM of degree p. A transient flow runs in steps
+# of f.dt divided by substeps.
+function convergence(f, ns; ts = RK3CN(), scheme = Central(), tol = 1e-10, make = (nx, ny) -> MAC2(nx, ny; scheme),
+                     substeps = 1)
     runs = map(collect(ns)) do n
-        d = MAC2(f.cells(n)...; scheme)
-        s = simulate(f.pb, d, ts; tend = f.tend, dt = f.dt, tol)
+        d = make(f.cells(n)...)
+        s = simulate(f.pb, d, ts; tend = f.tend, dt = f.dt === nothing ? nothing : f.dt / substeps, tol)
         f.tend === nothing && s.residual > tol && @warn "$(f.name), n = $n: stopped at residual $(s.residual) > $tol"
         (u = ICFD.velocity_error(d, s.state, f.pb, s.t), p = ICFD.pressure_error(d, s.state, f.pb, s.t),
          p_away = has_inflow(f.pb) ? pressure_error_away(s, f.pb) : NaN)
