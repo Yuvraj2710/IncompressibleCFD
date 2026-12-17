@@ -1,5 +1,6 @@
 # The DGSEM (src/dgsem/): basis, 1D operators, the 2D operators' properties, and its orders against
-# the manufactured solution, on the unit square and on rectangles.
+# the manufactured solution, on the unit square and on rectangles. Its boundary conditions other
+# than the cavity's walls are tested in test_boundary_conditions.jl, whose WithBCs this file uses.
 const ICFD = IncompressibleCFD
 const LA = IncompressibleCFD.LinearAlgebra
 
@@ -89,8 +90,10 @@ const DG_RECT = ManufacturedSolution(Lx = 2.0, Ly = 0.6, generic = true)
     end
 end
 
-# The 1D operators on a line of K elements of degree p across [0, L].
-dg_line(K, p, L = 1.0) = (d = DGSEM(K, p); ICFD.DGLine(K, L, d.ξ, d.w, d.D))
+# The 1D operators on a line of K elements of degree p across [0, L], ending as ends says.
+dg_line(K, p, L = 1.0, ends = (:dirichlet, :dirichlet)) = (d = DGSEM(K, p); ICFD.DGLine(K, L, d.ξ, d.w, d.D, ends))
+const DG_ENDS = ((:dirichlet, :dirichlet), (:dirichlet, :neumann), (:neumann, :dirichlet), (:neumann, :neumann),
+                 (:periodic, :periodic))
 
 @testset "DGSEM 1D operators" begin
     for (K, p, L) in ((1, 1, 1.0), (3, 2, 1.0), (4, 5, 1.0), (3, 3, 2.5), (2, 4, 0.3))
@@ -104,6 +107,47 @@ dg_line(K, p, L = 1.0) = (d = DGSEM(K, p); ICFD.DGLine(K, L, d.ξ, d.w, d.D))
         @test maximum(abs, l.Lv * (2 .+ 3x) .+ 2 .* l.lo .+ (2 + 3L) .* l.hi) < 1e-9 * l.ρv     # exact on lines,
         p >= 2 && @test maximum(abs, l.Lv * x .^ 2 .+ L^2 .* l.hi .- 2) < 1e-9 * l.ρv        # and on parabolas
     end
+    # Whatever the ends: the divergence stays the gradient's adjoint, SIPG symmetric, its data
+    # where the line ends in a value (lo, hi) and nowhere else, and the projection's operator
+    # singular, with the constants as its null space, unless an end is :neumann (an outflow, whose
+    # pressure is zero). SIPG is definite unless no end is :dirichlet, and then has the constants
+    # as its null space.
+    for ends in DG_ENDS, (K, p, L) in ((1, 1, 1.0), (1, 3, 1.0), (3, 2, 1.0), (4, 5, 1.0), (3, 3, 2.5), (2, 4, 0.3))
+        l = dg_line(K, p, L, ends)
+        open, valued = :neumann in ends, :dirichlet in ends
+        @test l.ends == ends
+        @test l.ωp .* l.Dv ≈ -(l.ω .* l.G)'
+        A = -(l.ω .* l.Lv)
+        @test A ≈ A'
+        λ = LA.eigvals(LA.Symmetric((A + A') / 2))
+        @test minimum(λ) > (valued ? 1e-3 : -1e-12 * maximum(λ))
+        valued || @test maximum(abs, l.Lv * ones(l.N)) < 1e-12 * l.ρv
+        @test iszero(l.lo) == (ends[1] !== :dirichlet) && iszero(l.hi) == (ends[2] !== :dirichlet)
+        M = l.ωp .* (l.Dv * l.G)
+        μ = LA.eigvals(LA.Symmetric((M + M') / 2))
+        @test maximum(μ) < (open ? -1e-3 : 1e-12 * maximum(abs, μ) + 1e-14)
+        open || @test maximum(abs, l.G * ones(l.Np)) < 1e-14 * l.ρv * L
+    end
+    # Exact on the polynomials of degree p that meet the ends: the Laplacian on those that vanish
+    # where the line ends in a value and have no slope where it ends in :neumann, the gradient on
+    # pressures of degree p - 1 that vanish where it ends in :neumann.
+    for (K, p, L) in ((3, 3, 1.0), (2, 4, 2.5), (4, 5, 0.3))
+        x, xp = dg_line(K, p, L).x, dg_line(K, p, L).xp
+        for (ends, u, lap, P, dP) in (((:dirichlet, :neumann), x .* (2L .- x), -2.0, L .- xp, -1.0),
+                                      ((:neumann, :dirichlet), L^2 .- x .^ 2, -2.0, xp, 1.0),
+                                      ((:neumann, :neumann), x .^ 2 .* (3L .- 2x), 6L .- 12x, xp .* (L .- xp), L .- 2x))
+            l = dg_line(K, p, L, ends)
+            @test maximum(abs, l.Lv * u .- lap) < 1e-12 * l.ρv            # 2e-12 at most, ρv up to 3e5
+            @test maximum(abs, l.G * P .- dP) < 1e-12 * l.ρv * L          # 2e-14 at most
+        end
+    end
+    # The smallest eigenvalues of -d²/dx² under each pair of ends: (π/L)² with two values given,
+    # (π/2L)² with one, 0 and (π/L)² with none, and 0 and (2π/L)² twice on a periodic line.
+    for L in (1.0, 2.0), (ends, first) in zip(DG_ENDS, ([1.0], [0.25], [0.25], [0.0, 1.0], [0.0, 4.0, 4.0]))
+        l = dg_line(4, 4, L, ends)
+        λ = sort(LA.eigvals(LA.Symmetric(-(sqrt.(l.ω) .* l.Lv ./ sqrt.(l.ω)'))))
+        @test all(isapprox.(λ[1:length(first)], first .* (π / L)^2; rtol = 1e-4, atol = 1e-9))
+    end
     # The length scales the operators as it scales x (line.jl).
     a, b = dg_line(3, 3), dg_line(3, 3, 2.5)
     @test b.x ≈ 2.5a.x && b.ω ≈ 2.5a.ω && b.xp ≈ 2.5a.xp && b.ωp ≈ 2.5a.ωp && b.h ≈ 2.5a.h
@@ -116,6 +160,9 @@ dg_line(K, p, L = 1.0) = (d = DGSEM(K, p); ICFD.DGLine(K, L, d.ξ, d.w, d.D))
     d = DGSEM(2, 2)
     for (K, L) in ((0, 1.0), (2, 0.0), (2, -1.0), (2, Inf), (2, NaN))
         @test_throws ArgumentError ICFD.DGLine(K, L, d.ξ, d.w, d.D)
+    end
+    for ends in ((:periodic, :dirichlet), (:neumann, :periodic), (:wall, :dirichlet))
+        @test_throws ArgumentError ICFD.DGLine(2, 1.0, d.ξ, d.w, d.D, ends)
     end
 end
 
@@ -165,6 +212,29 @@ const DG_SQUARE, DG_WIDE = ManufacturedSolution(generic = true), ManufacturedSol
             max(maximum(abs, C[1] .- ex.cu), maximum(abs, C[2] .- ex.cv))
         end
         @test log2(e[1] / e[2]) > 2.7
+    end
+end
+
+# The default step takes the convection's spectral radius at most U (ρc along x + ρc along y), with
+# an inflow too: its exterior state is the data (exterior_coefficients, operators.jl). Here the
+# uniform flow (1, 0) enters through the west side and leaves through the east, periodic along y;
+# the Jacobian of the convection, quadratic, is exact by central differences.
+@testset "with an inflow the convection's spectral radius stays within the default step's" begin
+    pb = WithBCs(LidDrivenCavity(), (south = Periodic(), east = Outflow(), north = Periodic(), west = Inflow((s, t) -> (1.0, 0.0))))
+    for p in (2, 4, 6), K in (2, 4)
+        d = DGSEM(K, 1, p)
+        st, ws = ICFD.initial_state(d, pb), ICFD.workspace(d, pb, RK3())
+        n = length(st.U)
+        J, C = zeros(2n, 2n), (similar(st.U), similar(st.V))
+        for k in 1:2n, s in (1, -1)
+            st.U .= 1.0
+            st.V .= 0.0
+            k <= n ? (st.U[k] += s) : (st.V[k-n] += s)
+            ICFD.convection!(C, d, ws, st, pb, 0.0)
+            J[:, k] .+= s .* vcat(vec(C[1]), vec(C[2])) ./ 2
+        end
+        x, y = st.mesh.x, st.mesh.y
+        @test maximum(abs, LA.eigvals(J)) < 1.1 * x.ρc < x.ρc + y.ρc     # 0.68-1.06 ρc observed, 2.9-4.1 mirrored
     end
 end
 
