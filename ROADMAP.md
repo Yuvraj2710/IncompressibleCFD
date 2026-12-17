@@ -265,17 +265,48 @@ merge, and each phase is released as a new minor version once all its steps have
     errors on 2 × 1 and 1 × 2 ([studies/stokes_eigenvalue.jl](studies/stokes_eigenvalue.jl)).
   - **Other features.** The DGSEM imposes the cavity's walls only, without scalars or a variable
     viscosity or density, until D3 and D4.
+- D3, DGSEM boundary conditions per side: the DGSEM imposes every condition MAC2 does, on each
+  side: no-slip walls moving along themselves in time, free-slip walls, periodic sides, inflows of
+  any velocity in time, and outflows.
+  - **How it works.** Each 1D line ends as the conditions say ([src/dgsem/line.jl](src/dgsem/line.jl)):
+    Dirichlet where a side gives the velocity component (a wall's normal velocity, a wall's or an
+    inflow's tangential one), Neumann where it leaves it free (the tangential velocity on a
+    free-slip wall, both on an outflow), and periodic across periodic sides, through a face that
+    joins the last element to the first. u and v each have a line along x and one along y, and the
+    pressure's operators take those of the normal velocity: an outflow's p = 0 enters the gradient
+    as a given normal velocity enters the divergence, so the divergence stays minus the gradient's
+    adjoint and the projection exact. The sides' data enter at the time each operator is taken,
+    through the Laplacian's Nitsche terms, the divergence, and the convective flux's exterior
+    state, which mirrors the interior about a wall's velocity, repeats it on an outflow, and is an
+    inflow's data. Mirrored there too, as Fehn, Wall & Kronbichler (2017) mirror every side with a
+    given velocity, the inflow's Lax–Friedrichs penalty doubles: the convection's spectral radius
+    then exceeded the default step's, and Kovasznay's flow diverged at it. With the cavity's walls
+    the runs repeat D2's bit for bit.
+  - **Verification.** [test/test_boundary_conditions.jl](test/test_boundary_conditions.jl),
+    [test/test_dgsem.jl](test/test_dgsem.jl) and [examples/exact_solutions/](examples/exact_solutions/).
+    The 1D operators stay adjoint and exact with every kind of end. Under the ten combinations of
+    sides MAC2 is tested on, the viscous solve and the projection invert their operators to
+    rounding, every operator commutes with translations on a periodic mesh and with the exchange
+    of x and y, and a step allocates nothing. On manufactured flows through each kind of side
+    (p = 3, K = 4 to 16), the velocity converges at 4.40–4.97 and the pressure at 3.44–4.35. The
+    seven flows with exact solutions converge at order p + 1 in velocity and about p in pressure
+    (degree 3 and 4), with no corner singularity where an inflow meets another side, and both
+    Poiseuille flows are reproduced to rounding.
+  - **Validation.** [examples/backward_facing_step/](examples/backward_facing_step/). At Re = 800
+    on 60 × 4 elements of degree 8, the reattachment points (6.0992, 10.4792), the lower eddy's ψ
+    (−0.03420) and the vorticity at Gartling's eddy centres (−2.2831, 1.3219) are his to the digits
+    he gives, and the separation point (4.8575) is 0.16% long, between Keskar & Lyn's and Gresho et
+    al.'s. The mass through every face between elements is the inflow's to rounding.
+  - **Other features.** The DGSEM has no scalars or a variable viscosity or density, until D4 and
+    later.
 
 ## DGSEM phase (before Phase 4)
 
 The DGSEM catches up with MAC2, one step at a time, each verified and validated as MAC2's steps
-were. Each step lifts a restriction that `supports_boundary_conditions` or `supports_scalars`
-declares today (D2 lifted `supports_domain`'s). The phase is released as v0.6.0, and Phase 4 then as v0.7.0.
+were. Each step lifts a restriction that `supports_scalars` declares today (D2 lifted
+`supports_domain`'s, and D3 `supports_boundary_conditions`'). The phase is released as v0.6.0, and
+Phase 4 then as v0.7.0.
 
-- **D3, boundary conditions per side** (moving no-slip, free-slip, periodic, time-dependent
-  inflow, outflow). *Verify:* the exact solutions of [examples/exact_solutions/](examples/exact_solutions/)
-  and the combinations of sides MAC2 is tested on. *Validate:* the backward-facing step at
-  Re = 800 against Gartling (1990).
 - **D4, scalars and buoyancy**: advection–diffusion with an upwind flux and interior-penalty
   diffusion, implicit under RK3-CN. *Verify:* `manufactured_scalar` and `manufactured_buoyancy`.
   *Validate:* the buoyancy examples MAC2 validates.

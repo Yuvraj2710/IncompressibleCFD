@@ -40,14 +40,14 @@ The scheme is a **projection (fractional-step) method** on a **staggered MAC gri
 - staggered layout — pressure at cell centres, `u`/`v` on faces — to avoid pressure–velocity decoupling
 - time integration: forward **Euler**, 2nd-order **Adams–Bashforth (AB2)**, 3rd-order low-storage **Runge–Kutta (RK3)**, or **RK3-CN**, which treats viscosity implicitly (Crank–Nicolson) through a direct Helmholtz solve by fast transforms
 - incremental pressure correction; pressure-Poisson solved exactly by **fast transforms** matched to the sides (FFTW: cosine transforms between walls, sine or quarter-wave transforms where an outflow fixes the pressure, real FFTs across periodic sides), with matrix-free **conjugate gradients** kept as an option for walls and inflows (`psolver = :cg`)
-- **boundary conditions per side**: `NoSlip` walls moving along themselves in time, `FreeSlip` walls, `Periodic` sides, `Inflow` with any velocity profile, and `Outflow` (MAC2)
+- **boundary conditions per side**: `NoSlip` walls moving along themselves in time, `FreeSlip` walls, `Periodic` sides, `Inflow` with any velocity profile, and `Outflow` (MAC2 and the DGSEM)
 - selectable convection: 2nd-order **central**, a central/upwind **blend**, or flux-limited **TVD** schemes (`VanLeer`, `Koren`, `Minmod`, `Superbee`, `MC`) that stay bounded at high Reynolds number
 - **transported scalars** (MAC2): any number, each with its own diffusivity, source and `Dirichlet`, `Neumann` or `Periodic` sides, convected in flux form by any of these schemes (the TVD ones keep a front within its bounds) and diffused explicitly or, with RK3-CN, implicitly by a direct solve by fast transforms
 - **Boussinesq buoyancy** (MAC2): a scalar with a `Buoyancy` pushes the flow with the body force −β(c − c₀)g, taken at each velocity face from the two cells either side; `DifferentiallyHeatedCavity` and `RayleighBenard` set up natural convection in free-fall units
 - **variable viscosity** (MAC2): the stress ∇·[2ν S(u)] with ν from a model of the position, the time and the rate of strain (`PowerLaw`, `Bingham`, `Carreau`, `PrescribedViscosity`, or one's own), normal stresses at the cell centres and shear stresses at the nodes; RK3-CN keeps its fast implicit solves, taking a constant viscosity implicitly and the rest explicitly in a predictor–corrector
 - **variable density** (MAC2): ρ prescribed, or a function of the transported scalars so that the flow carries it; the pressure equation keeps its constant coefficient and its fast solves, the pressure term split as Dodd & Ferrante (2014) split it, and AB2, RK3 and RK3-CN are second order in time
 - a **fourth-order** discretization of the same grid (`MAC4`): fourth-order differences and interpolations inside, one-sided closures at the walls that need no pressure boundary condition, and the resulting non-symmetric pressure and viscous systems inverted exactly by **fast diagonalization** (both are separable, with nearly normal 1D factors)
-- **discontinuous Galerkin spectral elements** (`DGSEM(Kx, Ky, p)`) of any degree p on Kx × Ky rectangular elements, the velocity at Legendre–Gauss–Lobatto nodes and the pressure one degree lower at Gauss nodes: skew-symmetric convection with a local Lax–Friedrichs flux, an interior-penalty viscous term, walls imposed weakly, and an exact projection that leaves the velocity divergence-free to rounding; the pressure and viscous systems are sums of 1D operators, inverted directly by fast diagonalization (any rectangle, the cavity's walls)
+- **discontinuous Galerkin spectral elements** (`DGSEM(Kx, Ky, p)`) of any degree p on Kx × Ky rectangular elements, the velocity at Legendre–Gauss–Lobatto nodes and the pressure one degree lower at Gauss nodes: skew-symmetric convection with a local Lax–Friedrichs flux, an interior-penalty viscous term, every boundary condition imposed weakly, and an exact projection that leaves the velocity divergence-free to rounding; the pressure and viscous systems are sums of 1D operators, inverted directly by fast diagonalization (any rectangle, every boundary condition)
 - runs to **steady state** (iterate until the residual of the velocity, and of every scalar, drops below `tol`) or as a **transient** to `tend` with a smooth lid ramp-up
 - **rectangular domains**: a problem is posed on `Lx × Ly`, and `MAC2(Nx, Ny)` covers it with `Nx × Ny` cells and `DGSEM(Kx, Ky, p)` with `Kx × Ky` elements, which need not be square
 - **stretched grids** (MAC2): the cells along each direction uniform, clustered toward one side or both by a hyperbolic tangent (`ClusteredSpacing`), or laid out by a map of one's own (`MappedSpacing`); the direct solves take dense eigendecompositions along a stretched direction and keep the fast transforms along a uniform one
@@ -142,8 +142,8 @@ c = simulate(Channel(), MAC2(128, 32), RK3CN(); tol = 1e-8)       # steady Poise
 k = simulate(KovasznayFlow(), MAC2(48, 64), RK3CN(); tol = 1e-10)  # a flow with an exact solution
 ```
 
-MAC2 imposes every condition (with `psolver = :cg`, walls and inflows only); MAC4 and the DGSEM
-impose the cavity's walls only and refuse the others.
+MAC2 and the DGSEM impose every condition (MAC2 with `psolver = :cg`, walls and inflows only);
+MAC4 imposes the cavity's walls only and refuses the others.
 
 A problem can also carry **transported scalars**, each obeying ∂c/∂t + ∇·(u c) = κ∇²c + s with
 its own diffusivity κ, source s and boundary conditions. `WithScalars` adds them to any problem,
@@ -274,8 +274,8 @@ of its own under [examples/](examples/):
 | Example | Checks | Reference | Result |
 |---|---|---|---|
 | [Lid-driven cavity](examples/lid_driven_cavity/) | steady centreline profiles at Re = 100 and 1000, MAC2, MAC4 and the DGSEM | Ghia, Ghia & Shin (1982); Botella & Peyret (1998) | at Re = 1000, centreline errors (u, v) of 1.24e-3 and 2.10e-3 with MAC2 (N = 256, second order), 1.66e-4 and 2.07e-4 with MAC4 (N = 128, fourth order), 1.54e-3 and 1.63e-3 with the DGSEM (8 × 8 elements of degree 8) |
-| [Flows with exact solutions](examples/exact_solutions/) | Taylor–Green (free-slip and periodic), Couette, Poiseuille (periodic, and inflow with outflow), Kovasznay and Stokes' second problem, MAC2: every kind of side | the exact solutions | second order in velocity for all seven (orders 1.90–2.00 from n = 64 to 128); in pressure too, except within a few cells of the corners where an inflow meets another side, where it is first order |
-| [Backward-facing step](examples/backward_facing_step/) | Gartling's (1990) step at Re = 800: separation and reattachment points, eddy-centre ψ and ω, outlet sensitivity | Gartling (1990); Gresho et al. (1993); Keskar & Lyn (1999); profiles from Erturk (2008) | extrapolated from N = 32 to 128, reattachment points within 0.25% of Gartling's and the separation point 0.5% short; moving the outlet from x = 40 to 15 changes the velocity upstream of x = 10 by at most 3e-6 |
+| [Flows with exact solutions](examples/exact_solutions/) | Taylor–Green (free-slip and periodic), Couette, Poiseuille (periodic, and inflow with outflow), Kovasznay and Stokes' second problem, MAC2 and the DGSEM: every kind of side | the exact solutions | MAC2: second order in velocity for all seven (orders 1.90–2.00 from n = 64 to 128); in pressure too, except within a few cells of the corners where an inflow meets another side, where it is first order. The DGSEM of degree 3 and 4: order p + 1 in velocity, about p in pressure, both Poiseuille flows to rounding |
+| [Backward-facing step](examples/backward_facing_step/) | Gartling's (1990) step at Re = 800: separation and reattachment points, eddy-centre ψ and ω, outlet sensitivity, MAC2 and the DGSEM | Gartling (1990); Gresho et al. (1993); Keskar & Lyn (1999); profiles from Erturk (2008) | MAC2, extrapolated from N = 32 to 128: reattachment points within 0.25% of Gartling's and the separation point 0.5% short; moving the outlet from x = 40 to 15 changes the velocity upstream of x = 10 by at most 3e-6. The DGSEM on 60 × 4 elements of degree 8: the reattachment points, the lower eddy's ψ and the vorticity at his centres to the digits he gives, the separation point 0.16% long |
 | [Differentially heated cavity](examples/differentially_heated_cavity/) | the steady flow in a square cavity heated from the side at Ra = 10³ to 10⁸: stream function, velocity maxima, mean and largest local Nusselt numbers | de Vahl Davis (1983); Hortmann, Perić & Scheuerer (1990); Le Quéré (1991) | extrapolated from three grids, the mean Nusselt numbers within 0.003% of Hortmann et al.'s at Ra = 10⁴ to 10⁶ and within 0.01% of Le Quéré's at 10⁶ to 10⁸, ψ within 0.02% of his at 10⁶ and 10⁷, and the velocity maxima within 0.08% at 10⁸ |
 | [Rayleigh–Bénard convection](examples/rayleigh_benard/) | the onset of convection between rigid plates; the steady roll in a square box heated from below at Ra = 10⁴, 10⁵ and 10⁶ | linear theory (Chandrasekhar 1961); Ouertatani et al. (2008) | the critical Ra converges at second order and extrapolates to 1707.760, against 1707.762; in the box, extrapolated from N = 64 to 256, the Nusselt numbers within 0.07% of Ouertatani et al.'s and the velocity maxima within 0.33% |
 | [Mixed convection](examples/mixed_convection/) | the lid-driven cavity with a hot lid over a cold floor at Re = 100, 400 and 1000 and Gr = 10², 10⁴ and 10⁶: the lid's mean Nusselt number | Iwatsu, Hyun & Kuwahara (1993); Sharif (2007); Abu-Nada & Chamkha (2010) | extrapolated from N = 32 to 128, within 1.2% of Sharif's in five of his six cases (1.7% below in the sixth) and within 2.4% of Abu-Nada & Chamkha's; at Gr ≤ 10⁴ Iwatsu et al.'s lie 3% to 8% below the other two studies and this code |
@@ -287,8 +287,9 @@ The full studies run from the `examples` environment:
 ```bash
 julia --project=examples -e 'using Pkg; Pkg.instantiate()'           # once
 julia --project=examples examples/lid_driven_cavity/botella_re1000.jl
-julia --project=examples examples/exact_solutions/convergence.jl
+julia --project=examples examples/exact_solutions/convergence.jl              # MAC2 and the DGSEM (about 5 minutes)
 julia --project=examples examples/backward_facing_step/gartling_re800.jl 64   # about 20 min
+julia --project=examples examples/backward_facing_step/gartling_re800.jl dgsem   # the DGSEM (about half an hour)
 julia --project=examples examples/differentially_heated_cavity/benchmark.jl   # Ra = 10³ to 10⁶ (about 10 minutes)
 julia --project=examples examples/rayleigh_benard/onset.jl                    # about 15 minutes
 julia --project=examples examples/mixed_convection/iwatsu.jl                  # about half an hour
@@ -450,6 +451,25 @@ O(h²) jump in the velocity, which makes the pressure first order. The example's
 this, and why TVD limiters lose an order next to an inflow. With the cavity's walls, the
 generalized kernels repeat the earlier arithmetic, so every result above is unchanged bit for
 bit.
+
+**Boundary conditions (DGSEM).** The same manufactured flows, at p = 3 with RK3-CN in steps of
+2.5e-4, from K = 4 to 16 elements a side:
+
+| Sides | velocity orders | pressure orders |
+|---|---|---|
+| an inflow and an outflow, periodic across | 4.55, 4.97 | 3.44, 3.72 |
+| a moving no-slip wall and a free-slip wall, periodic across | 4.40, 4.78 | 4.35, 3.85 |
+
+Exchanging x and y gives the same errors to rounding. The tests check the DGSEM's operators as
+they check MAC2's, under the same ten combinations of sides: the viscous solve inverts its
+operator, the projection leaves no divergence (on a mesh closed all round, only the net inflow,
+spread uniformly), every operator commutes with translations on a periodic mesh and with the
+exchange of x and y under every combination, and a time step allocates nothing. Its 1D operators
+stay adjoint and exact with every kind of end. The seven flows with exact solutions converge at
+order p + 1 in velocity and about p in pressure, both Poiseuille flows to rounding, with no
+corner singularity: an inflow enters through the fluxes, without MAC2's slip
+([examples/exact_solutions/](examples/exact_solutions/)). With the cavity's walls the operators
+repeat the earlier arithmetic bit for bit, so the DGSEM's results above are unchanged.
 
 **Transported scalars (MAC2).** `manufactured_scalar(pb; diffusivity, sides)` builds a smooth
 scalar with no symmetry about any side, carried by a flow whose velocity is exact; its source
@@ -788,8 +808,9 @@ Conventions a discretization must respect:
 - The problem owns its boundary conditions too: `boundary_conditions(pb)` gives one per side
   (`south`, `east`, `north`, `west`), by default the cavity's walls (`NoSlip`, at rest except the
   north wall sliding at `lid_speed(pb, t)`). A discretization that imposes other conditions says so
-  with `supports_boundary_conditions` (MAC2: every condition, but with `psolver = :cg` only walls
-  and inflows, as its conjugate-gradient operator has a Neumann end on every side); for the others
+  with `supports_boundary_conditions` (MAC2 and the DGSEM: every condition, but MAC2 with
+  `psolver = :cg` only walls and inflows, as its conjugate-gradient operator has a Neumann end on
+  every side); for the others
   `simulate` refuses them instead of running with the cavity's walls. `boundary_conditions(pb)` is
   called every step, so the type of what it returns must follow from the problem's type, or the
   time loop allocates. A problem that offers a choice between kinds of side makes the choice a
@@ -856,9 +877,9 @@ element, and takes only `DenseLine` and `FastDiag` from the solver layer.
    |---|---|---|---|
    | `workspace(d, pb, ts)` | allocate buffers and solvers once | pressure solver, Helmholtz solver for RK3CN, increment φ | φ and ∇·u* at the pressure nodes; the solvers of the projection and the viscous step, by fast diagonalization |
    | `initial_state(d, pb)` | velocity from `initial_velocity(pb, x, y)`, pressure 0 | values on faces | values at the LGL nodes |
-   | `apply_bc!(d, st, pb, t)` | impose the boundary data at `t`, each side from `boundary_conditions(pb)` | the known faces on the sides, the ghost cells, and the copies across periodic sides | nothing: the walls enter weakly, through the fluxes |
-   | `convection!(C, d, ws, st, pb, t)` | C = ∇·(u⊗u) | flux form, central / blend / TVD face values | skew-symmetric form, central and local Lax–Friedrichs face fluxes, the exterior state at a wall mirrored about its velocity |
-   | `laplacian!(L, d, ws, st, pb, t)` | L = ∇²u | five-point stencil | SIPG with the penalty (p + 1)²/h, the walls' velocities by Nitsche's terms |
+   | `apply_bc!(d, st, pb, t)` | impose the boundary data at `t`, each side from `boundary_conditions(pb)` | the known faces on the sides, the ghost cells, and the copies across periodic sides | nothing: the sides enter weakly, through the fluxes and Nitsche's terms |
+   | `convection!(C, d, ws, st, pb, t)` | C = ∇·(u⊗u) | flux form, central / blend / TVD face values | skew-symmetric form, central and local Lax–Friedrichs face fluxes; on a side the exterior state mirrored about a wall's velocity, an inflow's data, or an outflow's interior |
+   | `laplacian!(L, d, ws, st, pb, t)` | L = ∇²u | five-point stencil | SIPG with the penalty (p + 1)²/h, the velocities of walls and inflows by Nitsche's terms |
    | `add_forcing!(F, d, ws, pb, t)` | F += body force at `t` | at face centres | at the nodes |
    | `add_pressure_gradient!(d, st, c)` | u += c∇p | differences across faces | the pressure (degree p − 1) differentiated at the velocity nodes, central flux between elements |
    | `project!(d, ws, st, dt, pb, t)` | make u divergence-free, keep φ and ∇·u* | Poisson solve by fast transforms matched to the sides (or CG, with walls and inflows) | direct solve, by fast diagonalization, of the divergence of the gradient, which leaves the velocity divergence-free to rounding |
@@ -869,7 +890,7 @@ element, and takes only `DenseLine` and `FastDiag` from the solver layer.
    | `max_divergence(d, ws, st)` | largest discrete divergence | per cell | at the pressure nodes, the normal velocity's jumps across faces included |
    | `velocity_error`, `pressure_error` | max error against `exact_solution` | faces and cell centres | at the velocity and pressure nodes, the pressure's mean by Gauss quadrature |
    | `supports_domain(d, Lx, Ly)` | optional: true for the domains `[0, Lx] × [0, Ly]` it handles; without it, the unit square only | any rectangle: the grid is built from `domain(pb)` | any rectangle: the mesh is built from `domain(pb)`, its 1D operators scaled to the lengths |
-   | `supports_boundary_conditions(d, pb)` | optional: true if it imposes `boundary_conditions(pb)`; without it, the cavity's walls only | every condition; with `psolver = :cg`, walls and inflows | the default, the cavity's walls |
+   | `supports_boundary_conditions(d, pb)` | optional: true if it imposes `boundary_conditions(pb)`; without it, the cavity's walls only | every condition; with `psolver = :cg`, walls and inflows | every condition |
    | `supports_scalars(d, pb)` and the scalar methods | optional, for transported scalars: `scalar_fields(st)`, `apply_scalar_bc!`, `scalar_convection!` (∇·(uc)), `scalar_laplacian!`, `add_scalar_sources!`, `implicit_scalar_diffusion!` and `scalar_error`, each mirroring the velocity's; without them, problems with scalars are refused | cell centres with a ghost layer, fluxes through the velocity's faces, implicit diffusion by fast transforms | the default, no scalars |
    | `supports_buoyancy(d, pb)` and `add_buoyancy!(F, d, ws, st, pb, t)` | optional, for scalars that push the flow: F += −β(c − c₀)g of every such scalar; without them, problems whose scalars have a buoyancy are refused | at the faces, the mean of the two cells either side | the default, no buoyancy |
    | `supports_variable_viscosity(d, pb)`, `stress_divergence!(S, d, ws, st, pb, t)` and `update_pressure_variable!(d, ws, st, pb)` | optional, for a `viscosity_model(pb)`: S = ∇·[2ν S(u)] with ν from the model, returning the largest ν; RK3CN's p += ρ0(φ − (θ/2)∇·u*), θ = 2ν/ρ where p lives (ρ = ρ0 = 1 without a density); without them, problems with a model are refused | normal stresses at the cell centres, shear stresses at the nodes, each with the model's viscosity there; θ at the cell centres | the default, constant viscosity |
@@ -896,8 +917,9 @@ Points specific to the DGSEM:
   p = 1, and at p = 3 the velocity's order fell from 3.8 to 2.9 under refinement while the
   pressure converged at about first order. With the pressure of degree p − 1, at the Gauss nodes,
   the velocity converges at p + 1.
-- **The projection is exact.** The divergence, with central fluxes and the walls' zero normal
-  velocity, is minus the adjoint of the gradient in the quadrature weights. The pressure
+- **The projection is exact.** The divergence, with central fluxes and the sides' normal velocity,
+  is minus the adjoint of the gradient in the quadrature weights, an outflow's p = 0 entering the
+  gradient as a wall's or an inflow's velocity enters the divergence. The pressure
   equation's operator, the divergence of the gradient, is then symmetric, and a sum of 1D
   operators along x and y as MAC2's is, so fast diagonalization solves it directly. The projected
   velocity is divergence-free to rounding, the normal velocity's jumps across element faces
@@ -909,18 +931,32 @@ Points specific to the DGSEM:
   nodes, and a local Lax–Friedrichs term on the faces only dissipates. A split form that conserves
   energy only where ∇·u = 0 at the velocity nodes, which the projection does not give, let coarse
   manufactured flows oscillate for good where this one settles.
-- **The walls enter weakly.** The convective flux sees an exterior state mirrored about the wall's
-  velocity, and the symmetric interior penalty Laplacian (penalty (p + 1)²/h, definite up to
-  p = 10 at least) imposes the wall's velocity by Nitsche's terms. On a coarse mesh the velocity
-  on a wall can differ from the wall's: at Re = 1000 on 8 × 8 elements of degree 4, the lid moves
-  at 1.089 at x = 0.5.
+- **The sides enter weakly**, with their data at the time each operator is taken. The symmetric
+  interior penalty Laplacian (penalty (p + 1)²/h, definite up to p = 10 at least) imposes the
+  velocity of a wall or an inflow by Nitsche's terms, and leaves free the velocity a side does
+  not set (the tangential one on a free-slip wall, both on an outflow). The convective flux sees
+  an exterior state: the interior mirrored about a wall's velocity, the interior itself on an
+  outflow, and an inflow's data, the upwind state of the flow coming in. Mirrored there too, as
+  Fehn, Wall & Kronbichler (2017) mirror every side with a given velocity, the inflow's
+  Lax–Friedrichs penalty would double: with a uniform flow entering through one side, the
+  spectral radius of the convection's Jacobian was then 2.9 to 4.1 times the periodic one along
+  the flow for p = 2 to 6, beyond the default step's, against 0.7 to 1.06 times with the data,
+  and Kovasznay's flow diverged at the default step (p = 4). Periodic sides join the last
+  element to the first through an ordinary face. On a coarse mesh the velocity on a wall can
+  differ from the wall's: at Re = 1000 on 8 × 8 elements of degree 4, the lid moves at 1.089 at
+  x = 0.5.
 - **The default steps** come from the spectral radii of the 1D convection and SIPG operators,
   which grow like (p + 1)²/h and (p + 1)⁴/h², times safety factors measured on the cavity
   ([studies/dgsem_stability.jl](studies/dgsem_stability.jl)).
-- **Each direction has its own line.** On a rectangle the mesh's lines along x and along y have
+- **Each direction has its own lines.** On a rectangle the mesh's lines along x and along y have
   their own lengths and element counts, so the elements are Lx/Kx by Ly/Ky, each line's penalty
-  takes its own h, and the default step adds the two lines' spectral radii. Where the two would
-  be equal, as on the unit square with K × K elements, the mesh holds one line for both.
+  takes its own h, and the default step adds the two directions' spectral radii. A line's ends
+  follow the conditions: a velocity component given on a side (a wall's normal velocity, a
+  wall's or an inflow's tangential one) ends as Dirichlet, one left free as Neumann, and a
+  periodic pair of sides as periodic. So u and v each have a line along x and one along y, which
+  differ where u and v end differently, and the pressure's operators take the lines of the
+  velocity normal to each side. Lines that would be equal are one: on the cavity, one line along x
+  and one along y serve all four, and a single line on the unit square with K × K elements.
 - **The lid corners are singular.** The manufactured solution measures the orders. On the cavity
   at Re = 1000 the centreline errors fall algebraically once the boundary layers are resolved
   ([examples/lid_driven_cavity/](examples/lid_driven_cavity/)).
@@ -959,9 +995,9 @@ Useful references: Kopriva, *Implementing Spectral Methods for Partial Different
 | [src/mac/mac4.jl](src/mac/mac4.jl) | `MAC4`: fourth-order operators, wall closures, fast-diagonalization pressure and viscous solves |
 | [src/mac/stencils.jl](src/mac/stencils.jl) | Fornberg finite-difference weights, 1D operators with wall closures |
 | [src/dgsem/basis.jl](src/dgsem/basis.jl) | DGSEM: LGL and Gauss nodes and weights, differentiation and interpolation |
-| [src/dgsem/line.jl](src/dgsem/line.jl) | DGSEM: the 1D operators along a line of elements (interpolation of the pressure, gradient, divergence, interior-penalty Laplacian) and their spectral radii |
-| [src/dgsem/dgsem.jl](src/dgsem/dgsem.jl) | DGSEM: type, mesh, state, workspace, problem data, default steps, centrelines and `point_value` |
-| [src/dgsem/operators.jl](src/dgsem/operators.jl) | DGSEM: convection, viscous terms and solves, pressure gradient and projection |
+| [src/dgsem/line.jl](src/dgsem/line.jl) | DGSEM: the 1D operators along a line of elements with Dirichlet, Neumann or periodic ends (interpolation of the pressure, gradient, divergence, interior-penalty Laplacian) and their spectral radii |
+| [src/dgsem/dgsem.jl](src/dgsem/dgsem.jl) | DGSEM: type, mesh (its lines ending as the boundary conditions say), state, workspace with the sides' data, problem data, default steps, centrelines and `point_value` |
+| [src/dgsem/operators.jl](src/dgsem/operators.jl) | DGSEM: the sides' data, convection, viscous terms and solves, pressure gradient and projection |
 | [examples/](examples/) | example flows, a folder each: README, scripts, reference data, CI check |
 | [studies/](studies/) | convergence, stability and cost studies of the discretizations |
 | [test/](test/) | the test suite, which also runs every example's check |
@@ -1024,15 +1060,19 @@ that allocate nothing, second order through each kind of side, and clustered cel
 thin layer), a callback seeing every step,
 MAC4 (stencil weights, exactness of its operators up to the walls, its direct solves and
 divergence-free projection, fourth-order convergence, temporal orders with time-dependent forcing
-and with a ramped lid), and the DGSEM (its bases, its 1D operators' adjointness and exactness,
-convection conserving kinetic energy, the viscous solve and the projection inverting their
-operators, steps that allocate nothing, runs equal to their transposes, point evaluation, and its
-orders in space and time, on the unit square and on rectangles).
+and with a ramped lid), and the DGSEM (its bases, its 1D operators' adjointness and exactness
+with every kind of end, convection conserving kinetic energy and, with an inflow, staying within
+the default step, the viscous solve and the projection inverting their operators under ten
+combinations of sides, its operators commuting with translations and with the exchange of x and
+y, steps that allocate nothing, runs equal to their transposes, point evaluation, and its orders
+in space and time, on the unit square, on rectangles and through each kind of side).
 The suite then runs every example's check, `examples/<case>/test.jl`: for the cavity, Ghia et al.
 at Re = 100 (MAC2, MAC4 and the DGSEM) and, against Botella & Peyret at Re = 1000, an accuracy and
 convergence-order gate for MAC2 and accuracy checks for MAC4 and the DGSEM; for the flows with exact solutions,
-their orders of convergence and three exact properties (steady Couette flow, the periodic Poiseuille
-profile's offset, the free-slip vortex as a quarter of the periodic one); for the flows driven by
+their orders of convergence with MAC2 and the DGSEM and three exact properties (steady Couette
+flow, the periodic Poiseuille profile's offset, the free-slip vortex as a quarter of the periodic
+one); for the backward-facing step, Re = 800 with MAC2 on 480 × 16 cells and the DGSEM on 30 × 4
+elements of degree 4; for the flows driven by
 buoyancy, coarse versions of their studies (16 or 32 cells across, or 16 × 128 for the tall cavity's
 start); for the non-Newtonian cavity, Bingham plastics against Syrakos et al. and power-law fluids
 against Li et al. and Neofytou on 32 × 32 and 64 × 64 cells. CI runs it on Julia LTS and stable
