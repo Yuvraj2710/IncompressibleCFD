@@ -20,17 +20,36 @@ end
 DGSEM(K::Int, p::Int) = DGSEM(K, K, p)
 supports_domain(::DGSEM, Lx, Ly) = true
 
-# The mesh of a run: the lines along x, Kx elements across [0, Lx], and along y, Ky elements across
-# [0, Ly] (line.jl). When the two would be equal they are the same line.
+# The boundary conditions are imposed on every side (boundary_conditions.jl), weakly: in the
+# operators' fluxes and Nitsche's terms (operators.jl).
+supports_boundary_conditions(::DGSEM, pb) = true
+
+# The mesh of a run: Kx elements across [0, Lx] and Ky across [0, Ly], whose lines (line.jl) end as
+# the boundary conditions say: u is the velocity normal to the west and east sides and tangential to
+# the south and north ones, v the other way round. The lines with the same elements and ends are
+# one: on the cavity, a single line serves all four, or one along x and one along y.
 struct DGMesh
-    x::DGLine
-    y::DGLine
+    x::DGLine                   # along x, ending as u does on the west and east sides: u's Laplacian
+                                # along x, and the pressure's operators
+    y::DGLine                   # along y, ending as v does on the south and north sides: v's Laplacian
+                                # along y, and the pressure's operators
+    xt::DGLine                  # along x, ending as v does on the west and east sides: v's Laplacian
+    yt::DGLine                  # along y, ending as u does on the south and north sides: u's Laplacian
 end
 
 function mesh(d::DGSEM, pb)
-    Lx, Ly = domain(pb)
-    x = DGLine(d.Kx, Lx, d.ξ, d.w, d.D)
-    return DGMesh(x, d.Ky == d.Kx && Ly == Lx ? x : DGLine(d.Ky, Ly, d.ξ, d.w, d.D))
+    (Lx, Ly), bcs = domain(pb), boundary_conditions(pb)
+    lines = DGLine[]
+    function line(K, L, ends)
+        i = findfirst(l -> (l.K, l.L, l.ends) == (K, L, ends), lines)
+        i === nothing || return lines[i]
+        push!(lines, DGLine(K, L, d.ξ, d.w, d.D, ends))
+        return lines[end]
+    end
+    normal(lo, hi) = (normal_end(grid_end(lo)), normal_end(grid_end(hi)))      # as MAC2 (mac/boundary.jl)
+    tangential(lo, hi) = (tangential_end(lo), tangential_end(hi))
+    return DGMesh(line(d.Kx, Lx, normal(bcs.west, bcs.east)), line(d.Ky, Ly, normal(bcs.south, bcs.north)),
+                  line(d.Kx, Lx, tangential(bcs.west, bcs.east)), line(d.Ky, Ly, tangential(bcs.south, bcs.north)))
 end
 
 # A velocity component holds one value per node: A[I, J] at the node (x.x[I], y.x[J]) of the mesh's
@@ -53,38 +72,60 @@ velocity(s::DGState) = (s.U, s.V)
 pressure(s::DGState) = s.P
 
 # Solvers and buffers of a run. The projection's operator Dv G along x plus along y and the
-# Laplacian Lv along x plus along y are inverted by fast diagonalization (solvers.jl): each is
-# symmetric in the weights of its line, so DenseLine(A, ω) diagonalizes it with real eigenvalues.
-struct DGWorkspace{F, W}
+# Laplacian of each velocity component, Lv along x plus along y with the component's ends, are
+# inverted by fast diagonalization (solvers.jl): each is symmetric in the weights of its line, so
+# DenseLine(A, ω) diagonalizes it with real eigenvalues.
+struct DGWorkspace{F, S}
     mesh::DGMesh                # the run's mesh, for the methods that take no state
     Φ::Matrix{Float64}          # pressure increment, written by project!
     div::Matrix{Float64}        # divergence of u*, written by project!, read by update_pressure!
     b::Matrix{Float64}          # right-hand side of the pressure solve
     R::Matrix{Float64}          # of the viscous solves
     p::F                        # the projection's solver
-    v::F                        # the viscous solver, (I - c Lv ⊕ Lv)⁻¹ for any c
-    ut::W                       # each wall's tangential velocity at the nodes along it (wall_velocity!)
-    zero::Vector{Float64}       # the walls' normal velocity
+    vu::F                       # the viscous solvers, (I - c Lv ⊕ Lv)⁻¹ for any c, of u
+    vv::F                       # and of v (the same one when their lines are)
+    sides::S                    # each side's boundary data (side_data!, operators.jl)
 end
+
+# A side's velocity data at the nodes along it (x on the south and north sides, y on the west and
+# east ones), set by side_data! at the time each operator is taken: n, the velocity normal to the
+# side, and t, the tangential one, where the side gives them (else zero); f buffers R n, n at the
+# pressure nodes along the side. The convection's exterior state on the side is s Q + c g for each
+# component Q with the side's data g, (sn, cn) for the normal one and (st, ct) for the tangential
+# one (exterior_coefficients, operators.jl).
+struct DGSide
+    n::Vector{Float64}
+    t::Vector{Float64}
+    f::Vector{Float64}
+    sn::Float64
+    cn::Float64
+    st::Float64
+    ct::Float64
+end
+DGSide(l::DGLine, bc) = DGSide(zeros(l.N), zeros(l.N), zeros(l.Np), exterior_coefficients(bc)...)
 
 field(m::DGMesh) = zeros(m.x.N, m.y.N)
 pressure_field(m::DGMesh) = zeros(m.x.Np, m.y.Np)
 nodexy(m::DGMesh, I, J) = (m.x.x[I], m.y.x[J])
 pressure_nodexy(m::DGMesh, I, J) = (m.x.xp[I], m.y.xp[J])
 
-# The operators impose the cavity's walls only (the default of supports_boundary_conditions), which
-# workspace checks.
+# One line solver per line and kind, so the cavity's u and v share their solver as their lines do.
 function workspace(d::DGSEM, pb, ts)
     check_boundary_conditions(d, pb)
     m = mesh(d, pb)
-    x, y = m.x, m.y
-    projection(l) = DenseLine(l.Dv * l.G, l.ωp; singular = true)
-    viscous(l) = DenseLine(l.Lv, l.ω)
-    px, vx = projection(x), viscous(x)
-    py, vy = y === x ? (px, vx) : (projection(y), viscous(y))
-    ut = (south = zeros(x.N), east = zeros(y.N), north = zeros(x.N), west = zeros(y.N))
-    return DGWorkspace(m, pressure_field(m), pressure_field(m), pressure_field(m), field(m), FastDiag(px, py),
-                       FastDiag(vx, vy), ut, zeros(max(x.N, y.N)))
+    x, y, xt, yt = m.x, m.y, m.xt, m.yt
+    memo(f) = (c = IdDict{DGLine, DenseLine}(); l -> get!(() -> f(l), c, l))
+    projection = memo(l -> DenseLine(l.Dv * l.G, l.ωp; singular = !(:neumann in l.ends)))
+    viscous = memo(l -> DenseLine(l.Lv, l.ω))
+    vu = FastDiag(viscous(x), viscous(yt))
+    vv = xt === x && yt === y ? vu : FastDiag(viscous(xt), viscous(y))
+    bcs = boundary_conditions(pb)
+    sides = (south = DGSide(x, bcs.south), east = DGSide(y, bcs.east), north = DGSide(x, bcs.north),
+             west = DGSide(y, bcs.west))
+    ws = DGWorkspace(m, pressure_field(m), pressure_field(m), pressure_field(m), field(m),
+                     FastDiag(projection(x), projection(y)), vu, vv, sides)
+    side_data!(ws, pb, 0.0)
+    return ws
 end
 
 function initial_state(d::DGSEM, pb)
@@ -108,17 +149,18 @@ end
 
 # Default steps from the spectral radii of the 1D operators (line.jl): convection's is at most
 # |u| ρc of the line along x plus |v| ρc of the line along y, so U (ρcx + ρcy) with U the velocity
-# scale, and the Laplacian's ν (ρvx + ρvy). RK3 is stable to √3 on the imaginary axis and 2.51 on the
-# negative real one; Euler and AB2 need ν/U² terms against convection, as MAC2's do (stepsize.jl).
-# The safety factors were measured on the cavity (impulsive start, K = 4-16, p = 3-7, Re = 100 and
-# 1000; studies/dgsem_stability.jl reruns the worst cases) and keep a margin of at least 1.4. Where
-# viscosity limits the explicit schemes' steps (Re = 100), they stay stable to 0.7 of the step above
-# at p = 3 and to 1.0 at p = 5 and 7, where convection limits them (Re = 1000), to 1.4 at least;
-# RK3CN stays stable to 2.5 times its step at Re = 100 and 2.0 at Re = 1000.
+# scale, and the Laplacian's ν (ρvx + ρvy), the larger of u's and v's. RK3 is stable to √3 on the
+# imaginary axis and 2.51 on the negative real one; Euler and AB2 need ν/U² terms against
+# convection, as MAC2's do (stepsize.jl). The safety factors were measured on the cavity (impulsive
+# start, K = 4-16, p = 3-7, Re = 100 and 1000; studies/dgsem_stability.jl reruns the worst cases)
+# and keep a margin of at least 1.4. Where viscosity limits the explicit schemes' steps (Re = 100),
+# they stay stable to 0.7 of the step above at p = 3 and to 1.0 at p = 5 and 7, where convection
+# limits them (Re = 1000), to 1.4 at least; RK3CN stays stable to 2.5 times its step at Re = 100
+# and 2.0 at Re = 1000.
 function stable_dt(d::DGSEM, pb, ts)
     m = mesh(d, pb)
     U, nu = velocity_scale(pb), viscosity(pb)
-    λc, λv = U * (m.x.ρc + m.y.ρc), nu * (m.x.ρv + m.y.ρv)
+    λc, λv = U * (m.x.ρc + m.y.ρc), nu * max(m.x.ρv + m.yt.ρv, m.xt.ρv + m.y.ρv)
     return dg_safety(ts) * dg_dt(ts, λc, λv, nu / U^2)
 end
 dg_dt(::Euler, λc, λv, νU) = min(1 / λc, 2 / λv, 2νU)

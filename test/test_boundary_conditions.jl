@@ -1,8 +1,8 @@
 # Boundary conditions per side (src/boundary_conditions.jl): the cavity's walls by default, each
-# discretization refusing the conditions it does not impose, and MAC2's walls, periodic sides,
-# inflow and outflow, operator by operator and against manufactured solutions. The flows with exact
-# solutions are checked here to solve Navier–Stokes and meet their sides' conditions; MAC2's
-# convergence to them is checked in examples/exact_solutions/.
+# discretization refusing the conditions it does not impose, and MAC2's and the DGSEM's walls,
+# periodic sides, inflow and outflow, operator by operator and against manufactured solutions. The
+# flows with exact solutions are checked here to solve Navier–Stokes and meet their sides'
+# conditions; the convergence to them is checked in examples/exact_solutions/.
 using Random
 
 # The problem pb with the boundary conditions bcs in place of its own.
@@ -76,10 +76,9 @@ end
     mms = ManufacturedSolution()
     for pb in (WithBCs(mms, sides(NoSlip(0.5), NoSlip(), NoSlip(), NoSlip())), WithBCs(mms, FREE), WithBCs(mms, PERIODIC))
         @test occursin("MAC4 does not impose the boundary conditions of WithBCs", errmsg(() -> simulate(pb, MAC4(8))))
-        @test occursin("DGSEM does not impose the boundary conditions", errmsg(() -> simulate(pb, DGSEM(2, 2))))
         @test occursin("MAC4 does not impose", errmsg(() -> IncompressibleCFD.workspace(MAC4(8), pb, RK3CN())))
-        @test occursin("DGSEM does not impose", errmsg(() -> IncompressibleCFD.workspace(DGSEM(2, 2), pb, RK3())))
     end
+    @test all(bcs -> IncompressibleCFD.supports_boundary_conditions(DGSEM(2, 2), WithBCs(mms, bcs)), MIXED)   # the DGSEM imposes every one
     # MAC2 imposes every condition, but its conjugate-gradient solver only those that keep every
     # normal face known
     for bc in (NoSlip(0.5), FreeSlip(), Periodic(), Inflow((s, t) -> (1.0, 0.0)), Outflow())
@@ -87,13 +86,15 @@ end
         @test IncompressibleCFD.supports_boundary_conditions(MAC2(8), pb)
         @test IncompressibleCFD.supports_boundary_conditions(MAC2(8, psolver = :cg), pb) == !(bc isa Union{Periodic, Outflow})
     end
-    @test occursin("MAC2 imposes every condition, but with psolver = :cg only walls and inflow",
+    @test occursin("MAC2 and the DGSEM impose every condition, but MAC2 with psolver = :cg only walls and inflow",
                    errmsg(() -> simulate(WithBCs(mms, sides(NoSlip(), Outflow(), NoSlip(), NoSlip())), MAC2(8, psolver = :cg))))
-    malformed(bcs) = errmsg(() -> simulate(WithBCs(mms, bcs), MAC2(8)))
-    @test occursin("on both west and east", malformed(sides(NoSlip(), Periodic(), NoSlip(), NoSlip())))
-    @test occursin("on both south and north", malformed(sides(NoSlip(), NoSlip(), Periodic(), NoSlip())))
-    @test occursin("NamedTuple of the sides", malformed((south = NoSlip(), north = NoSlip())))
-    @test occursin("east is Float64", malformed(sides(NoSlip(), 0.0, NoSlip(), NoSlip())))
+    for d in (MAC2(8), DGSEM(2, 2))
+        malformed(bcs) = errmsg(() -> simulate(WithBCs(mms, bcs), d))
+        @test occursin("on both west and east", malformed(sides(NoSlip(), Periodic(), NoSlip(), NoSlip())))
+        @test occursin("on both south and north", malformed(sides(NoSlip(), NoSlip(), Periodic(), NoSlip())))
+        @test occursin("NamedTuple of the sides", malformed((south = NoSlip(), north = NoSlip())))
+        @test occursin("east is Float64", malformed(sides(NoSlip(), 0.0, NoSlip(), NoSlip())))
+    end
 end
 
 # A no-slip wall puts the mean of the ghost and the interior value at the wall's velocity, here
@@ -349,7 +350,7 @@ end
 end
 
 # The time loop must not allocate (interface.jl), whatever the conditions.
-@testset "a MAC2 step allocates nothing under any condition" begin
+@testset "a MAC2 or DGSEM step allocates nothing under any condition" begin
     function step_allocs(pb, d, ts)
         st, ws = IncompressibleCFD.initial_state(d, pb), IncompressibleCFD.workspace(d, pb, ts)
         tw = IncompressibleCFD.TimeWorkspace(IncompressibleCFD.velocity(st))
@@ -363,6 +364,12 @@ end
         for (scheme, ts) in ((Central(), RK3CN()), (VanLeer(), AB2()))
             @test step_allocs(pb, MAC2(8; scheme), ts) == 0
         end
+        for ts in (Euler(), AB2(), RK3(), RK3CN())
+            @test step_allocs(pb, DGSEM(3, 2, 3), ts) == 0
+        end
+    end
+    for bcs in MIXED, ts in (AB2(), RK3CN())
+        @test step_allocs(WithBCs(LidDrivenCavity(), bcs), DGSEM(3, 2, 3), ts) == 0
     end
 end
 
@@ -564,6 +571,135 @@ end
                                         FreeSlip(), Periodic()), 1.8))
         r = run(pb, bcs)
         @test all(>(1.95), r.order_u) && all(>(op), r.order_p)        # 1.97-2.03 and 1.68-1.92 observed
+        rt = run(Transposed(pb), transposed(bcs))
+        @test all(isapprox.(rt.eu, r.eu; rtol = 1e-8)) && all(isapprox.(rt.ep, r.ep; rtol = 1e-8))
+    end
+end
+
+# --- The DGSEM ------------------------------------------------------------------------------------
+# The DGSEM imposes every condition weakly, in its fluxes and Nitsche's terms (src/dgsem/), with the
+# sides' data at the time each operator is taken. Its operators on random velocities under each
+# side's condition, on a square of 3 x 2 elements and a 2 x 0.7 rectangle of 4 x 3; the largest
+# residuals of 200 draws of each (4000 in all) are noted.
+const DG_MESHES = ((3, 2, 3, 1.0, 1.0), (4, 3, 2, 2.0, 0.7))           # Kx, Ky, p, Lx, Ly
+
+# The problem with the conditions bcs on Lx x Ly, the DGSEM's state, random from rng, and workspace.
+function dg_setup(bcs, Kx, Ky, p, Lx, Ly, rng)
+    pb, d = WithBCs(LidDrivenCavity(Lx = Lx, Ly = Ly), bcs), DGSEM(Kx, Ky, p)
+    st, ws = IncompressibleCFD.initial_state(d, pb), IncompressibleCFD.workspace(d, pb, RK3CN())
+    st.U .= randn(rng, size(st.U))
+    st.V .= randn(rng, size(st.V))
+    st.P .= randn(rng, size(st.P))
+    return pb, d, st, ws
+end
+
+@testset "the DGSEM's Helmholtz solve inverts I - cL under each side's condition" begin
+    for m in DG_MESHES, (k, bcs) in enumerate(MIXED), c in (0.013, 5.0)
+        pb, d, st, ws = dg_setup(bcs, m..., MersenneTwister(k))
+        U, V = copy(st.U), copy(st.V)
+        L = (similar(U), similar(V))
+        IncompressibleCFD.laplacian!(L, d, ws, st, pb, 0.4)
+        st.U .= U .- c .* L[1]
+        st.V .= V .- c .* L[2]
+        IncompressibleCFD.implicit_viscous!(d, ws, st, c, pb, 0.4)
+        @test max(maximum(abs, st.U .- U), maximum(abs, st.V .- V)) < 1e-11 * c * max(maximum(abs, L[1]), maximum(abs, L[2]))  # 4.5e-13
+    end
+end
+
+# The projection removes the divergence, the sides' normal velocity included; closed on every side,
+# the velocity keeps the net inflow, spread uniformly (zero but for an inflow), which the pressure
+# equation drops, as on MAC2.
+@testset "the DGSEM's projection makes the velocity divergence-free under each side's condition" begin
+    for m in DG_MESHES, (k, bcs) in enumerate(MIXED)
+        pb, d, st, ws = dg_setup(bcs, m..., MersenneTwister(k))
+        mesh = st.mesh
+        D = zero(st.P)
+        IncompressibleCFD.side_data!(ws, pb, 0.4)
+        IncompressibleCFD.divergence!(D, mesh, st.U, st.V, st.T, ws.sides)
+        net = :neumann in (mesh.x.ends..., mesh.y.ends...) ? 0.0 : IncompressibleCFD.pressure_mean(mesh, D)
+        @test (abs(net) > 0.1) == (bcs === MIXED[9])                      # the box with an inflow on every side
+        d0 = maximum(abs, D)
+        IncompressibleCFD.project!(d, ws, st, 0.3, pb, 0.4)
+        @test maximum(abs, IncompressibleCFD.divergence!(D, mesh, st.U, st.V, st.T, ws.sides) .- net) < 1e-12 * d0  # 3.5e-14
+    end
+end
+
+# On a periodic mesh every operator commutes with translations by whole elements, the face across
+# the sides joining the last element to the first as any other.
+@testset "on a periodic mesh the DGSEM's operators commute with translations" begin
+    pb, d, st, ws = dg_setup(PERIODIC, 4, 3, 3, 1.0, 0.75, MersenneTwister(9))
+    U, V, P = copy(st.U), copy(st.V), copy(st.P)
+    mt = IncompressibleCFD.initial_state(d, pb)
+    rel(A, B) = maximum(abs, A .- B) / maximum(abs, B)
+    E = IncompressibleCFD
+    for (a, b) in ((1, 0), (0, 1), (3, 2))
+        move(A) = circshift(A, (a * (d.p + 1), b * (d.p + 1)))
+        movep(A) = circshift(A, (a * d.p, b * d.p))
+        st.U .= U; st.V .= V; st.P .= P
+        mt.U .= move(U); mt.V .= move(V); mt.P .= movep(P)
+        C, Cm = (zero(U), zero(V)), (zero(U), zero(V))
+        for op! in (E.convection!, E.laplacian!)
+            op!(C, d, ws, st, pb, 0.0)
+            op!(Cm, d, ws, mt, pb, 0.0)
+            @test rel(Cm[1], move(C[1])) < 1e-12 && rel(Cm[2], move(C[2])) < 1e-12        # 4e-16
+        end
+        G, Gm = (zero(U), zero(V)), (zero(U), zero(V))
+        E.add_gradient!(G..., st.mesh, st.P, 1.0, st.T)
+        E.add_gradient!(Gm..., mt.mesh, mt.P, 1.0, mt.T)
+        @test rel(Gm[1], move(G[1])) < 1e-12 && rel(Gm[2], move(G[2])) < 1e-12            # 4e-16
+        E.project!(d, ws, st, 0.3, pb, 0.0)
+        Φ = copy(ws.Φ)
+        E.project!(d, ws, mt, 0.3, pb, 0.0)
+        @test rel(ws.Φ, movep(Φ)) < 1e-12 && rel(mt.U, move(st.U)) < 1e-12 && rel(mt.V, move(st.V)) < 1e-12   # 1.4e-14
+        E.implicit_viscous!(d, ws, st, 0.07, pb, 0.0)
+        E.implicit_viscous!(d, ws, mt, 0.07, pb, 0.0)
+        @test rel(mt.U, move(st.U)) < 1e-11 && rel(mt.V, move(st.V)) < 1e-11            # 5.7e-13
+    end
+end
+
+# Exchanging x and y maps U and V on Kx x Ky elements of Lx x Ly to Vᵀ and Uᵀ on Ky x Kx elements of
+# Ly x Lx, and each side's condition to the opposite direction's (transposed): under every condition
+# the operators commute with the exchange, and the default step is the same.
+@testset "under every condition the DGSEM's operators commute with exchanging x and y" begin
+    T, E = permutedims, IncompressibleCFD
+    rel(A, B) = maximum(abs, A .- B) / maximum(abs, B)
+    for (Kx, Ky, p, Lx, Ly) in DG_MESHES, (k, bcs) in enumerate(MIXED)
+        pb, d, a, wa = dg_setup(bcs, Kx, Ky, p, Lx, Ly, MersenneTwister(k))
+        pt, dtr = WithBCs(LidDrivenCavity(Lx = Ly, Ly = Lx), transposed(bcs)), DGSEM(Ky, Kx, p)
+        b, wb = E.initial_state(dtr, pt), E.workspace(dtr, pt, RK3CN())
+        b.U .= T(a.V); b.V .= T(a.U); b.P .= T(a.P)
+        U, V = copy(a.U), copy(a.V)
+        Ca, Cb = (zero(a.U), zero(a.V)), (zero(b.U), zero(b.V))
+        for op! in (E.convection!, E.laplacian!)
+            op!(Ca, d, wa, a, pb, 0.4)
+            op!(Cb, dtr, wb, b, pt, 0.4)
+            @test rel(Cb[1], T(Ca[2])) < 1e-12 && rel(Cb[2], T(Ca[1])) < 1e-12              # 6e-16
+        end
+        E.add_pressure_gradient!(d, a, 1.0)
+        E.add_pressure_gradient!(dtr, b, 1.0)
+        @test rel(b.U, T(a.V)) < 1e-12 && rel(b.V, T(a.U)) < 1e-12                       # 6e-16
+        a.U .= U; a.V .= V; b.U .= T(V); b.V .= T(U)
+        E.project!(d, wa, a, 0.3, pb, 0.4)
+        E.project!(dtr, wb, b, 0.3, pt, 0.4)
+        @test rel(wb.Φ, T(wa.Φ)) < 1e-12 && rel(b.U, T(a.V)) < 1e-12 && rel(b.V, T(a.U)) < 1e-12      # 8.5e-15
+        E.implicit_viscous!(d, wa, a, 0.07, pb, 0.4)
+        E.implicit_viscous!(dtr, wb, b, 0.07, pt, 0.4)
+        @test rel(b.U, T(a.V)) < 1e-12 && rel(b.V, T(a.U)) < 1e-12                       # 2.6e-14
+        @test all(E.stable_dt(d, pb, ts) == E.stable_dt(dtr, pt, ts) for ts in (Euler(), AB2(), RK3(), RK3CN()))
+    end
+end
+
+# Order p + 1 in the velocity on the manufactured flows through each kind of side, in both
+# orientations, which repeat the errors to rounding; as for MAC2 above, at p = 3.
+@testset "the DGSEM converges at p + 1 on manufactured flows through each kind of side" begin
+    run(pb, bcs) = mms_convergence(K -> DGSEM(K, 3), (4, 8); pb = WithBCs(pb, bcs), tend = 0.5, dt = 1e-3)
+    in_out = StreamFlow(0.05, 1.0, 0.1, 0.5, 1.0, 1.0, outflow_end, periodic_mode, p_outflow, p_periodic)
+    walls = StreamFlow(0.05, 0.5, 0.3, 0.5, 1.0, 1.0, periodic_mode, wall_mode, p_periodic, p_generic)
+    for (pb, bcs) in ((in_out, sides(Periodic(), Outflow(), Periodic(), exact(in_out, :west))),
+                      (walls, sides(NoSlip((x, t) -> IncompressibleCFD.exact_solution(walls, x, 0.0, t)[1]), Periodic(),
+                                    FreeSlip(), Periodic())))
+        r = run(pb, bcs)
+        @test r.order_u[1] > 4.2 && r.order_p[1] > 3.2                   # 4.55, 4.40 and 3.42, 4.35 observed
         rt = run(Transposed(pb), transposed(bcs))
         @test all(isapprox.(rt.eu, r.eu; rtol = 1e-8)) && all(isapprox.(rt.ep, r.ep; rtol = 1e-8))
     end
