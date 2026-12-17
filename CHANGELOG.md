@@ -42,6 +42,20 @@ the release notes.
   with x and y exchanged are each other's transposes to rounding. On the unit square the runs are
   unchanged bit for bit. `studies/dgsem_mms.jl` runs the rectangles, and
   `studies/stokes_eigenvalue.jl` the DGSEM's slowest Stokes decay rate.
+- Boundary conditions per side for the DGSEM (DGSEM phase, D3): the DGSEM imposes every condition
+  MAC2 does, on each side: no-slip walls moving along themselves in time, free-slip walls,
+  periodic sides, inflows of any velocity in time, and outflows. Each enters weakly, with its data
+  at the time each operator is taken: the Laplacian's Nitsche terms impose a given velocity, the
+  divergence a given normal velocity and the gradient an outflow's p = 0, so the projection stays
+  exact, and the convective flux sees a wall's mirror image, an outflow's interior or an inflow's
+  data. Through each kind of side the velocity's error falls at order p + 1 (4.40 to 4.97 at
+  p = 3, from 4 × 4 elements to 16 × 16). The flows with exact solutions converge at order p + 1 in
+  velocity and about p in pressure, with no corner singularity where an inflow meets another side,
+  and both Poiseuille flows are reproduced to rounding. On 60 × 4 elements of degree 8 the
+  backward-facing step at Re = 800 has Gartling's reattachment points, lower eddy's ψ and
+  vorticities to the digits he gives. With the cavity's walls the runs are unchanged bit for bit.
+  The examples of the exact solutions and the backward-facing step run the DGSEM, and their CI
+  checks with it.
 
 ### Fixed
 
