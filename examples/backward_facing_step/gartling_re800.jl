@@ -13,6 +13,12 @@ solve(N; L = 30.0) = simulate(BackwardFacingStep(L = L), MAC2(round(Int, L * N),
 # A value with d decimals, or a dash where a reference gives none.
 fmt(x, d, w = 9) = lpad(isnan(x) ? "–" : Printf.format(Printf.Format("%.$(d)f"), x), w)
 
+# A row of the eddy centres' table: ψ, (x, y) and ω at each eddy's centre.
+centre_header() = (println(rpad("", 30), "lower eddy", " "^28, "upper eddy");
+                   println(rpad("", 30), lpad("ψ", 9), lpad("x", 7), lpad("y", 7), lpad("ω", 8), "   ", lpad("ψ", 9), lpad("x", 7), lpad("y", 7), lpad("ω", 8)))
+centre_row(name, r) = println(rpad(name, 30), fmt(r.lower.ψ, 5), fmt(r.lower.x, 3, 7), fmt(r.lower.y, 3, 7), fmt(r.lower.ω, 4, 8), "   ",
+                              fmt(r.upper.ψ, 5), fmt(r.upper.x, 3, 7), fmt(r.upper.y, 3, 7), fmt(r.upper.ω, 4, 8))
+
 # Separation and reattachment, eddy centres, and profiles on N = 16 to Nmax cells across the
 # channel; the finest has 3840 × 128 cells and takes about 3 hours.
 function gartling(Nmax = 128)
@@ -47,13 +53,10 @@ function gartling(Nmax = 128)
     end
 
     println("\nEddy centres: ψ, (x, y) and ω there")
-    println(rpad("", 30), "lower eddy", " "^28, "upper eddy")
-    println(rpad("", 30), lpad("ψ", 9), lpad("x", 7), lpad("y", 7), lpad("ω", 8), "   ", lpad("ψ", 9), lpad("x", 7), lpad("y", 7), lpad("ω", 8))
-    row(name, r) = println(rpad(name, 30), fmt(r.lower.ψ, 5), fmt(r.lower.x, 3, 7), fmt(r.lower.y, 3, 7), fmt(r.lower.ω, 4, 8), "   ",
-                           fmt(r.upper.ψ, 5), fmt(r.upper.x, 3, 7), fmt(r.upper.y, 3, 7), fmt(r.upper.ω, 4, 8))
-    foreach((N, r) -> row("N = $N", r), Ns, res)
-    foreach(((name, ref),) -> row(name, ref), REFERENCES)
-    row("Erturk (2008), inlet channel", ERTURK)
+    centre_header()
+    foreach((N, r) -> centre_row("N = $N", r), Ns, res)
+    foreach(((name, ref),) -> centre_row(name, ref), REFERENCES)
+    centre_row("Erturk (2008), inlet channel", ERTURK)
 
     # The profiles against Erturk's tables, and against the next finer grid at his points.
     println("\nProfiles: largest deviation from Erturk (2008) at his 21 points, and from the next finer grid")
@@ -124,5 +127,51 @@ function outlet(N = 32, Ls = [15.0, 20.0, 30.0, 40.0])
     return sols
 end
 
-gartling(isempty(ARGS) ? 128 : parse(Int, ARGS[1]))
-outlet()
+# The DGSEM on 60 × 4 elements of 0.5 × 0.25, of degree 4, 6 and 8, scored from its polynomials
+# (helpers.jl): the same tables, and ψ and ω at Gartling's centres. ψ is so flat along x about the
+# lower eddy's centre that its x moves by a tenth with little change in ψ, and ω changes steeply
+# across both eddies, so ω at the centres found says less than ω at his.
+function dgsem(meshes = [(60, 4, 4), (60, 4, 6), (60, 4, 8)])
+    sols = map(meshes) do (Kx, Ky, p)
+        @info "Solving Re = 800 with the DGSEM" Kx Ky p
+        t0 = time()
+        s = simulate(BackwardFacingStep(), DGSEM(Kx, Ky, p), RK3CN(); tol = 1e-6)
+        @printf("DGSEM(%d, %d, %d): %d steps to t = %.0f in %.0f s, residual %.1e, max divergence %.1e\n",
+                Kx, Ky, p, s.iters, s.t, time() - t0, s.residual, s.divmax)
+        s
+    end
+    names = ["$Kx × $Ky, p = $p" for (Kx, Ky, p) in meshes]
+    res = analyse.(sols)
+
+    println("\nDGSEM, mass: largest deviation of the flux through a face between elements from the inflow's, 1/2")
+    foreach((name, s) -> @printf("%-30s %.1e\n", name, maximum(abs, face_fluxes(s.state) .- 0.5)), names, sols)
+
+    println("\nDGSEM, separation and reattachment")
+    println(rpad("", 30), lpad("x1", 9), lpad("x2", 9), lpad("x3", 9))
+    foreach((name, r) -> println(rpad(name, 30), fmt(r.x1, 4), fmt(r.x2, 4), fmt(r.x3, 4)), names, res)
+    foreach(((name, ref),) -> println(rpad(name, 30), fmt(ref.x1, 3), fmt(ref.x2, 3), fmt(ref.x3, 3)), REFERENCES)
+
+    println("\nDGSEM, eddy centres: ψ, (x, y) and ω there")
+    centre_header()
+    foreach(centre_row, names, res)
+    foreach(((name, ref),) -> centre_row(name, ref), REFERENCES)
+
+    a, b = GARTLING.lower, GARTLING.upper
+    @printf("\nDGSEM, ψ and ω at Gartling's centres, (%.2f, %.2f) and (%.2f, %.2f)\n", a.x, a.y, b.x, b.y)
+    println(rpad("", 30), lpad("ψ", 9), lpad("ω", 8), "   ", lpad("ψ", 9), lpad("ω", 8))
+    for (name, s) in zip(names, sols)
+        l, u = point(s.state, a.x, a.y), point(s.state, b.x, b.y)
+        println(rpad(name, 30), fmt(l.ψ, 5), fmt(l.ω, 4, 8), "   ", fmt(u.ψ, 5), fmt(u.ω, 4, 8))
+    end
+    println(rpad("Gartling (1990)", 30), fmt(a.ψ, 4), fmt(a.ω, 3, 8), "   ", fmt(b.ψ, 4), fmt(b.ω, 3, 8))
+    return sols
+end
+
+# MAC2 on N = 16 to Nmax (128 unless given) cells across and the outflow's position, or the DGSEM
+# (dgsem as the argument).
+if !isempty(ARGS) && ARGS[1] == "dgsem"
+    dgsem()
+else
+    gartling(isempty(ARGS) ? 128 : parse(Int, ARGS[1]))
+    outlet()
+end

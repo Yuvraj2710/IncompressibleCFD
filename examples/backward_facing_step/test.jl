@@ -54,6 +54,48 @@ end
     @test  0.49 < r.upper.ψ <  0.55                         # Gartling  0.5064
 end
 
+# The DGSEM's scoring helpers against known answers, on 3 × 2 elements of degree 4 over 3 × 1:
+# derivatives and integrals exact for polynomials of degree p (at the ends, inside an element, on a
+# face), the zeros of a wall flow, and an eddy's centre where ψ is a known bowl.
+@testset "DGSEM scoring helpers" begin
+    st = ICFD.initial_state(DGSEM(3, 2, 4), BackwardFacingStep(L = 3.0))
+    l, f = st.mesh.x, x -> x^4 - 2x
+    for x in (0.0, 0.4, 1.0, 2.2, 3.0)
+        @test dot(dg_weights(l, x, 1), f.(l.x)) ≈ 4x^3 - 2 atol = 1e-12
+        @test dot(dg_weights(l, x, -1), f.(l.x)) ≈ x^5 / 5 - x^2 atol = 1e-12
+    end
+    # u = (x − 1.3) y, v = 0: the lower wall's flow x − 1.3 turns downstream at 1.3, the upper's
+    # upstream; ψ = (x − 1.3) y²/2 and ω = 1.3 − x.
+    st.U .= [(x - 1.3) * y for x in st.mesh.x.x, y in st.mesh.y.x]
+    zl, zu = dg_wall_zeros(st, :south), dg_wall_zeros(st, :north)
+    @test length(zl) == 1 && zl[1].kind === :reattachment && zl[1].x ≈ 1.3
+    @test length(zu) == 1 && zu[1].kind === :separation && zu[1].x ≈ 1.3
+    @test point(st, 2.0, 0.0).ψ ≈ 0.7 * 0.5^2 / 2 && point(st, 2.0, 0.0).ω ≈ -0.7
+    # u = 2(y − 0.4) + (x − 1.7)²: ψ = y² − 0.8y + y(x − 1.7)², least (−0.16) at (1.7, 0.4).
+    st.U .= [2 * (y - 0.4) + (x - 1.7)^2 for x in st.mesh.x.x, y in st.mesh.y.x]
+    c = dg_eddy_centre(st, argmin)
+    @test c.x ≈ 1.7 atol = 1e-6
+    @test c.y ≈ 0.4 - YSHIFT atol = 1e-6
+    @test c.ψ ≈ -0.16 atol = 1e-12
+end
+
+# The step on the DGSEM, 30 × 4 elements of degree 4 (0.5 × 0.25) in a channel 15 long, which
+# changes the points from L = 30's by less than 1e-4 (the outflow's position): steady without
+# diverging, divergence-free, the mass through every face the inflow's to rounding, and the points
+# where these elements put them (degree 3 adds an eddy on the upper wall). About a minute.
+@testset "Re = 800, DGSEM(30, 4, 4): steady and stable" begin
+    s = simulate(BackwardFacingStep(L = 15.0), DGSEM(30, 4, 4), RK3CN(); tol = 1e-6)
+    @test s.residual <= 1e-6
+    @test s.divmax < 1e-12
+    @test maximum(abs, face_fluxes(s.state) .- 0.5) < 1e-13
+    r = analyse(s)
+    @test 6.0 < r.x1 < 6.6                                  # observed 6.32; Gartling 6.10
+    @test 5.0 < r.x2 < 6.2                                  # observed 5.63; Gartling 4.85
+    @test 10.0 < r.x3 < 11.0                                # observed 10.56; Gartling 10.48
+    @test -0.036 < r.lower.ψ < -0.032                       # observed −0.03426; Gartling −0.0342
+    @test 0.50 < r.upper.ψ < 0.51                           # observed 0.50594; Gartling 0.5064
+end
+
 # At N = 32, the points are closer. The test takes about 100 s, so it runs only when THOROUGH is set.
 if get(ENV, "THOROUGH", "") == "1"
     @testset "Re = 800, N = 32: closer to Gartling" begin
