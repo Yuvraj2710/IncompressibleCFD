@@ -47,9 +47,9 @@ The scheme is a **projection (fractional-step) method** on a **staggered MAC gri
 - **variable viscosity** (MAC2): the stress ∇·[2ν S(u)] with ν from a model of the position, the time and the rate of strain (`PowerLaw`, `Bingham`, `Carreau`, `PrescribedViscosity`, or one's own), normal stresses at the cell centres and shear stresses at the nodes; RK3-CN keeps its fast implicit solves, taking a constant viscosity implicitly and the rest explicitly in a predictor–corrector
 - **variable density** (MAC2): ρ prescribed, or a function of the transported scalars so that the flow carries it; the pressure equation keeps its constant coefficient and its fast solves, the pressure term split as Dodd & Ferrante (2014) split it, and AB2, RK3 and RK3-CN are second order in time
 - a **fourth-order** discretization of the same grid (`MAC4`): fourth-order differences and interpolations inside, one-sided closures at the walls that need no pressure boundary condition, and the resulting non-symmetric pressure and viscous systems inverted exactly by **fast diagonalization** (both are separable, with nearly normal 1D factors)
-- **discontinuous Galerkin spectral elements** (`DGSEM(K, p)`) of any degree p on K × K square elements, the velocity at Legendre–Gauss–Lobatto nodes and the pressure one degree lower at Gauss nodes: skew-symmetric convection with a local Lax–Friedrichs flux, an interior-penalty viscous term, walls imposed weakly, and an exact projection that leaves the velocity divergence-free to rounding; the pressure and viscous systems are sums of 1D operators, inverted directly by fast diagonalization (unit square, the cavity's walls)
+- **discontinuous Galerkin spectral elements** (`DGSEM(Kx, Ky, p)`) of any degree p on Kx × Ky rectangular elements, the velocity at Legendre–Gauss–Lobatto nodes and the pressure one degree lower at Gauss nodes: skew-symmetric convection with a local Lax–Friedrichs flux, an interior-penalty viscous term, walls imposed weakly, and an exact projection that leaves the velocity divergence-free to rounding; the pressure and viscous systems are sums of 1D operators, inverted directly by fast diagonalization (any rectangle, the cavity's walls)
 - runs to **steady state** (iterate until the residual of the velocity, and of every scalar, drops below `tol`) or as a **transient** to `tend` with a smooth lid ramp-up
-- **rectangular domains**: a problem is posed on `Lx × Ly`, and `MAC2(Nx, Ny)` covers it with `Nx × Ny` cells, which need not be square
+- **rectangular domains**: a problem is posed on `Lx × Ly`, and `MAC2(Nx, Ny)` covers it with `Nx × Ny` cells and `DGSEM(Kx, Ky, p)` with `Kx × Ky` elements, which need not be square
 - **stretched grids** (MAC2): the cells along each direction uniform, clustered toward one side or both by a hyperbolic tangent (`ClusteredSpacing`), or laid out by a map of one's own (`MappedSpacing`); the direct solves take dense eigendecompositions along a stretched direction and keep the fast transforms along a uniform one
 
 ## Quick start
@@ -79,12 +79,14 @@ f = simulate(LidDrivenCavity(Re = 100.0), MAC4(64), RK3CN())   # fourth order in
 g = simulate(LidDrivenCavity(Re = 100.0), DGSEM(8, 4), RK3CN())   # 8 × 8 spectral elements of degree 4
 r = mms_convergence(n -> MAC2(n), (16, 32, 64))   # errors and observed orders against the exact solution
 d = simulate(LidDrivenCavity(Re = 100.0, Ly = 2.0), MAC2(32, 64), RK3CN())   # a cavity twice as deep as wide
+e = simulate(LidDrivenCavity(Re = 100.0, Ly = 2.0), DGSEM(8, 16, 4), RK3CN())   # the same with 8 × 16 elements
 ```
 
 The problem sets the domain, `[0, Lx] × [0, Ly]` (the unit square by default), and the
 discretization its resolution: `MAC2(Nx, Ny)` has `Nx × Ny` cells of `Lx/Nx` by `Ly/Ny`, and
-`MAC2(N)` is `MAC2(N, N)`. `solve_cavity` takes `Nx`, `Ny`, `Lx` and `Ly` as well. MAC4 and the
-DGSEM cover the unit square only and refuse other domains.
+`MAC2(N)` is `MAC2(N, N)`; `DGSEM(Kx, Ky, p)` has `Kx × Ky` elements of `Lx/Kx` by `Ly/Ky`, and
+`DGSEM(K, p)` is `DGSEM(K, K, p)`. `solve_cavity` takes `Nx`, `Ny`, `Lx` and `Ly` as well. MAC4
+covers the unit square only and refuses other domains.
 
 MAC2's cells can be **stretched** along either direction, `MAC2(Nx, Ny; x = spacing, y = spacing)`,
 to resolve a thin layer with fewer cells:
@@ -346,7 +348,7 @@ RK3 3.01, RK3-CN 2.03). An independent check: the slowest decay rate of the disc
 operator, 52.3447 for the unit square (the buckling eigenvalue of a clamped square plate), comes
 out as 52.3342 and 52.3439 at N = 16 and 32, against 51.62 and 52.16 with MAC2.
 
-**Spectral elements (DGSEM).** `DGSEM(K, p)` covers the unit square with K × K elements, the
+**Spectral elements (DGSEM).** On the unit square `DGSEM(K, p)` has K × K elements, the
 velocity of degree p and the pressure of degree p − 1 ([Adding a discretization](#adding-a-discretization)
 describes how it is built). Against the generic manufactured solution (steady, Re = 10) its
 velocity converges at order p + 1 or a little faster, and its pressure at p + 1 (errors at K = 32,
@@ -398,6 +400,25 @@ state, with its residual below `tol` and no warning: the generic solution at Re 
 velocity error of 2.5 on 32 × 16 cells, against 0.22 at Re = 10. (The default solution's
 symmetric start keeps the unstable mode at rounding level for a while, so unperturbed runs of it
 often settle on it up to about Re = 70 anyway.) Hence Re = 10 here.
+
+**Rectangles (DGSEM).** On the same rectangles, with K square elements along the short side and
+with K × K elements of aspect ratio 2, the DGSEM converges at order p + 1 or faster (steady generic
+solution, Re = 10; max velocity errors at K = 16, orders from K = 8 in brackets):
+
+| Domain | Elements | p = 2 | p = 3 | p = 4 |
+|---|---|---|---|---|
+| 2 × 1 | 32 × 16, square | 1.02e-2 (3.09) | 2.42e-4 (4.78) | 8.20e-6 (5.00) |
+| 2 × 1 | 16 × 16, 2:1 | 1.02e-2 (3.25) | 4.34e-4 (4.20) | 1.03e-5 (6.44) |
+| 1 × 2 | 16 × 32, square | 1.01e-2 (3.09) | 2.36e-4 (4.76) | 7.99e-6 (5.01) |
+| 1 × 2 | 16 × 16, 1:2 | 1.01e-2 (3.22) | 5.18e-4 (4.01) | 1.29e-5 (6.24) |
+
+The pressure converges at about p + 1 too (orders 2.93–4.06 at p = 2, 3.73–4.25 at p = 3,
+4.79–5.05 at p = 4). Runs on 2 × 1 and on 1 × 2 with x and y exchanged are each other's transposes
+to rounding under every time scheme. The slowest Stokes decay rate converges to the Rayleigh–Ritz
+value with p: on 2 × 1 with 4 × 2 elements its error falls from 1.31e-1 at p = 3 to 7.14e-7 at
+p = 7 (with 2 × 2 elements, from 3.22 to 1.01e-5), and on 1 × 2 the errors are the same. On the
+unit square the generalized operators repeat the earlier arithmetic bit for bit, so the DGSEM's
+results above are unchanged.
 
 **Boundary conditions (MAC2).** Each kind of side is verified on its own by a manufactured flow
 that is periodic in the other direction, so that no corner interferes. Its stream function is
@@ -630,10 +651,10 @@ The studies behind these numbers run from the `studies` environment:
 ```bash
 julia --project=studies -e 'using Pkg; Pkg.instantiate()'   # once
 julia --project=studies studies/mms.jl                # manufactured-solution orders in space and time, MAC2 (also on rectangles) and MAC4
-julia --project=studies studies/dgsem_mms.jl          # the DGSEM: its operators' orders, orders in h and in p, the time schemes' orders
+julia --project=studies studies/dgsem_mms.jl          # the DGSEM: its operators' orders, orders in h and in p, the time schemes' orders, rectangles
 julia --project=studies studies/temporal_order.jl     # temporal order on the cavity (Euler, AB2, RK3, RK3-CN)
 julia --project=studies studies/convergence.jl        # spatial self-convergence on the cavity (~2nd order)
-julia --project=studies studies/stokes_eigenvalue.jl  # slowest Stokes decay rate, MAC2 and MAC4 vs 52.3447, and on a 2:1 rectangle
+julia --project=studies studies/stokes_eigenvalue.jl  # slowest Stokes decay rate, MAC2 and MAC4 vs 52.3447, and on a 2:1 rectangle (MAC2, DGSEM)
 julia --project=studies studies/mms_stability.jl      # Re at which the steady manufactured flow loses stability, square and 2:1
 julia --project=studies studies/scalar_mms.jl         # transported scalars: orders in space through every kind of side and in time, a front's bounds
 julia --project=studies studies/buoyancy_mms.jl       # buoyancy: orders of coupled manufactured solutions in space (pressure too) and in time
@@ -694,7 +715,7 @@ The code separates what is solved, how space is discretized, and how time advanc
 | Transported scalar | `Scalar`, its conditions `ScalarCondition` | `Dirichlet` and `Neumann`, or `Periodic` where the flow is, one per side; a `Buoyancy`, through which it pushes the flow; `WithScalars` adds scalars to any problem | [src/scalars.jl](src/scalars.jl) |
 | Viscosity model | `ViscosityModel` | `PrescribedViscosity`, `PowerLaw`, `Bingham`, `Carreau`; `WithViscosity` gives any problem one | [src/viscosity.jl](src/viscosity.jl) |
 | Density model | `DensityModel` | `PrescribedDensity`, `ScalarDensity`; `WithDensity` gives any problem one | [src/density.jl](src/density.jl) |
-| Spatial discretization | `Discretization` | `MAC2`: second-order staggered finite volumes, any rectangle, uniform or stretched cells; `MAC4`: fourth-order staggered finite differences, unit square; `DGSEM`: discontinuous Galerkin spectral elements of any degree, unit square | [src/mac/](src/mac/), [src/dgsem/](src/dgsem/) |
+| Spatial discretization | `Discretization` | `MAC2`: second-order staggered finite volumes, any rectangle, uniform or stretched cells; `MAC4`: fourth-order staggered finite differences, unit square; `DGSEM`: discontinuous Galerkin spectral elements of any degree, any rectangle | [src/mac/](src/mac/), [src/dgsem/](src/dgsem/) |
 | Time scheme | `TimeScheme` | `Euler`, `AB2`, `RK3`, `RK3CN` | [src/timestepping.jl](src/timestepping.jl) |
 
 `simulate(problem, discretization, timescheme; tol, maxit, dt, tend, callback)` runs any combination. The
@@ -762,8 +783,8 @@ Conventions a discretization must respect:
   function that the solver never calls, and for the optional methods nothing would complain (the
   run would use the unit square, or no forcing).
 - The problem owns the domain and the discretization the resolution. A discretization that covers
-  more than the unit square says so with `supports_domain` (MAC2: any rectangle); for the others
-  `simulate` refuses any other domain instead of solving on the unit square.
+  more than the unit square says so with `supports_domain` (MAC2 and the DGSEM: any rectangle); for
+  the others `simulate` refuses any other domain instead of solving on the unit square.
 - The problem owns its boundary conditions too: `boundary_conditions(pb)` gives one per side
   (`south`, `east`, `north`, `west`), by default the cavity's walls (`NoSlip`, at rest except the
   north wall sliding at `lid_speed(pb, t)`). A discretization that imposes other conditions says so
@@ -847,7 +868,7 @@ element, and takes only `DenseLine` and `FastDiag` from the solver layer.
    | `centerlines(d, st)` | u along x = Lx/2 and v along y = Ly/2, at increasing points strictly inside the domain | face values | traces averaged on element faces or interpolated, wall nodes left out |
    | `max_divergence(d, ws, st)` | largest discrete divergence | per cell | at the pressure nodes, the normal velocity's jumps across faces included |
    | `velocity_error`, `pressure_error` | max error against `exact_solution` | faces and cell centres | at the velocity and pressure nodes, the pressure's mean by Gauss quadrature |
-   | `supports_domain(d, Lx, Ly)` | optional: true for the domains `[0, Lx] × [0, Ly]` it handles; without it, the unit square only | any rectangle: the grid is built from `domain(pb)` | the default, unit square (the mesh would scale with `domain(pb)`) |
+   | `supports_domain(d, Lx, Ly)` | optional: true for the domains `[0, Lx] × [0, Ly]` it handles; without it, the unit square only | any rectangle: the grid is built from `domain(pb)` | any rectangle: the mesh is built from `domain(pb)`, its 1D operators scaled to the lengths |
    | `supports_boundary_conditions(d, pb)` | optional: true if it imposes `boundary_conditions(pb)`; without it, the cavity's walls only | every condition; with `psolver = :cg`, walls and inflows | the default, the cavity's walls |
    | `supports_scalars(d, pb)` and the scalar methods | optional, for transported scalars: `scalar_fields(st)`, `apply_scalar_bc!`, `scalar_convection!` (∇·(uc)), `scalar_laplacian!`, `add_scalar_sources!`, `implicit_scalar_diffusion!` and `scalar_error`, each mirroring the velocity's; without them, problems with scalars are refused | cell centres with a ghost layer, fluxes through the velocity's faces, implicit diffusion by fast transforms | the default, no scalars |
    | `supports_buoyancy(d, pb)` and `add_buoyancy!(F, d, ws, st, pb, t)` | optional, for scalars that push the flow: F += −β(c − c₀)g of every such scalar; without them, problems whose scalars have a buoyancy are refused | at the faces, the mean of the two cells either side | the default, no buoyancy |
@@ -896,6 +917,10 @@ Points specific to the DGSEM:
 - **The default steps** come from the spectral radii of the 1D convection and SIPG operators,
   which grow like (p + 1)²/h and (p + 1)⁴/h², times safety factors measured on the cavity
   ([studies/dgsem_stability.jl](studies/dgsem_stability.jl)).
+- **Each direction has its own line.** On a rectangle the mesh's lines along x and along y have
+  their own lengths and element counts, so the elements are Lx/Kx by Ly/Ky, each line's penalty
+  takes its own h, and the default step adds the two lines' spectral radii. Where the two would
+  be equal, as on the unit square with K × K elements, the mesh holds one line for both.
 - **The lid corners are singular.** The manufactured solution measures the orders. On the cavity
   at Re = 1000 the centreline errors fall algebraically once the boundary layers are resolved
   ([examples/lid_driven_cavity/](examples/lid_driven_cavity/)).
@@ -1002,7 +1027,7 @@ divergence-free projection, fourth-order convergence, temporal orders with time-
 and with a ramped lid), and the DGSEM (its bases, its 1D operators' adjointness and exactness,
 convection conserving kinetic energy, the viscous solve and the projection inverting their
 operators, steps that allocate nothing, runs equal to their transposes, point evaluation, and its
-orders in space and time).
+orders in space and time, on the unit square and on rectangles).
 The suite then runs every example's check, `examples/<case>/test.jl`: for the cavity, Ghia et al.
 at Re = 100 (MAC2, MAC4 and the DGSEM) and, against Botella & Peyret at Re = 1000, an accuracy and
 convergence-order gate for MAC2 and accuracy checks for MAC4 and the DGSEM; for the flows with exact solutions,

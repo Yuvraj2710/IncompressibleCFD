@@ -247,15 +247,31 @@ merge, and each phase is released as a new minor version once all its steps have
     imposed weakly.
   - **Other features.** The DGSEM covers the unit square with the cavity's walls, without scalars
     or a variable viscosity or density, until D2 to D4.
+- D2, DGSEM on rectangles: `DGSEM(Kx, Ky, p)` covers the problem's domain, `[0, Lx] × [0, Ly]`,
+  with Kx × Ky elements of Lx/Kx by Ly/Ky, square or not; `DGSEM(K, p)` is `DGSEM(K, K, p)`.
+  - **How it works.** Each 1D line has its own length and element count: its weights scale with
+    the length, its gradient, divergence and convective spectral radius inversely, and its
+    Laplacian, with the penalty (p + 1)²/h of its own h, inversely with the length squared. The
+    mesh, a line along x and one along y, is built from `domain(pb)`; the state carries it, and
+    the workspace too, for the methods that get no state. The default step adds the two lines'
+    spectral radii. On the unit square the runs repeat D1's bit for bit.
+  - **Verification.** [studies/dgsem_mms.jl](studies/dgsem_mms.jl). Against the generic
+    manufactured solution (Re = 10) on 2 × 1 and 1 × 2, with square elements and with elements of
+    aspect ratio 2, the velocity converges at order p + 1 or faster (from 8 to 16 elements along
+    the short side: 3.09–3.25 at p = 2, 4.01–4.78 at p = 3, 5.00–6.44 at p = 4) and the pressure at
+    about p + 1 (2.93–4.06, 3.73–4.25, 4.79–5.05). Runs on 2 × 1 and on 1 × 2 with x and y
+    exchanged are each other's transposes to rounding, with equal steps, under every time scheme.
+    The slowest Stokes decay rate converges to the Rayleigh–Ritz value with p, with the same
+    errors on 2 × 1 and 1 × 2 ([studies/stokes_eigenvalue.jl](studies/stokes_eigenvalue.jl)).
+  - **Other features.** The DGSEM imposes the cavity's walls only, without scalars or a variable
+    viscosity or density, until D3 and D4.
 
 ## DGSEM phase (before Phase 4)
 
 The DGSEM catches up with MAC2, one step at a time, each verified and validated as MAC2's steps
-were. Each step lifts a restriction that `supports_domain`, `supports_boundary_conditions` or
-`supports_scalars` declares today. The phase is released as v0.6.0, and Phase 4 then as v0.7.0.
+were. Each step lifts a restriction that `supports_boundary_conditions` or `supports_scalars`
+declares today (D2 lifted `supports_domain`'s). The phase is released as v0.6.0, and Phase 4 then as v0.7.0.
 
-- **D2, rectangles**, `DGSEM(Kx, Ky, p)`. *Verify:* manufactured solutions on 2 × 1 rectangles in
-  both orientations; runs equal to their transposes to rounding.
 - **D3, boundary conditions per side** (moving no-slip, free-slip, periodic, time-dependent
   inflow, outflow). *Verify:* the exact solutions of [examples/exact_solutions/](examples/exact_solutions/)
   and the combinations of sides MAC2 is tested on. *Validate:* the backward-facing step at

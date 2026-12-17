@@ -1,5 +1,5 @@
 using IncompressibleCFD, LinearAlgebra
-import Printf: @printf
+import Printf: @printf, @sprintf
 
 # Slowest decay rate of the discrete Stokes operator u -> P(lap u) with no-slip walls, a check
 # independent of the manufactured solution: on the unit square it is 52.3447 (the first buckling
@@ -26,6 +26,26 @@ function stokes_rate(d, pb = LidDrivenCavity(Re = 1.0, ulid = 0.0))     # every 
     end
     λ = eigvals(J)
     return -maximum(real, filter(l -> abs(l) > 1e-8 * maximum(abs, λ), λ))   # gradient modes give 0
+end
+
+# The same for the DGSEM, every velocity node an unknown (its walls are weak).
+function stokes_rate(d::DGSEM, pb = LidDrivenCavity(Re = 1.0, ulid = 0.0))
+    ws = IncompressibleCFD.workspace(d, pb, RK3())
+    st = IncompressibleCFD.initial_state(d, pb)
+    U, V = IncompressibleCFD.velocity(st)
+    L = map(zero, (U, V))
+    n = length(U)
+    J = zeros(2n, 2n)
+    for k in 1:2n
+        U .= 0; V .= 0
+        k <= n ? (U[k] = 1.0) : (V[k-n] = 1.0)
+        IncompressibleCFD.laplacian!(L, d, ws, st, pb, 0.0)
+        U .= L[1]; V .= L[2]
+        IncompressibleCFD.project!(d, ws, st, 1.0, pb, 0.0)
+        J[:, k] = [vec(U); vec(V)]
+    end
+    λ = eigvals(J)
+    return -maximum(real, filter(l -> abs(l) > 1e-8 * maximum(abs, λ), λ))
 end
 
 # The reference rate on [0, Lx] x [0, Ly] by the Rayleigh–Ritz method: the slowest Stokes mode is the
@@ -81,4 +101,13 @@ for cells in (((16, 8), (32, 16), (48, 24)), ((16, 16), (32, 32)))
         order = k == 1 ? NaN : log(errs[k-1] / errs[k]) / log(Ny / cells[k-1][2])
         @printf("%-9s %-11.6f %-10.2e %.2f\n", "$Nx x $Ny", r, ref - r, order)
     end
+end
+
+# The DGSEM by p, on the unit square and on 2 x 1 and 1 x 2 with square elements and with elements
+# of aspect ratio 2.
+println("\nDGSEM, error of the rate by p = 2:7")
+for (Lx, Ly, Kx, Ky) in ((1.0, 1.0, 2, 2), (2.0, 1.0, 4, 2), (2.0, 1.0, 2, 2), (1.0, 2.0, 2, 4), (1.0, 2.0, 2, 2))
+    r = ritz_rate(Lx, Ly)
+    errs = [r - stokes_rate(DGSEM(Kx, Ky, p), LidDrivenCavity(Re = 1.0, ulid = 0.0, Lx = Lx, Ly = Ly)) for p in 2:7]
+    @printf("%g x %g, %d x %d elements: %s\n", Lx, Ly, Kx, Ky, join((@sprintf("%.2e", e) for e in errs), " "))
 end

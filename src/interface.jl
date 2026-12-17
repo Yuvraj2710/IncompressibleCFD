@@ -118,7 +118,7 @@ function check_domain(d::Discretization, pb)
     Lx, Ly = domain(pb)
     supports_domain(d, Lx, Ly) ||
         error("$(nameof(typeof(d))) does not support the domain $Lx × $Ly of this problem: a discretization covers ",
-              "the unit square only, unless it extends IncompressibleCFD.supports_domain (MAC2 covers any rectangle)")
+              "the unit square only, unless it extends IncompressibleCFD.supports_domain (MAC2 and DGSEM cover any rectangle)")
     return nothing
 end
 

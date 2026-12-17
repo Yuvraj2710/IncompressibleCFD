@@ -22,9 +22,9 @@ include(joinpath(@__DIR__, "helpers.jl"))
     end
     # A DGSEM solution is scored by its polynomials, exact here for fields of degree p.
     d = DGSEM(3, 4)
-    st = IncompressibleCFD.DGState(d)
+    st = IncompressibleCFD.initial_state(d, LidDrivenCavity())
     for I in CartesianIndices(st.U)
-        x, y = IncompressibleCFD.nodexy(d, Tuple(I)...)
+        x, y = IncompressibleCFD.nodexy(st.mesh, Tuple(I)...)
         st.U[I], st.V[I] = y^2 - y, x^3
     end
     s = (discretization = d, state = st)
