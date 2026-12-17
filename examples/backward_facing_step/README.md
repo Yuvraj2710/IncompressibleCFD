@@ -98,16 +98,43 @@ in v at x = 7, is where the stream behind the step finishes its turn: its downwa
 from 0.18 at x = 5.5 to zero near x = 7.3, by 0.08 per unit length at x = 7, so the shift of
 Erturk's eddies accounts for the 0.012.
 
+### The DGSEM
+
+`DGSEM(60, 4, p)`, 60 × 4 elements of 0.5 × 0.25 of degree p = 4, 6 and 8, with RK3CN to a
+residual of 1e-6. The inflow and the outflow enter weakly, through the fluxes, and the flux of the
+mean velocity through every face between elements is the inflow's, 1/2, to rounding (2.0e-14 at
+most). A solution is scored from its polynomials ([helpers.jl](helpers.jl)): the zeros of the wall
+flow by bisection on each element, the corner node at the foot of the step left out as MAC2
+leaves out its column of faces there, and ψ and ω evaluated exactly where they are needed.
+
+| p (nodes) | x₁ | x₂ | x₃ | ψ lower | ψ upper | ω at (3.35, −0.20) | ω at (7.40, 0.30) |
+|---|---|---|---|---|---|---|---|
+| 4 (300 × 20) | 6.3229 | 5.6301 | 10.5620 | −0.03426 | 0.50594 | −2.2160 | 1.3347 |
+| 6 (420 × 28) | 6.1001 | 4.8048 | 10.4828 | −0.03417 | 0.50650 | −2.2804 | 1.3224 |
+| 8 (540 × 36) | 6.0992 | 4.8575 | 10.4792 | −0.03420 | 0.50653 | −2.2831 | 1.3219 |
+| Gartling (1990) | 6.10 | 4.85 | 10.48 | −0.0342 | 0.5064 | −2.283 | 1.322 |
+
+At degree 8, x₁, x₃, the lower eddy's ψ and both vorticities are Gartling's to the digits he
+gives. x₂ is 0.16% longer, between Keskar & Lyn's 4.855 and Gresho et al.'s 4.86, and the upper
+eddy's ψ is Grigoriev & Dargush's 0.50653, the value MAC2's extrapolates to (Gartling gives 0.5064,
+Gresho et al. 0.5065). The vorticity is taken at Gartling's centres for the reason given above for
+MAC2. The DGSEM's own centres are (3.396, −0.204) and (7.452, 0.315), those of MAC2 on 3840 × 128
+cells to 0.006, and the vorticity there, −2.2619 and 1.1487, is the value MAC2's converges to.
+Degree 4 places the upper eddy's separation x₂ 16% downstream.
+
 ## Running it
 
 ```bash
 julia --project=examples -e 'using Pkg; Pkg.instantiate()'                      # once
 julia --project=examples examples/backward_facing_step/gartling_re800.jl 64     # N = 16 to 64 (about 20 min)
 julia --project=examples examples/backward_facing_step/gartling_re800.jl        # N = 16 to 128 (over 3 hours)
+julia --project=examples examples/backward_facing_step/gartling_re800.jl dgsem  # the DGSEM, p = 4, 6 and 8 (about half an hour)
 ```
 
 The script prints the tables above and the outflow study, and writes figures to `results/`. Given
 64, it stops at N = 64 and extrapolates from N = 16, 32 and 64; N = 128 alone takes about 3 hours.
+Given `dgsem`, it runs the DGSEM's table instead, with each solution's centres; degree 8 takes
+about 22 minutes, as each step gets smaller as (p + 1)⁻² and costs more with the nodes.
 
 ## CI check
 
@@ -118,4 +145,8 @@ The script prints the tables above and the outflow study, and writes figures to 
   extrapolation);
 - Re = 800 at N = 16 (480 × 16 cells, about 10 s): converged, divergence-free, the flux through
   every section equals the inflow's to rounding, the three eddy points and both ψ values within
-  their observed bounds.
+  their observed bounds;
+- the DGSEM's scoring helpers give known answers (derivatives and integrals exact for polynomials
+  of degree p, the zero of a linear wall flow, the centre of a known bowl of ψ);
+- Re = 800 on the DGSEM, 30 × 4 elements of degree 4 in a channel 15 long (about a minute), whose
+  points are those of 60 × 4 elements at L = 30 to the four decimals shown: the same checks.
