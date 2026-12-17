@@ -7,8 +7,8 @@ fmt(x) = isnan(x) ? "–" : iszero(x) ? "0" : @sprintf("%.2e", x)
 ord(o) = isnan(o) ? "–" : @sprintf("%.2f", o)
 
 # One flow's errors as a Markdown table, with the orders between successive grids.
-function table(f, r)
-    println("\n", f.name, " (", f.label, " cells)")
+function table(f, r; what = "cells")
+    println("\n", f.name, " (", f.label, " ", what, ")")
     away = has_inflow(f.pb)
     println("| n | velocity | order | pressure | order |", away ? " pressure away from corners | order |" : "")
     println("|---|---|---|---|---|", away ? "---|---|" : "")
@@ -54,4 +54,16 @@ function study(; ns = (16, 32, 64, 128))
     return results
 end
 
-study()
+# The DGSEM of degrees 3 and 4 on f's cells as elements, in a quarter of MAC2's steps: the velocity
+# errors are those in MAC2's steps to the digits shown, and the pressure's carry no error from time.
+function dgsem_study(; ps = (3, 4), ns = (4, 8, 16))
+    for p in ps, f in FLOWS
+        @info "Solving with the DGSEM" f.name p
+        table(f, convergence(f, ns; make = (nx, ny) -> DGSEM(nx, ny, p), substeps = 4); what = "elements of degree $p")
+    end
+end
+
+# Both studies, or the one named: julia convergence.jl mac2 (or dgsem).
+const STUDIES = isempty(ARGS) ? ["mac2", "dgsem"] : ARGS
+"mac2" in STUDIES && study()
+"dgsem" in STUDIES && dgsem_study()

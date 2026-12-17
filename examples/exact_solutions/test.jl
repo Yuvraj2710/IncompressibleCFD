@@ -66,3 +66,28 @@ const BOUNDS = Dict("Taylor–Green, free-slip walls" => (u = 1.95, p = 1.9),   
         end
     end
 end
+
+# The DGSEM of degree 3, in the same steps: the smallest orders accepted (it converges at order
+# p + 1 = 4 or faster) from the resolutions ns, n = 8 and 16 for the vortices, which are not in the
+# asymptotic range before. The Poiseuille flows are polynomials of degree 2 that it reproduces to
+# rounding, and without p the pressure is zero to rounding.
+const DG_BOUNDS = Dict("Taylor–Green, free-slip walls" => (ns = (8, 16), u = 4.6, p = 4.3),   # observed 4.92; 4.65
+                       "Taylor–Green, periodic" => (ns = (8, 16), u = 4.7, p = 5.2),          # 5.02; 5.52
+                       "Couette" => (ns = (4, 8), u = 4.7),                                   # 4.95
+                       "Poiseuille, periodic" => (ns = (4, 8),),
+                       "Poiseuille, inflow and outflow" => (ns = (4, 8),),
+                       "Kovasznay, Re = 40" => (ns = (4, 8), u = 3.9, p = 3.6, away = 4.2),   # 4.14; 3.92; 4.50
+                       "Stokes' second problem" => (ns = (4, 8), u = 3.3))                    # 3.50
+
+@testset "the DGSEM of degree 3 converges at order 4 to each exact solution" begin
+    @test Set(keys(DG_BOUNDS)) == Set(f.name for f in FLOWS)
+    for f in FLOWS
+        b = DG_BOUNDS[f.name]
+        r = convergence(f, b.ns; make = (nx, ny) -> DGSEM(nx, ny, 3))
+        @testset "$(f.name)" begin
+            haskey(b, :u) ? (@test all(>(b.u), r.order_u)) : (@test all(<(1e-13), r.eu))
+            haskey(b, :p) ? (@test all(>(b.p), r.order_p)) : (@test all(<(1e-11), r.ep))
+            haskey(b, :away) && @test all(>(b.away), r.order_a)
+        end
+    end
+end

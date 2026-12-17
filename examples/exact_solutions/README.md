@@ -1,7 +1,7 @@
 # Flows with exact solutions
 
 Seven flows of the Navier–Stokes equations whose solutions are known in closed form. Between them,
-they put every kind of side MAC2 imposes to work:
+they put every kind of side MAC2 and the DGSEM impose to work:
 
 - no-slip walls, at rest, sliding or oscillating;
 - free-slip walls;
@@ -117,16 +117,57 @@ free-slip box no longer repeats the periodic vortex.
 
 Use central convection where an inflow should keep the pressure at second order.
 
+### The DGSEM
+
+`DGSEM(nx, ny, p)` on the same flows, each cell above made an element of degree p (n × n elements,
+and so on), with RK3CN in a quarter of MAC2's steps. In MAC2's own steps the velocity errors are
+the same to the digits shown, but the free-slip vortex's pressure at n = 16 would carry an error
+from time (1.08e-5 at p = 3, 2.41e-6 at p = 4). The errors are the largest at the nodes: the
+velocity's at the Legendre–Gauss–Lobatto nodes, the pressure's at the Gauss nodes, with the means
+by quadrature removed.
+
+| Flow | Elements | p = 3: velocity error, n = 16 | orders, n = 4 to 16 | pressure error, n = 16 | orders |
+|---|---|---|---|---|---|
+| Taylor–Green, free-slip walls | n × n | 8.26e-5 | 3.89, 4.92 | 9.32e-6 | 5.07, 4.86 |
+| Taylor–Green, periodic | n × n | 8.00e-4 | 2.81, 5.02 | 1.14e-4 | 3.55, 5.54 |
+| Couette | n × n | 4.13e-8 | 4.95, 4.99 | 1.5e-13 | – |
+| Poiseuille, periodic | 2n × n | 1.9e-15 | – | 8.2e-15 | – |
+| Poiseuille, inflow and outflow | 2n × n | 4.0e-15 | – | 1.8e-13 | – |
+| Kovasznay, Re = 40 | 3n/2 × 2n | 5.03e-5 | 4.14, 4.22 | 5.53e-5 | 3.92, 2.77 |
+| Stokes' second problem | n × n | 6.41e-5 | 3.50, 3.78 | 1.2e-13 | – |
+
+| Flow | p = 4: velocity error, n = 16 | orders, n = 4 to 16 | pressure error, n = 16 | orders |
+|---|---|---|---|---|
+| Taylor–Green, free-slip walls | 6.85e-6 | 4.55, 5.00 | 9.83e-7 | 5.19, 4.85 |
+| Taylor–Green, periodic | 7.44e-5 | 3.24, 4.62 | 1.55e-5 | 3.16, 4.91 |
+| Couette | 5.37e-9 | 4.99, 5.00 | 3.0e-13 | – |
+| Poiseuille, periodic | 3.1e-15 | – | 1.4e-14 | – |
+| Poiseuille, inflow and outflow | 1.5e-14 | – | 2.8e-13 | – |
+| Kovasznay, Re = 40 | 4.52e-7 | 4.29, 5.50 | 1.19e-6 | 3.47, 4.25 |
+| Stokes' second problem | 1.27e-6 | 4.84, 4.97 | 1.8e-13 | – |
+
+- **The velocity converges at order p + 1**, and the pressure, of degree p − 1, at about order p
+  or faster. The periodic vortex reaches these orders only from n = 8, and Stokes' second problem
+  approaches order p + 1 from below.
+- **The Poiseuille flows are reproduced to rounding:** both are polynomials of degree 2, the
+  inflow and outflow's pressure linear. Where the exact pressure is zero, the DGSEM's is zero to
+  rounding.
+- **No corner singularity.** The DGSEM imposes an inflow through its fluxes, without MAC2's slip,
+  so Kovasznay's pressure converges at about order p up to the corners. A quarter of the shorter
+  side away from them, its errors are 5.71e-3, 2.52e-4 and 2.11e-5 at p = 3 (orders 4.50, 3.58).
+  At p = 4 the largest errors lie that far from the corners from n = 8 on (orders 3.10, 4.25).
+
 ## Running it
 
 ```bash
 julia --project=examples -e 'using Pkg; Pkg.instantiate()'          # once
-julia --project=examples examples/exact_solutions/convergence.jl    # every flow, n = 16 to 128 (under two minutes)
+julia --project=examples examples/exact_solutions/convergence.jl    # MAC2, n = 16 to 128 (under two minutes), and the DGSEM (about three)
+julia --project=examples examples/exact_solutions/convergence.jl dgsem    # the DGSEM only (mac2 for MAC2 only)
 ```
 
-The script prints the tables above, one per flow, then the periodic Taylor–Green vortex with AB2,
-and both Taylor–Green boxes and the flows with an inflow with van Leer. It writes the convergence
-plot to `results/exact_solutions.png`.
+The script prints the tables above, one per flow: MAC2's, then the periodic Taylor–Green vortex
+with AB2, and both Taylor–Green boxes and the flows with an inflow with van Leer, then the DGSEM's
+at p = 3 and 4. It writes MAC2's convergence plot to `results/exact_solutions.png`.
 
 ## CI check
 
@@ -142,3 +183,9 @@ plot to `results/exact_solutions.png`.
   - with an inflow, pressure orders above 0.6 (Kovasznay) and 0.95 (Poiseuille) overall, and above
     1.5 and 1.85 away from the corners;
   - an exactly zero pressure where the exact one is zero.
+- **The DGSEM of degree 3,** in MAC2's steps, n = 4 to 8 (8 to 16 for the vortices):
+  - velocity orders above 3.3 (Stokes) to 4.7, and pressure orders above 3.6 (Kovasznay), 4.3 and
+    5.2 (the vortices);
+  - Kovasznay's pressure away from the corners at order above 4.2;
+  - both Poiseuille flows to 1e-13 in velocity, and a pressure below 1e-11 where the exact one is
+    zero or linear.
