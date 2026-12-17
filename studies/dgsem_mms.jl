@@ -8,7 +8,8 @@ const ICFD = IncompressibleCFD
 #      ∇·(u ⊗ u) (order p expected, that of the interpolant's derivative) and of the SIPG Laplacian
 #      (order p - 1), and the error of the implicit viscous solve (I - cL)u = f (order p + 1);
 #   2. the steady manufactured flow, by h (K elements per side) and by p;
-#   3. each time scheme's temporal order.
+#   3. each time scheme's temporal order;
+#   4. the steady manufactured flow on 2:1 rectangles in both orientations, by h.
 
 # The exact terms of the manufactured velocity (A = 1) at the velocity nodes of the mesh m.
 function exact_terms(m, pb)
@@ -87,8 +88,26 @@ function temporal()
     end
 end
 
-# All three parts, or those named on the command line: operators, steady, temporal.
-parts = isempty(ARGS) ? ["operators", "steady", "temporal"] : ARGS
+# The generic flow at Re = 10 on Lx x Ly = 2 x 1 and 1 x 2 (above Re ≈ 17 it is no longer stable on
+# a 2:1 rectangle, studies/mms_stability.jl), with K square elements across the short side, or K x K
+# elements of aspect ratio 2.
+function rectangles(; ps = (2, 3, 4), Ks = (4, 8, 16))
+    println("\n4. Steady generic manufactured flow (Re = 10) on rectangles, RK3CN, by h: K = $Ks")
+    for p in ps, (Lx, Ly) in ((2.0, 1.0), (1.0, 2.0))
+        pb = ManufacturedSolution(Re = 10.0, Lx = Lx, Ly = Ly, generic = true)
+        for (kind, make) in (("square", K -> DGSEM(round(Int, Lx * K), round(Int, Ly * K), p)),
+                             ("2:1", K -> DGSEM(K, K, p)))
+            r = mms_convergence(make, Ks; pb)
+            @printf("  p = %d, %g x %g, %s elements\n", p, Lx, Ly, kind)
+            row("velocity", r.eu, r.order_u)
+            row("pressure", r.ep, r.order_p)
+        end
+    end
+end
+
+# All four parts, or those named on the command line: operators, steady, temporal, rectangles.
+parts = isempty(ARGS) ? ["operators", "steady", "temporal", "rectangles"] : ARGS
 "operators" in parts && operators()
 "steady" in parts && steady()
 "temporal" in parts && temporal()
+"rectangles" in parts && rectangles()
