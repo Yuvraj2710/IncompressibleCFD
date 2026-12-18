@@ -56,6 +56,24 @@ the release notes.
   vorticities to the digits he gives. With the cavity's walls the runs are unchanged bit for bit.
   The examples of the exact solutions and the backward-facing step run the DGSEM, and their CI
   checks with it.
+- Scalars and buoyancy for the DGSEM (DGSEM phase, D4): the DGSEM transports scalars, with every
+  condition MAC2 gives one, and lets them push the flow through `Buoyancy`. Each scalar is of degree
+  p at the velocity nodes. A reconstruction of the velocity, continuous across the faces and
+  divergence-free at every node, carries it with an upwind flux, so a uniform scalar stays uniform
+  and the scalar is conserved but for what crosses the sides. Its diffusion is the interior penalty
+  Laplacian, implicit under RK3CN, and the buoyancy acts exactly at the nodes. Against the
+  manufactured scalars the scalar's error falls at order p + 1 (3.96 to 4.21 at p = 3, from 4 × 4
+  elements to 8 × 8), and against the coupled manufactured solutions the velocity's and the scalar's
+  do too (3.93 and 3.98); the time schemes keep their orders. `wall_gradient` gives the DGSEM's
+  normal derivative at the nodes along a side, and the fluxes through a closed box's walls add up to
+  the rate of change of the scalar's total. The four buoyancy examples validate the DGSEM against
+  MAC2's references: on 16 × 16 elements of degree 8 the differentially heated cavity at Ra = 10⁶
+  has Hortmann et al.'s Nusselt numbers to four or five digits and Le Quéré's ψ to the digits he
+  gives, on 2 × 1 elements of degree 7 the onset of Rayleigh–Bénard convection is within 0.001 of
+  1707.762, and on 4 × 32 elements of degree 8 the tall cavity oscillates with Xin & Le Quéré's
+  period to 0.015% and their amplitudes to 1.5%. Their CI checks run the DGSEM, and
+  `examples/dgsem.jl` holds the helpers that score its solutions. Runs without scalars, and MAC2's
+  with them, are unchanged bit for bit.
 
 ### Fixed
 
