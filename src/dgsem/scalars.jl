@@ -59,7 +59,7 @@ end
 side_values!(v, ::Periodic, s, t) = nothing
 
 # The conditions are weak: in the operators below, with the data each takes at its own time. The
-# state's data are left at t.
+# state's data are left at t, for wall_gradient.
 apply_scalar_bc!(d::DGSEM, ws::DGWorkspace, st::DGState, pb, t) = scalar_side_data!(st, ws.scalars, t)
 
 # --- Convection ------------------------------------------------------------------------------
@@ -252,7 +252,7 @@ function implicit_scalar_diffusion!(d::DGSEM, ws::DGWorkspace, st::DGState, c, p
     return nothing
 end
 
-# --- Sources ---------------------------------------------------------------------------------
+# --- Sources and buoyancy --------------------------------------------------------------------
 add_scalar_sources!(F, d::DGSEM, ws::DGWorkspace, pb, t) =
     each_scalar((Fc, s) -> add_scalar_source!(Fc, ws.mesh, s, t), F, ws.scalars)
 
@@ -264,7 +264,46 @@ function add_scalar_source!(F, m::DGMesh, s::Scalar, t)
     return nothing
 end
 
+# At the velocity nodes, where the scalars are: exact, with no averaging.
+add_buoyancy!(F::Tuple, d::DGSEM, ws::DGWorkspace, st::DGState, pb, t) =
+    each_scalar((C, s) -> add_nodal_buoyancy!(F[1], F[2], C, s.buoyancy), st.C, ws.scalars)
+
+# The buoyancy of one scalar, (bx, by)(c - c₀).
+function add_nodal_buoyancy!(Fu, Fv, C, b::Buoyancy)
+    bx, by = buoyancy_vector(b)
+    c0 = b.reference
+    bx != 0 && (@. Fu += bx * (C - c0))
+    by != 0 && (@. Fv += by * (C - c0))
+    return nothing
+end
+add_nodal_buoyancy!(Fu, Fv, C, ::Nothing) = nothing
+
 # --- Measures --------------------------------------------------------------------------------
+# The derivative of the scalar `name` along the outward normal of `side`, at the nodes along it in
+# order: the flux through the side that the scalar's Laplacian takes (line.jl). On a Dirichlet side
+# it is the derivative of the trace less τ times its departure from the side's value (Nitsche's
+# penalty, τ = (p + 1)²/h, h the elements' size across the side), on a Neumann side the side's data.
+# Each is exact for a linear scalar, and what the Laplacian takes out of the scalar is their
+# integral along the sides, Σ ω q (the weights along the side): so at a steady state of a scalar
+# without sources that crosses the sides only by diffusion, as through a box's walls, the fluxes
+# through them balance to rounding. The side data must be up to date, as simulate leaves them.
+function wall_gradient(st::DGState, name::Symbol, side::Symbol)
+    side in SIDES || throw(ArgumentError("side must be :south, :east, :north or :west; got :$side"))
+    C, c = st.C[name], st.cs[name]
+    across = side === :west || side === :east            # the side lies across x
+    hi = side === :east || side === :north
+    l = across ? c.x : c.y
+    kind = l.ends[hi ? 2 : 1]
+    kind === :periodic && throw(ArgumentError("scalar $name is periodic across the $side side, which is no wall"))
+    g = getfield(c, side)
+    kind === :neumann && return copy(g)
+    n, N = l.n, l.N
+    k, r, s = hi ? (N, N-n+1:N, 1.0) : (1, 1:n, -1.0)      # the end node, its element's nodes, the normal
+    D, τ = view(l.Dj, hi ? n : 1, :), n^2 / l.h
+    return [s * dot(D, across ? view(C, r, j) : view(C, j, r)) - τ * ((across ? C[k, j] : C[j, k]) - g[j])
+            for j in eachindex(g)]
+end
+
 # At the velocity nodes.
 function scalar_error(d::DGSEM, st::DGState, pb, t)
     check_state_domain(st, pb)

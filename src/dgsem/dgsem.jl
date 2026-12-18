@@ -26,6 +26,7 @@ supports_boundary_conditions(::DGSEM, pb) = true
 
 # Transported scalars live at the velocity nodes, and push the flow there (scalars.jl).
 supports_scalars(::DGSEM, pb) = true
+supports_buoyancy(::DGSEM, pb) = true
 
 # The mesh of a run: Kx elements across [0, Lx] and Ky across [0, Ly], whose lines (line.jl) end as
 # the boundary conditions say: u is the velocity normal to the west and east sides and tangential to
@@ -93,7 +94,7 @@ end
 # x.ωp_I y.ωp_J. The state carries its mesh, for the methods that take no problem, and a buffer for
 # the products that take the pressure to the velocity nodes and back: add_pressure_gradient!
 # receives the state but no workspace. The transported scalars are laid out as a velocity
-# component, each with its DGScalar: its lines and its data on the sides.
+# component, each with its DGScalar: its lines, and its data on the sides, which wall_gradient reads.
 struct DGState{C<:NamedTuple, S<:NamedTuple}
     U::Matrix{Float64}
     V::Matrix{Float64}
