@@ -1,6 +1,8 @@
-# Buoyancy (src/scalars.jl, src/buoyant_flows.jl, MAC2's add_buoyancy!): the declarations and
-# checks, the force at the faces, the conduction state at rest, and MAC2's convergence to coupled
-# manufactured solutions in space and time. Uses the helpers of test_scalars.jl.
+# Buoyancy (src/scalars.jl, src/buoyant_flows.jl, MAC2's and the DGSEM's add_buoyancy!): the
+# declarations and checks, the force at the faces, the conduction state at rest, and MAC2's
+# convergence to coupled manufactured solutions in space and time; then the DGSEM's force at its
+# nodes, its wall_gradient and its conduction state. Uses the helpers of test_scalars.jl and
+# test_boundary_conditions.jl.
 
 const ICFD = IncompressibleCFD
 
@@ -24,12 +26,11 @@ ICFD.supports_scalars(::PassiveOnly, pb) = true
     @test !ICFD.has_buoyancy(pb) && !ICFD.has_buoyancy(passive) && ICFD.has_buoyancy(active)
     @test @inferred(ICFD.has_buoyancy(active))
 
-    # MAC2 applies it; MAC4 refuses the scalars first, and a discretization that transports scalars
-    # without applying buoyancy, as the DGSEM does, says which method it lacks.
-    @test ICFD.supports_buoyancy(MAC2(8), active) && !ICFD.supports_buoyancy(MAC4(8), active)
-    @test !ICFD.supports_buoyancy(DGSEM(2, 3), active)
+    # MAC2 and the DGSEM apply it; MAC4 refuses the scalars first, and a discretization that
+    # transports scalars without applying buoyancy says which method it lacks.
+    @test ICFD.supports_buoyancy(MAC2(8), active) && ICFD.supports_buoyancy(DGSEM(2, 3), active)
+    @test !ICFD.supports_buoyancy(MAC4(8), active)
     @test_throws "does not transport scalars" simulate(active, MAC4(8), RK3CN(); tend = 0.01)
-    @test_throws "does not let scalars push the flow" simulate(active, DGSEM(2, 3), RK3CN(); tend = 0.01)
     @test ICFD.check_scalars(PassiveOnly(), passive) === nothing
     @test_throws "supports_buoyancy" ICFD.check_scalars(PassiveOnly(), active)
     @test_throws "add_buoyancy!" ICFD.add_buoyancy!((), PassiveOnly(), nothing, nothing, active, 0.0)
@@ -166,5 +167,92 @@ end
     for (ts, p) in ((Euler(), 1), (AB2(), 2), (RK3(), 3), (RK3CN(), 2))
         r = mms_temporal_order(MAC2(ts isa RK3CN ? 32 : 8), ts; pb)
         @test abs(r.order[end] - p) < 0.15 && abs(r.order_c.c[end] - p) < 0.15
+    end
+end
+
+# --- The DGSEM --------------------------------------------------------------------------------
+# Where its scalars are, at the velocity nodes: no averaging, so the force is exact for any scalar.
+@testset "the DGSEM's buoyancy is exact at its nodes" begin
+    b = Buoyancy(expansion = 2.0, gravity = (0.6, -0.8), reference = 0.3)
+    bx, by = ICFD.buoyancy_vector(b)
+    pb = WithScalars(LidDrivenCavity(Lx = 1.5), (; T = insulated(0.1; buoyancy = b), Y = insulated(0.1)))
+    d = DGSEM(3, 2, 3)
+    st, ws = ICFD.initial_state(d, pb), ICFD.workspace(d, pb, RK3CN())
+    rng = MersenneTwister(4)
+    st.C.T .= randn(rng, size(st.C.T))
+    st.C.Y .= randn(rng, size(st.C.Y))
+    F = (ones(size(st.U)), ones(size(st.V)))
+    ICFD.add_buoyancy!(F, d, ws, st, pb, 0.0)
+    @test F[1] == 1 .+ bx .* (st.C.T .- 0.3) && F[2] == 1 .+ by .* (st.C.T .- 0.3)    # Y, passive, adds nothing
+    @test allocs(ICFD.add_buoyancy!, F, d, ws, st, pb, 0.0) == 0
+end
+
+# The flux through each wall that the scalar's Laplacian takes: exact for a linear scalar on each
+# kind of wall, a Neumann side's data, and on every mesh and under every pair of conditions, the
+# total through the sides that are not periodic is what the Laplacian takes from the scalar, so
+# that at a steady state the fluxes balance.
+@testset "wall_gradient is the DGSEM's own wall flux" begin
+    for (Kx, Ky, p, Lx, Ly) in DG_MESHES
+        gx, gy = 0.7, -1.3
+        for kinds in WALL_KINDS
+            pb, d, st, ws = dg_scalar_setup(walled(kinds), linear_bcs(kinds, 0.2, gx, gy, Lx, Ly), Kx, Ky, p, Lx, Ly,
+                                            MersenneTwister(1))
+            st.C.c .= at_nodes(st, (x, y) -> 0.2 + gx * x + gy * y)
+            ICFD.apply_scalar_bc!(d, ws, st, pb, 0.0)
+            for (side, q, n) in ((:south, -gy, st.mesh.x.N), (:east, gx, st.mesh.y.N), (:north, gy, st.mesh.x.N),
+                                 (:west, -gx, st.mesh.y.N))
+                w = wall_gradient(st, :c, side)
+                @test length(w) == n && maximum(abs, w .- q) < 1e-11
+            end
+        end
+        for (k, kinds) in enumerate(ALL_KINDS)
+            pb, d, st, ws = dg_scalar_setup(walled(kinds), varying_bcs(kinds), Kx, Ky, p, Lx, Ly, MersenneTwister(k))
+            st.C.c .= randn(MersenneTwister(k), size(st.C.c))
+            L = map(similar, st.C)
+            ICFD.scalar_laplacian!(L, d, ws, st, pb, 0.3)            # leaves the side data at 0.3
+            m, total = st.mesh, 0.0
+            for side in (:south, :east, :north, :west)
+                if kinds[side] === :periodic
+                    @test_throws ArgumentError wall_gradient(st, :c, side)
+                    continue
+                end
+                w = wall_gradient(st, :c, side)
+                kinds[side] === :neumann && @test w == getfield(st.cs.c, side) && w !== getfield(st.cs.c, side)
+                total += sum((side === :south || side === :north ? m.x.ω : m.y.ω) .* w)
+            end
+            @test total ≈ weighted_sum(m, L.c) rtol = 1e-12 atol = 1e-12
+        end
+    end
+    pb, d, st, ws = dg_scalar_setup(walled(INSULATED), INSULATED, 2, 2, 3, 1.0, 1.0, MersenneTwister(1))
+    @test_throws ArgumentError wall_gradient(st, :c, :top)
+end
+
+# As on MAC2: the conduction state's buoyancy is a gradient, which the pressure (of degree p - 1,
+# quadratic here) takes up exactly; every scheme keeps it at rest from the first step.
+@testset "the conduction state stays at rest on the DGSEM" begin
+    box = RayleighBenard(Ra = 1e3, perturbation = 0.0)
+    periodic = RayleighBenard(Ra = 5e3, L = 2.0, periodic = true, perturbation = 0.0)
+    for pb in (box, periodic), ts in (AB2(), RK3(), RK3CN())
+        st = simulate(pb, DGSEM(4, 2, 3), ts; tend = 2.0).state
+        m = st.mesh
+        @test maximum(abs, st.U) < 1e-13 && maximum(abs, st.V) < 1e-13
+        @test maximum(abs(st.C.T[I, J] - (0.5 - ICFD.nodexy(m, I, J)[2])) for I in axes(st.C.T, 1), J in axes(st.C.T, 2)) < 1e-13
+        p(I, J) = (y = ICFD.pressure_nodexy(m, I, J)[2]; y / 2 - y^2 / 2)              # ∂p/∂y = θ, up to a constant
+        @test maximum(abs((st.P[I, J] - st.P[1, 1]) - (p(I, J) - p(1, 1))) for I in axes(st.P, 1), J in axes(st.P, 2)) < 1e-12
+    end
+end
+
+@testset "a DGSEM step with buoyancy allocates nothing" begin
+    function step_allocs(pb, d, ts)
+        st, ws = ICFD.initial_state(d, pb), ICFD.workspace(d, pb, ts)
+        tw = ICFD.TimeWorkspace(ICFD.velocity(st), ICFD.scalar_fields(st))
+        ICFD.advance!(st, tw, ws, d, pb, ts, 1, 0.0, 1e-3)
+        return @allocated ICFD.advance!(st, tw, ws, d, pb, ts, 2, 1e-3, 1e-3)
+    end
+    ms = ManufacturedSolution(transient = true)
+    for (pb, d) in ((DifferentiallyHeatedCavity(Ra = 1e4), DGSEM(3, 3)), (RayleighBenard(), DGSEM(4, 2, 3)),
+                    (RayleighBenard(L = 2.0, periodic = true), DGSEM(4, 2, 3)), (manufactured_buoyancy(ms), DGSEM(3, 3))),
+        ts in (Euler(), AB2(), RK3(), RK3CN())
+        @test step_allocs(pb, d, ts) == 0
     end
 end

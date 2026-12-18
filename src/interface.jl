@@ -140,7 +140,7 @@ function check_scalars(d::Discretization, pb)
               "transports them only if it extends IncompressibleCFD.supports_scalars (MAC2 and the DGSEM do)")
     supports_buoyancy(d, pb) ||
         error("$(nameof(typeof(d))) does not let scalars push the flow, but a scalar of $(nameof(typeof(pb))) has a ",
-              "buoyancy: a discretization applies it only if it extends IncompressibleCFD.supports_buoyancy (MAC2 does)")
+              "buoyancy: a discretization applies it only if it extends IncompressibleCFD.supports_buoyancy (MAC2 and the DGSEM do)")
     return nothing
 end
 
