@@ -47,5 +47,30 @@ function iwatsu(Nmax = 128)
     savefig(plot(first.(plots)..., last.(plots)..., layout = (2, 3), size = (1100, 720)), joinpath(OUT, "mixed_re400.png"))
 end
 
-mkpath(OUT)
-iwatsu(isempty(ARGS) ? 128 : parse(Int, ARGS[1]))
+# The lid's average Nusselt number on the DGSEM, 8 × 8 elements of degree 4, 6 and 8, against the
+# published values, and the lid's heat less the floor's at the highest degree.
+function dgsem_iwatsu(; K = 8, ps = (4, 6, 8))
+    for Gr in GRS
+        println("Gr = 1e$(round(Int, log10(Gr))): the lid's average Nusselt number, DGSEM on $K × $K elements")
+        println(rpad("", 11), join(lpad("p = $p", 9) for p in ps), join(lpad(first(split(name)), 10) for (name, _) in REFERENCES),
+                lpad("lid − floor", 13))
+        for Re in RES
+            ns = map(ps) do p
+                s = solve(Re, Gr, DGSEM(K, p))
+                s.residual <= 1e-7 || @warn "not steady" Re Gr p s.residual
+                nusselt(s)
+            end
+            println(rpad("Re = $(round(Int, Re))", 11), join(fmt(n.lid) for n in ns),
+                    join(fmt(get(ref, (Re, Gr), NaN), 2, 10) for (_, ref) in REFERENCES), lpad(@sprintf("%.1e", ns[end].lid - ns[end].floor), 13))
+        end
+        println()
+    end
+end
+
+# julia iwatsu.jl [Nmax] for MAC2, julia iwatsu.jl dgsem for the DGSEM
+if !isempty(ARGS) && ARGS[1] == "dgsem"
+    dgsem_iwatsu()
+else
+    mkpath(OUT)
+    iwatsu(isempty(ARGS) ? 128 : parse(Int, ARGS[1]))
+end

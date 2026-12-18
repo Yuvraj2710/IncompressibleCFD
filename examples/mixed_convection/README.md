@@ -64,16 +64,47 @@ original.
 The heat the lid gives the fluid is the heat the floor takes: at Re = 400, Gr = 10⁴ on 128 cells,
 3.846365 and 3.846352, the difference set by how close to steady the run stops.
 
+### The DGSEM
+
+`DGSEM(8, p)`, 8 × 8 elements of degree p = 4, 6 and 8, from rest at θ = 0 to a residual of 1e-7.
+The Nusselt numbers are `wall_gradient` on the lid and the floor, integrated by their quadrature
+([helpers.jl](helpers.jl)). The lid's, against MAC2's extrapolations above:
+
+| Gr | Re | p = 4 | p = 6 | p = 8 | MAC2 extrapolated |
+|---|---|---|---|---|---|
+| 10² | 100 | 2.0388 | 2.0398 | 2.0398 | 2.0399 |
+| | 400 | 4.0361 | 4.0895 | 4.0928 | 4.0938 |
+| | 1000 | 6.2435 | 6.6047 | 6.6182 | 6.6228 |
+| 10⁴ | 100 | 1.3994 | 1.4001 | 1.4002 | 1.4002 |
+| | 400 | 3.7904 | 3.8513 | 3.8553 | 3.8565 |
+| | 1000 | 6.1920 | 6.5554 | 6.5696 | 6.5744 |
+| 10⁶ | 100 | 1.0204 | 1.0204 | 1.0204 | 1.0204 |
+| | 400 | 1.1797 | 1.1818 | 1.1823 | 1.1825 |
+| | 1000 | 1.7297 | 1.7627 | 1.7773 | 1.7799 |
+
+At Re = 100 degree 8 is MAC2's extrapolation to 0.005%, and degree 6 is within 5e-5 of degree 8. At
+Re = 400 and 1000 Nu still changes by 0.04% to 0.2% from degree 6 to 8, and degree 8 lies 0.02% to
+0.07% below MAC2's extrapolations, by less than that change. At Re = 1000, Gr = 10⁶, where the layer
+under the lid is thinnest and MAC2 converges at order 0.93, it changes by 0.8% (1.7627 to 1.7773)
+and lies 0.15% below. Against the published values degree 8 stands where MAC2's extrapolations do:
+within 1.1% of Sharif's in five of his six cases (1.8% below at Re = 1000, Gr = 10⁶), within 2.4% of
+Abu-Nada & Chamkha's, and with Iwatsu et al.'s 4.3% to 6.2% below it at Gr ≤ 10⁴. The lid gives the
+heat the floor takes to 2.9e-6 to 2.9e-5 at degree 8, the difference set, as on MAC2, by how close
+to steady the run stops.
+
 ## Running it
 
 ```bash
 julia --project=examples -e 'using Pkg; Pkg.instantiate()'   # once
 julia --project=examples examples/mixed_convection/iwatsu.jl     # N = 32 to 128 (about half an hour)
 julia --project=examples examples/mixed_convection/iwatsu.jl 64  # N = 32 and 64 (about 3 minutes)
+julia --project=examples examples/mixed_convection/iwatsu.jl dgsem   # the DGSEM, p = 4, 6 and 8 (about an hour)
 ```
 
 The script prints the tables above and the lid and floor's heat at Re = 400, Gr = 10⁴, and writes
-the streamlines and isotherms at Re = 400 for each Gr to `results/mixed_re400.png`.
+the streamlines and isotherms at Re = 400 for each Gr to `results/mixed_re400.png`. Given `dgsem`,
+it prints the DGSEM's tables instead, against the published values and with the lid's heat less the
+floor's at degree 8, and writes no figure.
 
 ## CI check
 
@@ -84,4 +115,7 @@ the streamlines and isotherms at Re = 400 for each Gr to `results/mixed_re400.pn
 - Re = 100 on 32 cells at Gr = 10², 10⁴ and 10⁶ (about a second each): steady, divergence-free,
   the lid's and floor's Nu equal to 1e-5, Nu falling as Gr grows, between Iwatsu et al.'s and
   Abu-Nada & Chamkha's at Gr = 10², within 5% of Iwatsu et al.'s at 10⁴, and close to conduction
-  (between 1 and 1.05) at 10⁶.
+  (between 1 and 1.05) at 10⁶;
+- Re = 100 on the DGSEM, 8 × 8 elements of degree 4, at the same Gr (a few seconds each): steady,
+  divergence-free, the lid's and floor's Nu equal to 1e-5, and the lid's within 0.1% of MAC2's
+  extrapolations (observed 0.06% at most).
