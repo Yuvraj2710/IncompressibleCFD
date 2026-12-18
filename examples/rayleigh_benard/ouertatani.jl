@@ -44,5 +44,32 @@ function figure(Ra, s)
     savefig(plot(pθ, pψ, layout = (1, 2), size = (800, 400)), joinpath(OUT, "rb_box_ra1e$(round(Int, log10(Ra))).png"))
 end
 
+# The box on the DGSEM, 8 × 8 elements of degree 4, 6 and 8, scored from its polynomials: the same
+# quantities against Ouertatani et al.'s, and the heat through the floor less that through the
+# ceiling.
+function dgsem_study(Ra; K = 8, ps = (4, 6, 8))
+    sols = map(ps) do p
+        t0 = time()
+        s = solve_box(Ra, DGSEM(K, p))
+        @printf("Ra = 1e%d, DGSEM(%d, %d): %d steps to t = %.0f, residual %.1e, max divergence %.1e (%.0f s)\n",
+                round(Int, log10(Ra)), K, p, s.iters, s.t, s.residual, s.divmax, time() - t0)
+        s
+    end
+    res = analyse_box.(sols)
+    ref = OUERTATANI[Ra]
+    println("\nRa = 1e$(round(Int, log10(Ra))), DGSEM on $K × $K elements, in free-fall units")
+    println(rpad("", 13), join(lpad("p = $p", 10) for p in ps), lpad("Ouertatani", 12))
+    for (k, name, d) in QUANTITIES
+        println(rpad(name, 13), join(fmt(getfield(r, k), d) for r in res), fmt(getfield(ref, k), d, 12))
+    end
+    println("The floor's heat less the ceiling's: ", join((@sprintf("%.1e", r.nu - r.nuc) for r in res), ", "), "\n")
+    return res
+end
+
 mkpath(OUT)
-foreach(study, isempty(ARGS) ? [1e4, 1e5, 1e6] : parse.(Float64, ARGS))
+# julia ouertatani.jl [Ra...] for MAC2, julia ouertatani.jl dgsem [Ra...] for the DGSEM
+if !isempty(ARGS) && ARGS[1] == "dgsem"
+    foreach(dgsem_study, length(ARGS) > 1 ? parse.(Float64, ARGS[2:end]) : [1e4, 1e5, 1e6])
+else
+    foreach(study, isempty(ARGS) ? [1e4, 1e5, 1e6] : parse.(Float64, ARGS))
+end
