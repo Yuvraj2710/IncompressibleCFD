@@ -1088,6 +1088,16 @@ julia --project=test -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.in
 julia --project=test test/runtests.jl
 ```
 
+The summary gives each file's time and those of its test sets. `TEST_GROUP=1`, `2` or `3` runs one
+of the three groups that CI runs as parallel jobs, and `THOROUGH=1` adds the long validations, as CI
+does on pushes to master, weekly and on demand: the backward-facing step on the DGSEM and on
+960 × 32 cells.
+
+```bash
+TEST_GROUP=1 julia --project=test test/runtests.jl     # one group: the scalars and buoyancy
+THOROUGH=1 julia --project=test test/runtests.jl       # every group and the long validations
+```
+
 Unit tests cover the solver layer (each fast line solver against the operator assembled from its
 closures, and every pair of lines, fast or dense, inverting the 2D Poisson and Helmholtz operators
 to rounding), the pressure solves (CG and DCT), the Helmholtz solve, convection schemes and
@@ -1104,11 +1114,12 @@ exact solutions solving Navier–Stokes and meeting their sides' conditions, and
 manufactured flows through each kind of side), transported scalars (their declaration and its
 checks, MAC2's ghost cells, fluxes and implicit diffusion solve operator by operator, the TVD
 schemes keeping a front within its bounds, the flow unchanged by its scalars, steps that allocate
-nothing, conservation, steady runs waiting for the scalars, the default step, second order through
-every kind of side and the time schemes' orders), buoyancy (its declaration and checks, the force at
+nothing, conservation, steady runs waiting for the scalars, the default step, and second order
+through every kind of side), buoyancy (its declaration and checks, the force at
 every kind of face exact for a linear scalar, `wall_gradient` against a linear field, the conduction
 state staying at rest under AB2, RK3 and RK3-CN, steps that allocate nothing, second order on
-coupled manufactured solutions through every kind of side, and the time schemes' orders), variable
+coupled manufactured solutions through every kind of side, and the time schemes' orders in the
+velocity and the scalar), variable
 viscosity (the models and their bounds, problems carrying a model through `WithScalars` and the
 manufactured wrappers, other discretizations refusing it, MAC2's stress equal to ν∇²u where ν is
 constant and exact for a simple shear whatever the fluid, steps that allocate nothing, a constant
@@ -1139,10 +1150,11 @@ at Re = 100 (MAC2, MAC4 and the DGSEM) and, against Botella & Peyret at Re = 100
 convergence-order gate for MAC2 and accuracy checks for MAC4 and the DGSEM; for the flows with exact solutions,
 their orders of convergence with MAC2 and the DGSEM and three exact properties (steady Couette
 flow, the periodic Poiseuille profile's offset, the free-slip vortex as a quarter of the periodic
-one); for the backward-facing step, Re = 800 with MAC2 on 480 × 16 cells and the DGSEM on 30 × 4
-elements of degree 4; for the flows driven by
+one); for the backward-facing step, Re = 800 with MAC2 on 480 × 16 cells (and with `THOROUGH=1` on
+960 × 32 cells and with the DGSEM on 30 × 4 elements of degree 4); for the flows driven by
 buoyancy, coarse versions of their studies (16 or 32 cells across, or 16 × 128 for the tall cavity's
 start); for the non-Newtonian cavity, Bingham plastics against Syrakos et al. and power-law fluids
 against Li et al. and Neofytou on 32 × 32 and 64 × 64 cells. CI runs it on Julia LTS and stable
-across Linux and macOS, and one job uploads the coverage of `src/` to Codecov, whose project and
-patch checks ([codecov.yml](codecov.yml)) report on pull requests.
+across Linux and macOS, a job for each group, and the three jobs on Linux with Julia stable upload
+the coverage of `src/` to Codecov, whose project and patch checks ([codecov.yml](codecov.yml))
+report on pull requests once all three have.

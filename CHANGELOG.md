@@ -75,6 +75,18 @@ the release notes.
   `examples/dgsem.jl` holds the helpers that score its solutions. Runs without scalars, and MAC2's
   with them, are unchanged bit for bit.
 
+### Changed
+
+- CI runs the test suite in three groups, as parallel jobs: on one machine the longest takes 6
+  minutes, where the whole suite took 14.5. Most of the time is compilation, which each job repeats,
+  so the files that run the same code share a group. `TEST_GROUP=1`, `2` or `3` runs one group, and
+  without it every group runs; the summary gives each file's time and those of its test sets.
+  Pushes to master, a weekly run and manual runs add the long validations (`THOROUGH=1`), so a
+  release is tagged only once they pass: the backward-facing step on the DGSEM, which pull requests
+  no longer run, and on 960 × 32 cells, which no CI job ran before. The DGSEM's allocation tests
+  take every problem and mixture of sides under RK3CN and the other schemes on one configuration,
+  and the scalars' time-order tests, which those with buoyancy repeat, are gone.
+
 ### Fixed
 
 - RK3CN no longer diverges when both the viscosity and the density vary, as it did at its default
