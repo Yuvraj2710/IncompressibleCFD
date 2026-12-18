@@ -23,33 +23,56 @@ walls(ulid = 0.0) = (south = NoSlip(), east = NoSlip(), north = NoSlip(ulid), we
 # call f dynamically, which boxes a result such as a Float64 (16 bytes).
 allocs(f::F, args::Vararg{Any,N}) where {F,N} = (f(args...); @allocated f(args...))
 
-@testset "IncompressibleCFD" begin
-    include("test_pressure.jl")
-    include("test_solvers.jl")
-    include("test_convection.jl")
-    include("test_timestepping.jl")
-    include("test_cavity.jl")
-    include("test_interface.jl")
-    include("test_rectangles.jl")
-    include("test_boundary_conditions.jl")
-    include("test_scalars.jl")
-    include("test_buoyancy.jl")
-    include("test_viscosity.jl")
-    include("test_density.jl")
-    include("test_stretched.jl")
-    include("test_mac4.jl")
-    include("test_dgsem.jl")
-    @test !isempty(example_cases())
-    @testset CountingTestSet "example $case" for case in example_cases()
-        @test isfile(joinpath(EXAMPLES, case, "README.md"))
-        check = joinpath(EXAMPLES, case, "test.jl")
-        @test isfile(check)
-        ts = Test.get_testset()
-        before = ts.count
-        if isfile(check)
-            m = Core.eval(Main, :(module $(Symbol("Example_", case)) end))
-            Base.include(m, check)
+# The test files in the order they run, each free to use what the files before it define, and the
+# group each belongs to. CI runs the three groups as parallel jobs, each naming its group in
+# TEST_GROUP; without it every group runs. Most of the suite's time is compilation, which a group
+# repeats for itself, so the files that run the same code share one: the scalars with buoyancy,
+# the boundary conditions with the variable viscosity and density, and the DGSEM with the examples.
+const FILES = ["test_pressure.jl" => 3, "test_solvers.jl" => 3, "test_convection.jl" => 3, "test_timestepping.jl" => 3,
+               "test_cavity.jl" => 3, "test_interface.jl" => 2, "test_rectangles.jl" => 2,
+               "test_boundary_conditions.jl" => 2, "test_scalars.jl" => 1, "test_buoyancy.jl" => 1,
+               "test_viscosity.jl" => 2, "test_density.jl" => 2, "test_stretched.jl" => 2, "test_mac4.jl" => 2,
+               "test_dgsem.jl" => 3]
+const EXAMPLES_GROUP = 3
+const GROUP = get(ENV, "TEST_GROUP", "")
+GROUP in ("", "1", "2", "3") || error("TEST_GROUP is \"$GROUP\": the groups are 1, 2 and 3")
+runs(group) = GROUP == "" || GROUP == string(group)
+
+# What a test file defines, its test sets left out: a group loads it from the files it does not run
+# that come before one it runs.
+function definitions(file)
+    ex = Meta.parseall(read(file, String); filename = file)
+    filter!(a -> !(Meta.isexpr(a, :macrocall) && a.args[1] === Symbol("@testset")), ex.args)
+    return Core.eval(Main, ex)
+end
+
+# Each file and each example's check in a test set of its own, whose time the summary shows with
+# those of its test sets.
+@testset verbose = true "IncompressibleCFD" begin
+    @test sort(first.(FILES)) == sort(filter(f -> startswith(f, "test_") && endswith(f, ".jl"), readdir(@__DIR__)))
+    last_run = findlast(f -> runs(last(f)), FILES)
+    for (k, (file, group)) in enumerate(FILES)
+        if runs(group)
+            @testset verbose = true "$file" begin
+                include(file)
+            end
+        elseif last_run !== nothing && k < last_run
+            definitions(joinpath(@__DIR__, file))
         end
-        @test ts.count > before                       # the check ran tests of its own
+    end
+    if runs(EXAMPLES_GROUP)
+        @test !isempty(example_cases())
+        @testset CountingTestSet verbose = true "example $case" for case in example_cases()
+            @test isfile(joinpath(EXAMPLES, case, "README.md"))
+            check = joinpath(EXAMPLES, case, "test.jl")
+            @test isfile(check)
+            ts = Test.get_testset()
+            before = ts.count
+            if isfile(check)
+                m = Core.eval(Main, :(module $(Symbol("Example_", case)) end))
+                Base.include(m, check)
+            end
+            @test ts.count > before                   # the check ran tests of its own
+        end
     end
 end

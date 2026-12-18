@@ -1,5 +1,10 @@
 # Codecov settings for the coverage of src/ that CI uploads (.github/workflows/CI.yml).
 # Constant one-line methods count as uncovered once inlined, so a patch rarely reaches 100%.
+codecov:
+  notify:
+    after_n_builds: 3     # CI's three test groups upload their coverage separately: wait for all
+comment:
+  after_n_builds: 3
 coverage:
   status:
     project:              # the whole package
