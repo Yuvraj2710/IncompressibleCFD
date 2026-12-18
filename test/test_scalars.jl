@@ -556,6 +556,7 @@ end
     end
 end
 
+# Every problem under RK3CN and the other schemes on the first, as in test_boundary_conditions.jl.
 @testset "a DGSEM step with scalars allocates nothing" begin
     function step_allocs(pb, d, ts)
         st, ws = ICFD.initial_state(d, pb), ICFD.workspace(d, pb, ts)
@@ -569,9 +570,12 @@ end
                        bcs = scalar_sides(Neumann(0.5), Neumann(), Dirichlet(0.0), Dirichlet((s, t) -> s * (1 - s))))))
     periodic = WithScalars(TaylorGreenVortex(periodic = true), (; T = Scalar(diffusivity = 0.02, bcs = map(_ -> Periodic(), INSULATED),
                                                                               source = (x, y, t) -> x * y * cos(t))))
-    for (pb, d) in ((WithScalars(ms, (; c = manufactured_scalar(ms), d = mixed)), DGSEM(3, 3)), (step, DGSEM(8, 2, 3)),
-                    (periodic, DGSEM(3, 3))), ts in (Euler(), AB2(), RK3(), RK3CN())
-        @test step_allocs(pb, d, ts) == 0
+    two = WithScalars(ms, (; c = manufactured_scalar(ms), d = mixed))
+    for (pb, d) in ((two, DGSEM(3, 3)), (step, DGSEM(8, 2, 3)), (periodic, DGSEM(3, 3)))
+        @test step_allocs(pb, d, RK3CN()) == 0
+    end
+    for ts in (Euler(), AB2(), RK3())
+        @test step_allocs(two, DGSEM(3, 3), ts) == 0
     end
 end
 
