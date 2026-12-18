@@ -1,8 +1,8 @@
 # Transported scalars (src/scalars.jl, src/mac/scalar_transport.jl, src/dgsem/scalars.jl): their
 # declaration and checks, MAC2's scalar operators one by one (ghost cells, convection, the
 # Laplacian, the implicit diffusion solve), the time loop with scalars, and MAC2's convergence to
-# manufactured scalars through each kind of side, in space and in time; then the DGSEM's operators
-# and its time loop with scalars. Uses the helpers of test_boundary_conditions.jl.
+# manufactured scalars through each kind of side, in space and in time; then the same for the
+# DGSEM. Uses the helpers of test_boundary_conditions.jl.
 using Random
 
 scalar_sides(south, east, north, west) = (; south, east, north, west)
@@ -384,7 +384,7 @@ end
 # --- The DGSEM --------------------------------------------------------------------------------
 # Its scalars' operators (src/dgsem/scalars.jl) on random fields under each kind of side, on the
 # meshes of test_boundary_conditions.jl (DG_MESHES: 3 x 2 elements of degree 3 on the unit square,
-# 4 x 3 of degree 2 on 2 x 0.7), then the time loop.
+# 4 x 3 of degree 2 on 2 x 0.7), then the time loop and the convergence to manufactured scalars.
 const ICFD = IncompressibleCFD
 
 # A problem with the flow's conditions flow on Lx x Ly carrying the scalar c, whose conditions are
@@ -636,5 +636,30 @@ end
                      DGSEM(Ky, Kx, 3), ts; tend = 0.05)
         @test a.dt == b.dt
         @test maximum(abs, a.state.C.c .- b.state.C.c') < 1e-12
+    end
+end
+
+# About p + 1 through every kind of side, at p = 3: on the flows the DGSEM computes exactly
+# (Poiseuille's and Couette's), the scalar's own order; on the manufactured flow, at a steady state,
+# the coupled one, the scalar's error following the velocity's.
+@testset "the DGSEM converges at p + 1 to manufactured scalars through each kind of side" begin
+    ms, po = ManufacturedSolution(), PoiseuilleFlow(periodic = false)
+    cases = ((ms, scalar_sides(:dirichlet, :dirichlet, :dirichlet, :dirichlet), K -> (K, K)),
+             (ms, scalar_sides(:neumann, :neumann, :dirichlet, :neumann), K -> (K, K)),
+             (po, scalar_sides(:dirichlet, :neumann, :dirichlet, :dirichlet), K -> (2K, K)),   # inflow west, outflow east
+             (CouetteFlow(), scalar_sides(:neumann, :periodic, :dirichlet, :periodic), K -> (K, K)))
+    for (pb, kinds, elements) in cases
+        sc = manufactured_scalar(pb; diffusivity = 0.02, sides = kinds)
+        r = mms_convergence(K -> DGSEM(elements(K)..., 3), (2, 4, 8); pb = WithScalars(pb, (; c = sc)), tol = 1e-12)
+        @test r.order_c.c[end] > 3.6                       # 4.21, 3.96, 4.04 and 4.07 observed
+    end
+end
+
+@testset "time schemes keep their order on the DGSEM's scalars" begin
+    ms = ManufacturedSolution(transient = true)
+    pb = WithScalars(ms, (; c = manufactured_scalar(ms; transient = true, sides = scalar_sides(:dirichlet, :neumann, :dirichlet, :neumann))))
+    for (ts, q) in ((Euler(), 1), (AB2(), 2), (RK3(), 3), (RK3CN(), 2))
+        r = mms_temporal_order(DGSEM(ts isa RK3CN ? 8 : 4, 3), ts; pb)
+        @test abs(r.order_c.c[end] - q) < 0.15             # 1.05, 2.00, 3.04 and 2.02 observed
     end
 end

@@ -1,8 +1,7 @@
 # Buoyancy (src/scalars.jl, src/buoyant_flows.jl, MAC2's and the DGSEM's add_buoyancy!): the
 # declarations and checks, the force at the faces, the conduction state at rest, and MAC2's
-# convergence to coupled manufactured solutions in space and time; then the DGSEM's force at its
-# nodes, its wall_gradient and its conduction state. Uses the helpers of test_scalars.jl and
-# test_boundary_conditions.jl.
+# convergence to coupled manufactured solutions in space and time; then the same for the DGSEM,
+# with its wall_gradient. Uses the helpers of test_scalars.jl and test_boundary_conditions.jl.
 
 const ICFD = IncompressibleCFD
 
@@ -254,5 +253,31 @@ end
                     (RayleighBenard(L = 2.0, periodic = true), DGSEM(4, 2, 3)), (manufactured_buoyancy(ms), DGSEM(3, 3))),
         ts in (Euler(), AB2(), RK3(), RK3CN())
         @test step_allocs(pb, d, ts) == 0
+    end
+end
+
+# About p + 1 at p = 3, at a steady state, through every kind of side; the buoyancy is oblique, as
+# on MAC2. On Poiseuille's and Couette's flows the velocity's error is the scalar's, carried by the
+# buoyancy (the DGSEM computes those flows exactly by themselves).
+@testset "the DGSEM converges at p + 1 on coupled manufactured solutions" begin
+    ms, po = ManufacturedSolution(), PoiseuilleFlow(periodic = false)
+    cases = ((ms, scalar_sides(:dirichlet, :neumann, :dirichlet, :neumann), K -> (K, K)),
+             (po, scalar_sides(:dirichlet, :neumann, :dirichlet, :dirichlet), K -> (2K, K)),   # inflow west, outflow east
+             (CouetteFlow(), scalar_sides(:neumann, :periodic, :dirichlet, :periodic), K -> (K, K)))
+    # observed: 3.93, 5.96 and 5.85 in the velocity, 3.98, 4.04 and 4.07 in the scalar
+    for (pb, sides, elements) in cases
+        r = mms_convergence(K -> DGSEM(elements(K)..., 3), (2, 4, 8); pb = manufactured_buoyancy(pb; diffusivity = 0.02, sides),
+                            tol = 1e-12)
+        @test r.order_u[end] > 3.4 && r.order_c.c[end] > 3.6
+    end
+end
+
+@testset "time schemes keep their order with buoyancy on the DGSEM" begin
+    ms = ManufacturedSolution(transient = true)
+    pb = manufactured_buoyancy(ms; transient = true, sides = scalar_sides(:dirichlet, :neumann, :dirichlet, :neumann))
+    # observed: 1.06, 2.00, 3.05 and 1.99 in the velocity, 1.05, 2.00, 3.04 and 2.02 in the scalar
+    for (ts, q) in ((Euler(), 1), (AB2(), 2), (RK3(), 3), (RK3CN(), 2))
+        r = mms_temporal_order(DGSEM(ts isa RK3CN ? 8 : 4, 3), ts; pb)
+        @test abs(r.order[end] - q) < 0.15 && abs(r.order_c.c[end] - q) < 0.15
     end
 end
