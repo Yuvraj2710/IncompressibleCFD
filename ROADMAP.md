@@ -299,17 +299,62 @@ merge, and each phase is released as a new minor version once all its steps have
     al.'s. The mass through every face between elements is the inflow's to rounding.
   - **Other features.** The DGSEM has no scalars or a variable viscosity or density, until D4 and
     later.
+- D4, DGSEM scalars and buoyancy: the DGSEM transports scalars, with every condition MAC2 gives
+  one (Dirichlet and Neumann data in time on any side, and periodic sides) and every time scheme,
+  and lets them push the flow.
+  - **How it works.** [src/dgsem/scalars.jl](src/dgsem/scalars.jl). Each scalar is of degree p at
+    the velocity nodes, with lines of its own that end as its conditions say. The state's velocity
+    is divergence-free against the pressures of degree p − 1 but not at its own nodes: carried by
+    it, a uniform scalar would drift, or the scalar would not be conserved, or it would grow (on the
+    manufactured flow's steady velocity the scalar's operator had an eigenvalue at +2.9). The
+    scalars ride instead on a reconstruction after Bastian & Rivière (2003): each component made
+    continuous across the faces it crosses, at the normal velocity the projection's divergence takes
+    there, and projected along the faces to degree p − 1, which leaves the divergence zero at every
+    node. Convection is ½[∇·(uc) + u·∇c] − ½c∇·u with an upwind flux, so a uniform scalar stays
+    uniform and the scalar is conserved but for what crosses the sides. Diffusion is the velocity's
+    SIPG Laplacian along the scalar's lines, a Dirichlet value entering by Nitsche's terms and a
+    Neumann derivative as the flux through the side, and RK3-CN takes it implicitly by fast
+    diagonalization. The buoyancy acts at the nodes, where the scalars are, exactly. Each scalar's
+    default step is the velocity's with its diffusivity and its own lines. `wall_gradient` gives the
+    normal derivative at the nodes along a side, the flux the Laplacian takes there, so the fluxes
+    through a closed box's walls add up to the rate of change of the scalar's total. Runs without
+    scalars, and MAC2's with them, repeat D3's bit for bit.
+  - **Verification.** [test/test_scalars.jl](test/test_scalars.jl) and
+    [test/test_buoyancy.jl](test/test_buoyancy.jl). At p = 3 from 4 × 4 elements to 8 × 8, the
+    scalar converges at order p + 1 against the manufactured scalars, with Dirichlet and Neumann
+    sides, an inflow and an outflow, and periodic sides (3.96–4.21), and against the coupled
+    manufactured solutions the velocity at 3.93, the scalar at 3.98 and the pressure at 3.53. With a
+    source varying in time the time schemes keep their orders on the scalar (Euler 1.05, AB2 2.00,
+    RK3 3.04, RK3-CN 2.02) and on the coupled flow. Under every kind of side the Laplacian is exact
+    on linear fields, the implicit solve inverts I − c∇² to rounding, the carrying velocity is
+    continuous across faces and divergence-free at every node, convection keeps a uniform scalar
+    uniform, carries a linear field exactly in a uniform flow and conserves the scalar, and runs
+    with x and y exchanged are each other's transposes. A passive scalar leaves the flow unchanged
+    bit for bit, the conduction state stays at rest to 3e-16, and a step allocates nothing.
+  - **Validation.** The four buoyancy examples, against MAC2's references and extrapolations. In the
+    [differentially heated cavity](examples/differentially_heated_cavity/) at Ra = 10³ to 10⁶,
+    degree 8 gives MAC2's extrapolations to 0.005% in ψ, u_max, Nu and Nu_max, Hortmann et al.'s
+    Nusselt numbers to four or five digits, and at 10⁶ on 16 × 16 elements Le Quéré's ψ to the
+    digits he gives. In [Rayleigh–Bénard convection](examples/rayleigh_benard/) the critical Ra is
+    within 0.001 of 1707.762 on 2 × 1 elements of degree 7 and 8, and in the box at Ra = 10⁴ to 10⁶,
+    8 × 8 elements of degree 8 give MAC2's extrapolated mean Nusselt numbers and velocity maxima to
+    0.01%. In [mixed convection](examples/mixed_convection/) the lid's Nusselt number on 8 × 8
+    elements of degree 8 is MAC2's extrapolation to 0.07%, and to 0.15% where that is least certain
+    (Re = 1000, Gr = 10⁶). In the [tall cavity](examples/tall_cavity/), 4 × 32 elements of degree 8
+    oscillate with Xin & Le Quéré's period to 0.015% (3.4120 against 3.4115), their means to 0.18%
+    and their amplitudes to 1.5%, where MAC2's amplitudes on 128 × 1024 cells are 14% to 16%
+    smaller.
+  - **Other features.** The DGSEM has no variable viscosity or density, and its elements are all
+    of one size, until later.
 
 ## DGSEM phase (before Phase 4)
 
-The DGSEM catches up with MAC2, one step at a time, each verified and validated as MAC2's steps
-were. Each step lifts a restriction that `supports_scalars` declares today (D2 lifted
-`supports_domain`'s, and D3 `supports_boundary_conditions`'). The phase is released as v0.6.0, and
-Phase 4 then as v0.7.0.
+In this phase the DGSEM caught up with MAC2 one step at a time, each step verified and validated
+as MAC2's were and lifting a restriction a `supports_` method declared: D2 `supports_domain`'s, D3
+`supports_boundary_conditions`', and D4 `supports_scalars`' and `supports_buoyancy`'. It still lacks
+a variable viscosity and density and elements of unequal sizes. The phase is released as v0.6.0,
+and Phase 4 then as v0.7.0.
 
-- **D4, scalars and buoyancy**: advection–diffusion with an upwind flux and interior-penalty
-  diffusion, implicit under RK3-CN. *Verify:* `manufactured_scalar` and `manufactured_buoyancy`.
-  *Validate:* the buoyancy examples MAC2 validates.
 - **Later:** variable viscosity and density; elements of unequal sizes.
 
 ## Phase 4: turbulence (RANS)
