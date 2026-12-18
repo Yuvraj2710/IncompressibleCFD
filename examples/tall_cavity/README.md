@@ -77,19 +77,63 @@ over t = 100–400, with a period of 3.68 over t = 300–500 (the first mode's i
 1e-15 it reaches only 1.5e-12. Once the symmetric oscillation is established it decays, at the rate
 0.0012 over t = 1000–1200: the periodic flow is stable to it.
 
+### The DGSEM
+
+`DGSEM(4, 32, p)`, 4 × 32 square elements of degree p = 6 and 8 (28 × 224 and 36 × 288 nodes),
+with RK3CN at its default step (0.00796 and 0.00509) from rest to t = 1200, probed after every step
+from its polynomials ([helpers.jl](helpers.jl)): u₁, θ₁ and ε₁₂ at the points, ψ₁ by integrating u
+up from the floor, ω₁ from the derivatives, ΔP₁₄ from the pressure of degree p − 1, Nu by the
+quadrature along the hot wall, and û and ω̂ by the mesh's.
+
+Both oscillate. After the start the oscillation decays, with a longer period (3.97 and 3.89 over
+t = 100–200), then grows with the reference's, at the rates 0.0035 and 0.0069 over t = 300–400,
+and levels off: over t = 1000–1200 its amplitude changes at the rates 2e-8 and 2e-7. Over that
+stretch:
+
+| | degree 6: mean | peak-to-valley | degree 8: mean | peak-to-valley | reference: mean | peak-to-valley | source |
+|---|---|---|---|---|---|---|---|
+| u₁ | 0.055269 | 0.050994 | 0.056255 | 0.054051 | 0.056356 | 0.054828 | Xin & Le Quéré |
+| θ₁ | 0.265282 | 0.039459 | 0.265468 | 0.042276 | 0.265480 | 0.042740 | Xin & Le Quéré |
+| Nu | 4.579760 | 0.006190 | 4.579402 | 0.006999 | 4.57946 | 0.007100 | Xin & Le Quéré |
+| ΔP₁₄ | −0.002121 | 0.019399 | −0.001851 | 0.020154 | 0.001850 | 0.020380 | Xin & Le Quéré |
+| ψ₁ | −0.073964 | 0.006606 | −0.073740 | 0.006921 | −0.07249 | 0.007864 | workshop |
+| ω₁ | −2.334680 | 0.942272 | −2.374449 | 1.055123 | −2.2845 | 1.2325 | workshop |
+| û | 0.239434 | 0.000025 | 0.239492 | 0.000033 | 0.2397 | 0.000041 | workshop |
+| ω̂ | 3.038713 | 0.003078 | 3.014798 | 0.003240 | 2.9998 | 0.003488 | workshop |
+
+Degree 8 is Xin & Le Quéré's solution to 0.18% in every mean and 1.5% in every amplitude, with a
+period of 3.4120 against their 3.4115: the means of θ₁ and Nu agree to 0.005% and 0.001%, and the
+ratios of u₁'s, Nu's and ΔP₁₄'s amplitudes to θ₁'s to 0.34%. Degree 6 oscillates with amplitudes
+5% to 13% smaller than theirs, where MAC2's on 128 × 1024 cells, with 21 times as many unknowns,
+are 14% to 16% smaller, and with a period 0.23% longer (3.4192; MAC2's is 0.19% longer). Against
+the workshop's averages over its contributions, degree 8's means of ψ₁, ω₁, û and ω̂ are within
+4%, and their amplitudes 7% to 18% smaller.
+
+ΔP₁₄'s mean has MAC2's sign, opposite to Xin & Le Quéré's, and at degree 8 their magnitude to
+0.06%: −0.001851 against 0.001850. That bears out the reading above, that the published tables
+give ΔP₁₄ the opposite sign.
+
+The flow keeps its centro-symmetry to rounding: ε₁₂ stays below 6e-14 over both runs. The
+velocity's divergence is at most 4.4e-14 at the nodes. Degree 6 takes about 10 minutes, and degree 8
+about half an hour.
+
 ## Running it
 
 ```bash
 julia --project=examples -e 'using Pkg; Pkg.instantiate()'               # once
 julia --project=examples examples/tall_cavity/christon.jl                # 64 × 512 cells to t = 2000 (about an hour)
 julia --project=examples examples/tall_cavity/christon.jl 128 1200 200   # 128 × 1024 cells to t = 1200 (one to two hours)
+julia --project=examples examples/tall_cavity/christon.jl dgsem          # the DGSEM, 4 × 32 elements of degree 6 to t = 1200 (about 10 minutes)
+julia --project=examples examples/tall_cavity/christon.jl dgsem 4 8      # of degree 8 (about half an hour)
 ```
 
 The arguments are the cells across, the final time and the window. Over the last `window` time
 units (500 by default) the script prints each quantity's mean, peak-to-valley amplitude and period
 against the references, the rate at which θ₁'s oscillation grows or decays, and the largest
 skewness ε₁₂ over the run and over the window, with the rate at which it grows or decays. It
-writes θ₁'s history and the final isotherms and streamlines to `results/tall_cavity_nNx.png`.
+writes θ₁'s history and the final isotherms and streamlines to `results/tall_cavity_nNx.png`. Given
+`dgsem` first, the arguments are the elements across, the degree, the final time and the window (4,
+6, 1200 and 200 by default), and it writes θ₁'s history to `results/tall_cavity_dgsem_kKx_pp.png`.
 
 ## CI check
 
@@ -99,4 +143,8 @@ writes θ₁'s history and the final isotherms and streamlines to `results/tall_
   for a history that does not oscillate, and the decay rate of a damped sine;
 - the first 20 time units on 16 × 128 cells (a few seconds): |u| + |v| within its velocity scale,
   the centro-symmetry kept to 1e-12, no net flow through any column, u₁ and θ₁ positive, ψ₁
-  negative and the Nusselt number above 1.
+  negative and the Nusselt number above 1;
+- the DGSEM's probe on fields it holds exactly (a polynomial velocity, temperature and pressure):
+  every quantity to 1e-12;
+- the same 20 time units on the DGSEM, 2 × 16 elements of degree 4 (a second or two): the same
+  checks, with no net flow through any face between elements.

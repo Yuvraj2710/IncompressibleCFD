@@ -46,6 +46,15 @@ end
 ω_at(st, x, y) = dot(dg_weights(st.mesh.x, x, 1), st.V, ICFD.line_weights(st.mesh.y, y)) -
                  dot(ICFD.line_weights(st.mesh.x, x), st.U, dg_weights(st.mesh.y, y, 1))
 
+# The derivative of a line's polynomials at its nodes, element by element: block diagonal.
+function derivative_matrix(l)
+    D = zeros(l.N, l.N)
+    for e in 1:l.K
+        D[ICFD.element(e, l.n), ICFD.element(e, l.n)] .= l.Dj
+    end
+    return D
+end
+
 # ψ on the grid of points xs × ys.
 ψ_grid(st, xs, ys) = reduce(hcat, (ICFD.line_weights(st.mesh.x, x) for x in xs))' * st.U *
                      reduce(hcat, (dg_weights(st.mesh.y, y, -1) for y in ys))

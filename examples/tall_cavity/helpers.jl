@@ -3,6 +3,7 @@
 # Pr = 0.71, in their free-fall units. It starts at rest at θ = 0 and settles, after a long
 # transient, into a periodic oscillation.
 include(joinpath(@__DIR__, "..", "common.jl"))
+include(joinpath(@__DIR__, "..", "dgsem.jl"))
 
 const RA, PR, H = 3.4e5, 0.71, 8.0
 
@@ -36,7 +37,7 @@ end
 # ΔP₁₄ = P₁ − P₄; the hot wall's Nusselt number (1/H) ∫ |∂θ/∂x| dy; and the global metrics
 # û = √(∫ u·u dA / 2A) and ω̂ = √(∫ ω² dA / 2A), here by the midpoint rule on the faces and the
 # trapezoidal rule on the vertices.
-function probe(st)
+function probe(st::Fields)
     g = st.grid
     dx, dy, U, V, θ, P = g.dx, g.dy, st.U, st.V, st.C.T, st.P
     at(f, kind, (x, y)) = bilinear(f, dx, dy, x, y; origin(kind, dx, dy)...)
@@ -63,9 +64,33 @@ function probe(st)
             û = sqrt(uu * dx * dy / (2A)), ω̂ = sqrt(ww * dx * dy / (2A)))
 end
 
-# The run from rest to tend on Nx × 8Nx cells, probed after every step: the times and, for each
-# quantity, its history.
-function history(Nx; tend = 2000.0)
+# The same on the DGSEM, from its polynomials (../dgsem.jl): the values at the points, ψ₁ and ω₁
+# exactly, the pressure of degree p − 1 at points 1 and 4, Nu by the quadrature along the wall,
+# and û and ω̂ by the mesh's, ω at the nodes from each element's polynomials. The weights depend only
+# on the mesh, so they are computed once for it.
+const DG_PROBES = IdDict{Any, Any}()
+probe(st::ICFD.DGState) = get!(() -> dg_probe(st.mesh), DG_PROBES, st.mesh)(st)
+function dg_probe(m)
+    (x1, y1), (x2, y2), (x4, y4) = POINTS[1], POINTS[2], POINTS[4]
+    a1, b1, a2, b2 = ICFD.line_weights(m.x, x1), ICFD.line_weights(m.y, y1), ICFD.line_weights(m.x, x2), ICFD.line_weights(m.y, y2)
+    ∫b1, ∂a1, ∂b1 = dg_weights(m.y, y1, -1), dg_weights(m.x, x1, 1), dg_weights(m.y, y1, 1)
+    p1, q1, p4, q4 = pressure_weights(m.x, x1), pressure_weights(m.y, y1), pressure_weights(m.x, x4), pressure_weights(m.y, y4)
+    Dx, Dy, W, A = derivative_matrix(m.x), derivative_matrix(m.y), m.x.ω * m.y.ω', m.x.L * m.y.L
+    return function (st)
+        U, V, θ, P = st.U, st.V, st.C.T, st.P
+        θ1 = dot(a1, θ, b1)
+        uu = sum(W .* (U .^ 2 .+ V .^ 2))
+        ww = sum(W .* (Dx * V .- U * Dy') .^ 2)
+        return (u1 = dot(a1, U, b1), v1 = dot(a1, V, b1), θ1, ψ1 = dot(a1, U, ∫b1), ω1 = dot(∂a1, V, b1) - dot(a1, U, ∂b1),
+                ε12 = θ1 + dot(a2, θ, b2), ΔP14 = dot(p1, P, q1) - dot(p4, P, q4),
+                nu = side_integral(m.y, abs.(wall_gradient(st, :T, :west))) / m.y.L, û = sqrt(uu / (2A)), ω̂ = sqrt(ww / (2A)))
+    end
+end
+
+# The run from rest to tend on Nx × 8Nx cells, or with the discretization d, probed after every
+# step: the times and, for each quantity, its history.
+history(Nx::Integer; tend = 2000.0) = history(MAC2(Nx, 8Nx); tend)
+function history(d; tend = 2000.0)
     ts = Float64[]
     rec = Dict{Symbol, Vector{Float64}}()
     record(st, t, _) = begin
@@ -74,7 +99,7 @@ function history(Nx; tend = 2000.0)
             push!(get!(rec, k, Float64[]), v)
         end
     end
-    s = simulate(tall_cavity(), MAC2(Nx, 8Nx), RK3CN(); tend, callback = record)
+    s = simulate(tall_cavity(), d, RK3CN(); tend, callback = record)
     return (; t = ts, rec..., final = s)
 end
 
