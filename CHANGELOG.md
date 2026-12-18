@@ -13,6 +13,16 @@ the release notes.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-18
+
+The discontinuous Galerkin spectral element method (the roadmap's DGSEM phase, D1 to D4):
+`DGSEM(Kx, Ky, p)` solves the flows on a rectangle of Kx × Ky elements with a velocity of degree
+p, under every time scheme, with every boundary condition MAC2 imposes, transported scalars and
+buoyancy. Against manufactured solutions the velocity's and the scalars' errors fall at order
+p + 1 with the elements' size, and the velocity's exponentially with p. It is validated on the
+benchmarks MAC2 is: the lid-driven cavity, the backward-facing step and the four buoyancy
+examples. It does not yet take a variable viscosity or density, or elements of unequal sizes.
+
 ### Added
 
 - The DGSEM's operators (DGSEM phase, D1): `DGSEM(K, p)` solves the cavity's flows on K × K square
@@ -355,7 +365,8 @@ later.
   Botella & Peyret (1998) at Re = 1000, with its reference data and a CI check; numerical studies
   in `studies/`.
 
-[Unreleased]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.2.0...v0.3.0
