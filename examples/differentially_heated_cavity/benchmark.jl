@@ -57,5 +57,35 @@ function figure(Ra, s, sols)
     savefig(plot(pθ, pψ, pn, layout = (1, 3), size = (1200, 400)), joinpath(OUT, "dhc_ra$(label(Ra)).png"))
 end
 
+# The DGSEM on K × K elements of degree p = 4, 6 and 8, K growing with Ra as the grids do, scored
+# from its polynomials: the same quantities against every reference at this Ra, and the heat the
+# hot wall gives less the heat the cold wall takes.
+dg_elements(Ra) = Ra <= 1e4 ? 4 : Ra <= 1e5 ? 8 : Ra <= 1e6 ? 16 : 32
+
+function dgsem_study(Ra; ps = (4, 6, 8))
+    K = dg_elements(Ra)
+    sols = map(ps) do p
+        t0 = time()
+        s = solve(Ra, DGSEM(K, p))
+        @printf("Ra = %s, DGSEM(%d, %d): %d steps to t = %.0f, residual %.1e, max divergence %.1e (%.0f s)\n",
+                label(Ra), K, p, s.iters, s.t, s.residual, s.divmax, time() - t0)
+        s
+    end
+    res = [analyse(s, Ra) for s in sols]
+    refs = [(name, ref[Ra]) for (name, ref) in REFERENCES if haskey(ref, Ra)]
+    println("\nRa = $(label(Ra)), DGSEM on $K × $K elements, in κ/L units")
+    println(rpad("", 10), join(lpad("p = $p", 10) for p in ps), join(lpad(first(split(name, " (")), 17) for (name, _) in refs))
+    for (k, name, d) in QUANTITIES
+        println(rpad(name, 10), join(fmt(getfield(r, k), d) for r in res), join(fmt(getfield(ref, k), d, 17) for (_, ref) in refs))
+    end
+    println("The hot wall's heat less the cold wall's: ", join((@sprintf("%.1e", r.spread) for r in res), ", "), "\n")
+    return res
+end
+
 mkpath(OUT)
-foreach(study, isempty(ARGS) ? [1e3, 1e4, 1e5, 1e6] : parse.(Float64, ARGS))
+# julia benchmark.jl [Ra...] for MAC2, julia benchmark.jl dgsem [Ra...] for the DGSEM
+if !isempty(ARGS) && ARGS[1] == "dgsem"
+    foreach(dgsem_study, length(ARGS) > 1 ? parse.(Float64, ARGS[2:end]) : [1e3, 1e4, 1e5, 1e6])
+else
+    foreach(study, isempty(ARGS) ? [1e3, 1e4, 1e5, 1e6] : parse.(Float64, ARGS))
+end
