@@ -372,15 +372,6 @@ end
     end
 end
 
-@testset "time schemes keep their order on scalars" begin
-    ms = ManufacturedSolution(transient = true)
-    pb = WithScalars(ms, (; c = manufactured_scalar(ms; transient = true, sides = scalar_sides(:dirichlet, :neumann, :dirichlet, :neumann))))
-    for (ts, p) in ((Euler(), 1), (AB2(), 2), (RK3(), 3), (RK3CN(), 2))
-        r = mms_temporal_order(MAC2(8), ts; pb)
-        @test abs(r.order_c.c[end] - p) < 0.15                # 1.05, 2.00, 3.05 and 2.04 observed
-    end
-end
-
 # --- The DGSEM --------------------------------------------------------------------------------
 # Its scalars' operators (src/dgsem/scalars.jl) on random fields under each kind of side, on the
 # meshes of test_boundary_conditions.jl (DG_MESHES: 3 x 2 elements of degree 3 on the unit square,
@@ -652,14 +643,5 @@ end
         sc = manufactured_scalar(pb; diffusivity = 0.02, sides = kinds)
         r = mms_convergence(K -> DGSEM(elements(K)..., 3), (2, 4, 8); pb = WithScalars(pb, (; c = sc)), tol = 1e-12)
         @test r.order_c.c[end] > 3.6                       # 4.21, 3.96, 4.04 and 4.07 observed
-    end
-end
-
-@testset "time schemes keep their order on the DGSEM's scalars" begin
-    ms = ManufacturedSolution(transient = true)
-    pb = WithScalars(ms, (; c = manufactured_scalar(ms; transient = true, sides = scalar_sides(:dirichlet, :neumann, :dirichlet, :neumann))))
-    for (ts, q) in ((Euler(), 1), (AB2(), 2), (RK3(), 3), (RK3CN(), 2))
-        r = mms_temporal_order(DGSEM(ts isa RK3CN ? 8 : 4, 3), ts; pb)
-        @test abs(r.order_c.c[end] - q) < 0.15             # 1.05, 2.00, 3.04 and 2.02 observed
     end
 end

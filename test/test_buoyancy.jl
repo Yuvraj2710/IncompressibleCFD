@@ -159,6 +159,7 @@ end
     @test r.order_u[end] > 1.9 && r.order_p[end] > 1.9 && r.order_c.c[end] > 1.9   # 1.96, 2.08 and 2.03 observed
 end
 
+# Each scheme's order in the velocity and the scalar, the scalars' only check of the time schemes.
 # RK3CN's velocity needs 32 cells to show its order: 2.64 on 8 cells, 2.45 on 16, 2.06 on 32.
 @testset "time schemes keep their order with buoyancy" begin
     ms = ManufacturedSolution(transient = true)
@@ -272,6 +273,7 @@ end
     end
 end
 
+# The same on the DGSEM.
 @testset "time schemes keep their order with buoyancy on the DGSEM" begin
     ms = ManufacturedSolution(transient = true)
     pb = manufactured_buoyancy(ms; transient = true, sides = scalar_sides(:dirichlet, :neumann, :dirichlet, :neumann))
