@@ -79,25 +79,27 @@ end
     @test c.ψ ≈ -0.16 atol = 1e-12
 end
 
-# The step on the DGSEM, 30 × 4 elements of degree 4 (0.5 × 0.25) in a channel 15 long, which
-# changes the points from L = 30's by less than 1e-4 (the outflow's position): steady without
-# diverging, divergence-free, the mass through every face the inflow's to rounding, and the points
-# where these elements put them (degree 3 adds an eddy on the upper wall). About a minute.
-@testset "Re = 800, DGSEM(30, 4, 4): steady and stable" begin
-    s = simulate(BackwardFacingStep(L = 15.0), DGSEM(30, 4, 4), RK3CN(); tol = 1e-6)
-    @test s.residual <= 1e-6
-    @test s.divmax < 1e-12
-    @test maximum(abs, face_fluxes(s.state) .- 0.5) < 1e-13
-    r = analyse(s)
-    @test 6.0 < r.x1 < 6.6                                  # observed 6.32; Gartling 6.10
-    @test 5.0 < r.x2 < 6.2                                  # observed 5.63; Gartling 4.85
-    @test 10.0 < r.x3 < 11.0                                # observed 10.56; Gartling 10.48
-    @test -0.036 < r.lower.ψ < -0.032                       # observed −0.03426; Gartling −0.0342
-    @test 0.50 < r.upper.ψ < 0.51                           # observed 0.50594; Gartling 0.5064
-end
-
-# At N = 32, the points are closer. The test takes about 100 s, so it runs only when THOROUGH is set.
+# The long runs, about a minute each, only when THOROUGH is set, as CI does on pushes to master,
+# weekly and on demand.
 if get(ENV, "THOROUGH", "") == "1"
+    # The step on the DGSEM, 30 × 4 elements of degree 4 (0.5 × 0.25) in a channel 15 long, which
+    # changes the points from L = 30's by less than 1e-4 (the outflow's position): steady without
+    # diverging, divergence-free, the mass through every face the inflow's to rounding, and the
+    # points where these elements put them (degree 3 adds an eddy on the upper wall).
+    @testset "Re = 800, DGSEM(30, 4, 4): steady and stable" begin
+        s = simulate(BackwardFacingStep(L = 15.0), DGSEM(30, 4, 4), RK3CN(); tol = 1e-6)
+        @test s.residual <= 1e-6
+        @test s.divmax < 1e-12
+        @test maximum(abs, face_fluxes(s.state) .- 0.5) < 1e-13
+        r = analyse(s)
+        @test 6.0 < r.x1 < 6.6                              # observed 6.32; Gartling 6.10
+        @test 5.0 < r.x2 < 6.2                              # observed 5.63; Gartling 4.85
+        @test 10.0 < r.x3 < 11.0                            # observed 10.56; Gartling 10.48
+        @test -0.036 < r.lower.ψ < -0.032                   # observed −0.03426; Gartling −0.0342
+        @test 0.50 < r.upper.ψ < 0.51                       # observed 0.50594; Gartling 0.5064
+    end
+
+    # At N = 32, the points are closer.
     @testset "Re = 800, N = 32: closer to Gartling" begin
         s = simulate(BackwardFacingStep(), MAC2(960, 32), RK3CN(); tol = 1e-6)
         @test s.residual <= 1e-6

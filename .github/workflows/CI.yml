@@ -1,19 +1,32 @@
 name: CI
 
+# Pull requests run the test suite. Pushes to master, a weekly run and manual runs add the long
+# validations (THOROUGH=1), so Release.yml tags only a commit that passed them.
 on:
   push:
     branches: [master]
   pull_request:
+  schedule:
+    - cron: '17 4 * * 1'                # Mondays at 04:17 UTC
   workflow_dispatch:
+    inputs:
+      thorough:
+        description: Add the long validations (THOROUGH=1)
+        type: boolean
+        default: true
 
+# A newer run cancels an older one of the same event on the same ref, but a weekly or manual run on
+# master cancels no push's run, which Release.yml waits for.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
   test:
     name: Julia ${{ matrix.julia-version }} on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    env:
+      THOROUGH: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || inputs.thorough) && '1' || '' }}
     strategy:
       fail-fast: false
       matrix:

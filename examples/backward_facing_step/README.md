@@ -147,6 +147,11 @@ about 22 minutes, as each step gets smaller as (p + 1)⁻² and costs more with 
   every section equals the inflow's to rounding, the three eddy points and both ψ values within
   their observed bounds;
 - the DGSEM's scoring helpers give known answers (derivatives and integrals exact for polynomials
-  of degree p, the zero of a linear wall flow, the centre of a known bowl of ψ);
+  of degree p, the zero of a linear wall flow, the centre of a known bowl of ψ).
+
+With `THOROUGH=1` set, as CI does on pushes to master, weekly and on demand, it also runs:
+
 - Re = 800 on the DGSEM, 30 × 4 elements of degree 4 in a channel 15 long (about a minute), whose
-  points are those of 60 × 4 elements at L = 30 to the four decimals shown: the same checks.
+  points are those of 60 × 4 elements at L = 30 to the four decimals shown: the same checks;
+- Re = 800 at N = 32 (960 × 32 cells, about a minute): converged, the three eddy points within
+  0.25, 0.45 and 0.25 of Gartling's and the two ψ values within 0.002 and 0.01.
