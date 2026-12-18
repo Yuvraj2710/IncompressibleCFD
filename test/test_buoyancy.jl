@@ -24,11 +24,12 @@ ICFD.supports_scalars(::PassiveOnly, pb) = true
     @test !ICFD.has_buoyancy(pb) && !ICFD.has_buoyancy(passive) && ICFD.has_buoyancy(active)
     @test @inferred(ICFD.has_buoyancy(active))
 
-    # MAC2 applies it; the others refuse the scalars first, and a discretization that transports
-    # scalars without applying buoyancy says which method it lacks.
+    # MAC2 applies it; MAC4 refuses the scalars first, and a discretization that transports scalars
+    # without applying buoyancy, as the DGSEM does, says which method it lacks.
     @test ICFD.supports_buoyancy(MAC2(8), active) && !ICFD.supports_buoyancy(MAC4(8), active)
+    @test !ICFD.supports_buoyancy(DGSEM(2, 3), active)
     @test_throws "does not transport scalars" simulate(active, MAC4(8), RK3CN(); tend = 0.01)
-    @test_throws "does not transport scalars" simulate(active, DGSEM(2, 3), RK3CN(); tend = 0.01)
+    @test_throws "does not let scalars push the flow" simulate(active, DGSEM(2, 3), RK3CN(); tend = 0.01)
     @test ICFD.check_scalars(PassiveOnly(), passive) === nothing
     @test_throws "supports_buoyancy" ICFD.check_scalars(PassiveOnly(), active)
     @test_throws "add_buoyancy!" ICFD.add_buoyancy!((), PassiveOnly(), nothing, nothing, active, 0.0)

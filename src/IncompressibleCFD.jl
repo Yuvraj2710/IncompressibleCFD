@@ -31,6 +31,7 @@ include("dgsem/basis.jl")        # DGSEM: nodal discontinuous Galerkin spectral 
 include("dgsem/line.jl")
 include("dgsem/dgsem.jl")
 include("dgsem/operators.jl")
+include("dgsem/scalars.jl")
 
 include("driver.jl")             # simulate, solve_cavity
 include("verification.jl")       # manufactured-solution checks for any discretization

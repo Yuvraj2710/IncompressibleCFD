@@ -24,6 +24,16 @@ function lgl_nodes_weights(p::Int)
     return x, w
 end
 
+# The Legendre polynomial P_k at x, by the recurrence.
+function legendre(k::Int, x)
+    k == 0 && return one(x)
+    p0, p1 = one(x), x
+    for j in 2:k
+        p0, p1 = p1, ((2j - 1) * x * p1 - (j - 1) * p0) / j
+    end
+    return p1
+end
+
 # The p Gauss–Legendre nodes (ascending) and weights for p >= 1, the eigenvalues of the Jacobi
 # matrix of the Legendre polynomials and the squared first components of its eigenvectors (Golub &
 # Welsch 1969); exact for polynomials of degree 2p - 1.

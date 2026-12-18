@@ -5,10 +5,6 @@
 # so that the value on the side is g; c + h q beyond a Neumann one, so that the outward derivative
 # is q; and the cell a period away across a periodic one.
 
-scalar_end(::Dirichlet) = :dirichlet
-scalar_end(::Neumann) = :neumann
-scalar_end(::Periodic) = :periodic
-
 # The scalar's Laplacian on the cell centres, a cell line of the solver layer along each direction
 # ending as its sides' conditions say, for its implicit diffusion.
 scalar_fastdiag(g::Grid, bcs) =
@@ -202,10 +198,8 @@ end
 
 function scalar_error(d::AbstractMAC, st::Fields, pb::Problem, t)
     check_state_domain(st, pb)
+    check_exact_scalars(pb)
     sc = scalars(pb)
-    for (name, s) in pairs(sc)
-        s.exact === nothing && error("scalar $name of $(nameof(typeof(pb))) has no exact solution")
-    end
     g = st.grid
     return map(st.C, sc) do C, s
         e = 0.0

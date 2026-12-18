@@ -2,7 +2,7 @@
 # problem's domain [0, Lx] x [0, Ly] (domain(pb)), the elements Lx/Kx by Ly/Ky, the velocity of
 # degree p at LGL nodes and the pressure of degree p - 1 at Gauss nodes (line.jl): types, mesh,
 # state, and the problem-data side of the Discretization interface (interface.jl). The 1D operators
-# are in line.jl, the 2D ones in operators.jl.
+# are in line.jl, the 2D ones in operators.jl, and the transported scalars' in scalars.jl.
 struct DGSEM <: Discretization
     Kx::Int                     # elements along x
     Ky::Int                     # and along y
@@ -24,6 +24,9 @@ supports_domain(::DGSEM, Lx, Ly) = true
 # operators' fluxes and Nitsche's terms (operators.jl).
 supports_boundary_conditions(::DGSEM, pb) = true
 
+# Transported scalars live at the velocity nodes, and push the flow there (scalars.jl).
+supports_scalars(::DGSEM, pb) = true
+
 # The mesh of a run: Kx elements across [0, Lx] and Ky across [0, Ly], whose lines (line.jl) end as
 # the boundary conditions say: u is the velocity normal to the west and east sides and tangential to
 # the south and north ones, v the other way round. The lines with the same elements and ends are
@@ -40,16 +43,46 @@ end
 function mesh(d::DGSEM, pb)
     (Lx, Ly), bcs = domain(pb), boundary_conditions(pb)
     lines = DGLine[]
-    function line(K, L, ends)
-        i = findfirst(l -> (l.K, l.L, l.ends) == (K, L, ends), lines)
-        i === nothing || return lines[i]
-        push!(lines, DGLine(K, L, d.ξ, d.w, d.D, ends))
-        return lines[end]
-    end
+    line(K, L, ends) = find_line!(lines, d, K, L, ends)
     normal(lo, hi) = (normal_end(grid_end(lo)), normal_end(grid_end(hi)))      # as MAC2 (mac/boundary.jl)
     tangential(lo, hi) = (tangential_end(lo), tangential_end(hi))
     return DGMesh(line(d.Kx, Lx, normal(bcs.west, bcs.east)), line(d.Ky, Ly, normal(bcs.south, bcs.north)),
                   line(d.Kx, Lx, tangential(bcs.west, bcs.east)), line(d.Ky, Ly, tangential(bcs.south, bcs.north)))
+end
+
+# The line of K elements across [0, L] ending as ends: one of lines if one is, else a new one, added
+# to them.
+function find_line!(lines, d::DGSEM, K, L, ends)
+    i = findfirst(l -> (l.K, l.L, l.ends) == (K, L, ends), lines)
+    i === nothing || return lines[i]
+    push!(lines, DGLine(K, L, d.ξ, d.w, d.D, ends))
+    return lines[end]
+end
+
+# A transported scalar's lines and data on the sides (scalars.jl). It has one value per velocity
+# node, laid out as a velocity component, and its lines end as its conditions say (scalar_end:
+# :dirichlet, :neumann or :periodic), so its Laplacian is Lv along x plus along y, as a velocity
+# component's. The data along each side, at the nodes there, are those of the time the last scalar
+# operator took them (scalar_side_data!, scalars.jl): the values on a Dirichlet side, the outward
+# derivatives on a Neumann one, nothing on a periodic one.
+struct DGScalar
+    x::DGLine                   # along x, ending as the scalar's conditions on the west and east sides
+    y::DGLine                   # along y, ending as those on the south and north sides
+    south::Vector{Float64}      # data at the nodes x.x along the south side
+    east::Vector{Float64}       # and y.x along the east side
+    north::Vector{Float64}
+    west::Vector{Float64}
+end
+
+# Each scalar's DGScalar, its lines the mesh m's where they end alike, as the scalars' own do.
+function scalar_lines(d::DGSEM, pb, m::DGMesh)
+    (Lx, Ly), lines = domain(pb), DGLine[m.x, m.y, m.xt, m.yt]
+    return map(scalars(pb)) do s
+        b = s.bcs
+        x = find_line!(lines, d, d.Kx, Lx, (scalar_end(b.west), scalar_end(b.east)))
+        y = find_line!(lines, d, d.Ky, Ly, (scalar_end(b.south), scalar_end(b.north)))
+        DGScalar(x, y, zeros(x.N), zeros(y.N), zeros(x.N), zeros(y.N))
+    end
 end
 
 # A velocity component holds one value per node: A[I, J] at the node (x.x[I], y.x[J]) of the mesh's
@@ -59,32 +92,44 @@ end
 # nodes (x.xp[I], y.xp[J]), p x p to an element. The mass matrices are diagonal, x.ω_I y.ω_J and
 # x.ωp_I y.ωp_J. The state carries its mesh, for the methods that take no problem, and a buffer for
 # the products that take the pressure to the velocity nodes and back: add_pressure_gradient!
-# receives the state but no workspace.
-struct DGState
+# receives the state but no workspace. The transported scalars are laid out as a velocity
+# component, each with its DGScalar: its lines and its data on the sides.
+struct DGState{C<:NamedTuple, S<:NamedTuple}
     U::Matrix{Float64}
     V::Matrix{Float64}
     P::Matrix{Float64}
     T::Matrix{Float64}          # x.Np x y.N
     mesh::DGMesh
+    C::C                        # the scalars, named as scalars(pb)
+    cs::S                       # and their lines and side data, named alike
 end
-DGState(m::DGMesh) = DGState(field(m), field(m), pressure_field(m), zeros(m.x.Np, m.y.N), m)
+DGState(m::DGMesh, cs::NamedTuple = (;)) =
+    DGState(field(m), field(m), pressure_field(m), zeros(m.x.Np, m.y.N), m, map(_ -> field(m), cs), cs)
 velocity(s::DGState) = (s.U, s.V)
 pressure(s::DGState) = s.P
+scalar_fields(s::DGState) = s.C
 
 # Solvers and buffers of a run. The projection's operator Dv G along x plus along y and the
 # Laplacian of each velocity component, Lv along x plus along y with the component's ends, are
 # inverted by fast diagonalization (solvers.jl): each is symmetric in the weights of its line, so
-# DenseLine(A, ω) diagonalizes it with real eigenvalues.
-struct DGWorkspace{F, S}
+# DenseLine(A, ω) diagonalizes it with real eigenvalues. So is each scalar's Laplacian.
+struct DGWorkspace{F, S, SC, SF}
     mesh::DGMesh                # the run's mesh, for the methods that take no state
     Φ::Matrix{Float64}          # pressure increment, written by project!
     div::Matrix{Float64}        # divergence of u*, written by project!, read by update_pressure!
     b::Matrix{Float64}          # right-hand side of the pressure solve
-    R::Matrix{Float64}          # of the viscous solves
+    R::Matrix{Float64}          # of the viscous solves, and the scalars' implicit diffusion
     p::F                        # the projection's solver
     vu::F                       # the viscous solvers, (I - c Lv ⊕ Lv)⁻¹ for any c, of u
     vv::F                       # and of v (the same one when their lines are)
     sides::S                    # each side's boundary data (side_data!, operators.jl)
+    scalars::SC                 # the problem's scalars
+    sd::SF                      # each scalar's diffusion solver, (I - c Lv ⊕ Lv)⁻¹ along its lines
+    ur::Matrix{Float64}         # the velocity that carries the scalars (convecting_velocity!,
+    vr::Matrix{Float64}         # scalars.jl), with them, else empty
+    tu::Matrix{Float64}         # x.N x y.Np, and
+    tv::Matrix{Float64}         # x.Np x y.N: buffers of its projections
+    legendre::NTuple{2, Vector{Float64}}    # L_{p-1} and L_p at the LGL nodes
 end
 
 # A side's velocity data at the nodes along it (x on the south and north sides, y on the west and
@@ -109,9 +154,11 @@ pressure_field(m::DGMesh) = zeros(m.x.Np, m.y.Np)
 nodexy(m::DGMesh, I, J) = (m.x.x[I], m.y.x[J])
 pressure_nodexy(m::DGMesh, I, J) = (m.x.xp[I], m.y.xp[J])
 
-# One line solver per line and kind, so the cavity's u and v share their solver as their lines do.
+# One line solver per line and kind, so the cavity's u and v share their solver as their lines do,
+# and a scalar shares theirs where its lines are theirs.
 function workspace(d::DGSEM, pb, ts)
     check_boundary_conditions(d, pb)
+    check_scalars(d, pb)
     m = mesh(d, pb)
     x, y, xt, yt = m.x, m.y, m.xt, m.yt
     memo(f) = (c = IdDict{DGLine, DenseLine}(); l -> get!(() -> f(l), c, l))
@@ -122,17 +169,28 @@ function workspace(d::DGSEM, pb, ts)
     bcs = boundary_conditions(pb)
     sides = (south = DGSide(x, bcs.south), east = DGSide(y, bcs.east), north = DGSide(x, bcs.north),
              west = DGSide(y, bcs.west))
+    sd = map(c -> FastDiag(viscous(c.x), viscous(c.y)), scalar_lines(d, pb, m))
+    sized(a, b) = has_scalars(pb) ? zeros(a, b) : zeros(0, 0)
     ws = DGWorkspace(m, pressure_field(m), pressure_field(m), pressure_field(m), field(m),
-                     FastDiag(projection(x), projection(y)), vu, vv, sides)
+                     FastDiag(projection(x), projection(y)), vu, vv, sides, scalars(pb), sd,
+                     sized(x.N, y.N), sized(x.N, y.N), sized(x.N, y.Np), sized(x.Np, y.N),
+                     (legendre.(d.p - 1, d.ξ), legendre.(d.p, d.ξ)))
     side_data!(ws, pb, 0.0)
     return ws
 end
 
 function initial_state(d::DGSEM, pb)
-    st = DGState(mesh(d, pb))
+    m = mesh(d, pb)
+    st = DGState(m, scalar_lines(d, pb, m))
     if has_initial_velocity(pb)
         for I in CartesianIndices(st.U)
-            st.U[I], st.V[I] = initial_velocity(pb, nodexy(st.mesh, Tuple(I)...)...)
+            st.U[I], st.V[I] = initial_velocity(pb, nodexy(m, Tuple(I)...)...)
+        end
+    end
+    for (C, s) in zip(st.C, scalars(pb))
+        s.initial === nothing && continue
+        for I in CartesianIndices(C)
+            C[I] = s.initial(nodexy(m, Tuple(I)...)...)
         end
     end
     return st
@@ -156,12 +214,20 @@ end
 # and keep a margin of at least 1.4. Where viscosity limits the explicit schemes' steps (Re = 100),
 # they stay stable to 0.7 of the step above at p = 3 and to 1.0 at p = 5 and 7, where convection
 # limits them (Re = 1000), to 1.4 at least; RK3CN stays stable to 2.5 times its step at Re = 100
-# and 2.0 at Re = 1000.
+# and 2.0 at Re = 1000. Each scalar's step is the velocity's with its diffusivity κ for ν and the
+# radii of its own lines (its upwind convection's limit is the velocity's), and the smallest step
+# is taken: so with Euler and AB2 a small κ binds as a large one does, and κ = 0 leaves no stable
+# step, as on MAC2 with central convection.
 function stable_dt(d::DGSEM, pb, ts)
     m = mesh(d, pb)
     U, nu = velocity_scale(pb), viscosity(pb)
     λc, λv = U * (m.x.ρc + m.y.ρc), nu * max(m.x.ρv + m.yt.ρv, m.xt.ρv + m.y.ρv)
-    return dg_safety(ts) * dg_dt(ts, λc, λv, nu / U^2)
+    dt = dg_dt(ts, λc, λv, nu / U^2)
+    for (s, c) in zip(scalars(pb), scalar_lines(d, pb, m))
+        κ = s.diffusivity
+        dt = min(dt, dg_dt(ts, λc, κ * (c.x.ρv + c.y.ρv), κ / U^2))
+    end
+    return dg_safety(ts) * dt
 end
 dg_dt(::Euler, λc, λv, νU) = min(1 / λc, 2 / λv, 2νU)
 dg_dt(::AB2, λc, λv, νU) = min(1 / λc, 1 / λv, νU)

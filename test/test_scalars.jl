@@ -1,7 +1,8 @@
-# Transported scalars (src/scalars.jl, src/mac/scalar_transport.jl): their declaration and checks,
-# MAC2's scalar operators one by one (ghost cells, convection, the Laplacian, the implicit diffusion
-# solve), the time loop with scalars, and MAC2's convergence to manufactured scalars through each
-# kind of side, in space and in time.
+# Transported scalars (src/scalars.jl, src/mac/scalar_transport.jl, src/dgsem/scalars.jl): their
+# declaration and checks, MAC2's scalar operators one by one (ghost cells, convection, the
+# Laplacian, the implicit diffusion solve), the time loop with scalars, and MAC2's convergence to
+# manufactured scalars through each kind of side, in space and in time; then the DGSEM's operators
+# and its time loop with scalars. Uses the helpers of test_boundary_conditions.jl.
 using Random
 
 scalar_sides(south, east, north, west) = (; south, east, north, west)
@@ -70,9 +71,9 @@ const ALL_KINDS = vec([scalar_sides(s, e, n, w) for (w, e) in PAIRS, (s, n) in P
     @test_throws "Dirichlet, Neumann or Periodic" run((; T = Scalar(diffusivity = 0.1, bcs = scalar_sides(Neumann(), NoSlip(), Neumann(), Neumann()))))
     @test_throws "periodic on the sides where the flow is" run((; T = Scalar(diffusivity = 0.1, bcs = scalar_sides(Neumann(), Periodic(), Neumann(), Periodic()))))
     @test_throws "periodic on the sides where the flow is" run((; T = insulated(0.1)); p = TaylorGreenVortex(periodic = true))
-    # Only MAC2 transports them; MAC4 and the DGSEM say so before anything runs.
+    # MAC2 and the DGSEM transport them; MAC4 says so before anything runs.
     @test_throws "does not transport scalars" run((; T = insulated(0.1)); d = MAC4(8))
-    @test_throws "does not transport scalars" run((; T = insulated(0.1)); d = DGSEM(2, 2))
+    @test IncompressibleCFD.supports_scalars(DGSEM(2, 2), WithScalars(pb, (; T = insulated(0.1))))
     @test MAC2(8; scheme = VanLeer()).scalar_scheme === VanLeer() && MAC2(8; scalar_scheme = Koren()).scheme === Central()
 
     ms = ManufacturedSolution()
@@ -377,5 +378,263 @@ end
     for (ts, p) in ((Euler(), 1), (AB2(), 2), (RK3(), 3), (RK3CN(), 2))
         r = mms_temporal_order(MAC2(8), ts; pb)
         @test abs(r.order_c.c[end] - p) < 0.15                # 1.05, 2.00, 3.05 and 2.04 observed
+    end
+end
+
+# --- The DGSEM --------------------------------------------------------------------------------
+# Its scalars' operators (src/dgsem/scalars.jl) on random fields under each kind of side, on the
+# meshes of test_boundary_conditions.jl (DG_MESHES: 3 x 2 elements of degree 3 on the unit square,
+# 4 x 3 of degree 2 on 2 x 0.7), then the time loop.
+const ICFD = IncompressibleCFD
+
+# A problem with the flow's conditions flow on Lx x Ly carrying the scalar c, whose conditions are
+# bcs, the DGSEM's state with a velocity random from rng, and its workspace.
+function dg_scalar_setup(flow, bcs, Kx, Ky, p, Lx, Ly, rng; κ = 0.1)
+    pb = WithScalars(WithBCs(LidDrivenCavity(Lx = Lx, Ly = Ly), flow), (; c = Scalar(; diffusivity = κ, bcs)))
+    d = DGSEM(Kx, Ky, p)
+    st, ws = ICFD.initial_state(d, pb), ICFD.workspace(d, pb, RK3CN())
+    st.U .= randn(rng, size(st.U))
+    st.V .= randn(rng, size(st.V))
+    return pb, d, st, ws
+end
+# No-slip walls where the scalar's sides (conditions or kinds) are not periodic.
+walled(bcs) = map(bc -> bc isa Periodic || bc === :periodic ? Periodic() : NoSlip(), bcs)
+# f(x, y) at the velocity nodes, and the integral of a field given there by the mesh's quadrature.
+at_nodes(st, f) = [f(ICFD.nodexy(st.mesh, I, J)...) for I in axes(st.U, 1), J in axes(st.U, 2)]
+weighted_sum(m, A) = sum(m.x.ω[I] * A[I, J] * m.y.ω[J] for I in axes(A, 1), J in axes(A, 2))
+# The derivative along a line at its nodes, element by element, and the divergence at the nodes.
+function nodal_derivative(l)
+    A = zeros(l.N, l.N)
+    for e in 1:l.K
+        A[ICFD.element(e, l.n), ICFD.element(e, l.n)] .= l.Dj
+    end
+    return A
+end
+nodal_divergence(m, U, V) = nodal_derivative(m.x) * U + V * transpose(nodal_derivative(m.y))
+# What the projection leaves of the velocity's divergence at t: the net inflow through the sides
+# per unit area, if every side gives the normal velocity (test_boundary_conditions.jl), else zero.
+function dg_net_inflow(ws, st, pb, t)
+    m, D = st.mesh, zero(st.P)
+    ICFD.side_data!(ws, pb, t)
+    ICFD.divergence!(D, m, st.U, st.V, st.T, ws.sides)
+    return :neumann in (m.x.ends..., m.y.ends...) ? 0.0 : ICFD.pressure_mean(m, D)
+end
+
+# The SIPG Laplacian is exact on polynomials of degree p with their own data: zero on linear fields
+# under every kind of side (constant along the periodic directions), and 8 on a quadratic one with
+# Neumann data on every side.
+@testset "the DGSEM's scalar Laplacian takes each side's data" begin
+    for (Kx, Ky, p, Lx, Ly) in DG_MESHES
+        for kinds in ALL_KINDS
+            gx, gy = kinds.west === :periodic ? 0.0 : 0.3, kinds.south === :periodic ? 0.0 : -0.7
+            pb, d, st, ws = dg_scalar_setup(walled(kinds), linear_bcs(kinds, 1.0, gx, gy, Lx, Ly), Kx, Ky, p, Lx, Ly,
+                                            MersenneTwister(1))
+            st.C.c .= at_nodes(st, (x, y) -> 1 + gx * x + gy * y)
+            L = map(similar, st.C)
+            ICFD.scalar_laplacian!(L, d, ws, st, pb, 0.3)
+            @test maximum(abs, L.c) < 1e-10
+        end
+        quad(x, y) = x^2 - 2x * y + 3y^2 + 0.5x
+        bcs = map(Neumann, scalar_sides(SideData(0, 2), SideData(2Lx + 0.5, -2), SideData(6Ly, -2), SideData(-0.5, 2)))
+        pb, d, st, ws = dg_scalar_setup(walled(bcs), bcs, Kx, Ky, p, Lx, Ly, MersenneTwister(1))
+        st.C.c .= at_nodes(st, quad)
+        L = map(similar, st.C)
+        ICFD.scalar_laplacian!(L, d, ws, st, pb, 0.3)
+        @test maximum(abs, L.c .- 8) < 1e-9
+        @test allocs(ICFD.scalar_laplacian!, L, d, ws, st, pb, 0.3) == 0
+    end
+end
+
+# The velocity that carries the scalars is continuous across the faces it crosses, the side's data
+# (projected along it) where a side gives the normal velocity, and divergence-free at every node
+# once the velocity is projected, whatever the sides (closed on every side, its divergence is the
+# net inflow, spread uniformly, as the projection leaves it); a velocity of that kind is its own.
+@testset "the DGSEM carries scalars by a velocity divergence-free at the nodes" begin
+    for (Kx, Ky, p, Lx, Ly) in DG_MESHES, (k, flow) in enumerate(MIXED)
+        bcs = map(bc -> bc isa Periodic ? Periodic() : Neumann(), flow)
+        pb, d, st, ws = dg_scalar_setup(flow, bcs, Kx, Ky, p, Lx, Ly, MersenneTwister(k))
+        net = dg_net_inflow(ws, st, pb, 0.4)
+        ICFD.project!(d, ws, st, 1.0, pb, 0.4)             # with the sides' data at 0.4
+        ICFD.convecting_velocity!(ws, st)
+        m, ur, vr, n, s = st.mesh, ws.ur, ws.vr, p + 1, ws.sides
+        @test maximum(abs(ur[a, J] - ur[a+1, J]) for a in n:n:m.x.N-n, J in axes(ur, 2)) < 1e-12
+        @test maximum(abs(vr[I, a] - vr[I, a+1]) for a in n:n:m.y.N-n, I in axes(vr, 1)) < 1e-12
+        @test maximum(abs, nodal_divergence(m, ur, vr) .- net) < 1e-10
+        for (given, v, data, l) in ((m.x.ends[1], ur[1, :], s.west.n, m.y), (m.x.ends[2], ur[end, :], s.east.n, m.y),
+                                     (m.y.ends[1], vr[:, 1], s.south.n, m.x), (m.y.ends[2], vr[:, end], s.north.n, m.x))
+            given === :dirichlet && @test v ≈ l.Π * (l.R * data) atol = 1e-12
+        end
+        @test allocs(ICFD.convecting_velocity!, ws, st) == 0
+    end
+    # continuous, and of degree p - 1 along the faces (p = 2 and 3 here), vanishing on the walls
+    for (Kx, Ky, p, Lx, Ly) in DG_MESHES
+        bcs = INSULATED
+        pb, d, st, ws = dg_scalar_setup(walled(bcs), bcs, Kx, Ky, p, Lx, Ly, MersenneTwister(1))
+        st.U .= at_nodes(st, (x, y) -> x * (Lx - x) * (1 + y))
+        st.V .= at_nodes(st, (x, y) -> (1 - 2x) * y * (Ly - y))
+        ICFD.side_data!(ws, pb, 0.0)
+        ICFD.convecting_velocity!(ws, st)
+        @test ws.ur ≈ st.U atol = 1e-13
+        @test ws.vr ≈ st.V atol = 1e-13
+    end
+end
+
+# The net flux out through the sides that are not periodic: the reconstructed normal velocity times
+# the scalar upwind of each side's node, the trace where the flow leaves, the data of a Dirichlet
+# side where it enters (the trace of a Neumann one), by the quadrature along the side.
+function dg_outflow(st, ws, C, c)
+    m, ur, vr = st.mesh, ws.ur, ws.vr
+    Nx, Ny = size(C)
+    up(w, inside, data, kind) = w < 0 && kind === :dirichlet ? data : inside    # w along the outward normal
+    f = 0.0
+    if c.x.ends[1] !== :periodic
+        for J in 1:Ny
+            f += m.y.ω[J] * (-ur[1, J] * up(-ur[1, J], C[1, J], c.west[J], c.x.ends[1]) +
+                             ur[Nx, J] * up(ur[Nx, J], C[Nx, J], c.east[J], c.x.ends[2]))
+        end
+    end
+    if c.y.ends[1] !== :periodic
+        for I in 1:Nx
+            f += m.x.ω[I] * (-vr[I, 1] * up(-vr[I, 1], C[I, 1], c.south[I], c.y.ends[1]) +
+                             vr[I, Ny] * up(vr[I, Ny], C[I, Ny], c.north[I], c.y.ends[2]))
+        end
+    end
+    return f
+end
+
+# A uniform scalar is not convected, whatever the velocity; with a projected velocity the scalar is
+# conserved but for what crosses the sides, less ∫ c ∇·u where the projection leaves a divergence
+# (the net inflow, closed on every side); and a uniform flow carries a linear field exactly.
+@testset "the DGSEM's scalar convection keeps a uniform scalar uniform and conserves it" begin
+    t = 0.3
+    for (Kx, Ky, p, Lx, Ly) in DG_MESHES, (k, flow) in enumerate(MIXED)
+        kind(bc, i) = bc isa Periodic ? :periodic : isodd(k + i) ? :dirichlet : :neumann
+        kinds = scalar_sides(kind(flow.south, 1), kind(flow.east, 2), kind(flow.north, 3), kind(flow.west, 4))
+        rng = MersenneTwister(k)
+        pb, d, st, ws = dg_scalar_setup(flow, linear_bcs(kinds, 1.0, 0.0, 0.0, Lx, Ly), Kx, Ky, p, Lx, Ly, rng)
+        K = map(similar, st.C)
+        st.C.c .= 1
+        ICFD.scalar_convection!(K, d, ws, st, pb, t)
+        @test maximum(abs, K.c) < 1e-12
+        pb, d, st, ws = dg_scalar_setup(flow, varying_bcs(kinds), Kx, Ky, p, Lx, Ly, rng)
+        net = dg_net_inflow(ws, st, pb, t)
+        ICFD.project!(d, ws, st, 1.0, pb, t)
+        st.C.c .= randn(rng, size(st.C.c))
+        ICFD.scalar_convection!(K, d, ws, st, pb, t)
+        @test weighted_sum(st.mesh, K.c) ≈ dg_outflow(st, ws, st.C.c, st.cs.c) - net * weighted_sum(st.mesh, st.C.c) atol = 1e-11
+        @test allocs(ICFD.scalar_convection!, K, d, ws, st, pb, t) == 0
+    end
+    # linear fields carried by a uniform flow, given on every side as an inflow's
+    for (Kx, Ky, p, Lx, Ly) in DG_MESHES, kinds in WALL_KINDS
+        flow = map(_ -> Inflow((s, t) -> (0.7, -1.3)), INSULATED)
+        pb, d, st, ws = dg_scalar_setup(flow, linear_bcs(kinds, 2.0, -0.4, 0.9, Lx, Ly), Kx, Ky, p, Lx, Ly, MersenneTwister(2))
+        st.U .= 0.7
+        st.V .= -1.3
+        st.C.c .= at_nodes(st, (x, y) -> 2 - 0.4x + 0.9y)
+        K = map(similar, st.C)
+        ICFD.scalar_convection!(K, d, ws, st, pb, t)
+        @test maximum(abs, K.c .- (0.7 * -0.4 + -1.3 * 0.9)) < 1e-11
+    end
+end
+
+@testset "the DGSEM's implicit scalar diffusion inverts I - cL under every pair of conditions" begin
+    t = 0.4
+    for (Kx, Ky, p, Lx, Ly) in DG_MESHES, (k, kinds) in enumerate(ALL_KINDS), c in (0.013, 5.0)
+        rng = MersenneTwister(k)
+        pb, d, st, ws = dg_scalar_setup(walled(kinds), varying_bcs(kinds), Kx, Ky, p, Lx, Ly, rng)
+        C = randn(rng, size(st.C.c))
+        st.C.c .= C
+        L = map(similar, st.C)
+        ICFD.scalar_laplacian!(L, d, ws, st, pb, t)
+        st.C.c .= C .- c .* L.c
+        ICFD.implicit_scalar_diffusion!(d, ws, st, (; c), pb, t)
+        @test st.C.c ≈ C
+        @test allocs(ICFD.implicit_scalar_diffusion!, d, ws, st, (; c), pb, t) == 0
+    end
+end
+
+# The scalars are passive: they leave the flow as it was, bit for bit.
+@testset "scalars leave the DGSEM's flow alone" begin
+    for (pb, d) in ((LidDrivenCavity(Re = 400.0), DGSEM(3, 3)), (TaylorGreenVortex(periodic = true), DGSEM(3, 3)),
+                    (BackwardFacingStep(L = 2.0), DGSEM(8, 2, 3))), ts in (AB2(), RK3(), RK3CN())
+        bcs = map(bc -> bc isa Periodic ? Periodic() : Neumann(), ICFD.boundary_conditions(pb))
+        sc = (; T = Scalar(; diffusivity = 0.05, bcs, initial = (x, y) -> sin(2x) * cos(3y)))
+        a = simulate(pb, d, ts; dt = 5e-4, tend = 0.02).state
+        b = simulate(WithScalars(pb, sc), d, ts; dt = 5e-4, tend = 0.02).state
+        @test a.U == b.U && a.V == b.V && a.P == b.P
+    end
+end
+
+@testset "a DGSEM step with scalars allocates nothing" begin
+    function step_allocs(pb, d, ts)
+        st, ws = ICFD.initial_state(d, pb), ICFD.workspace(d, pb, ts)
+        tw = ICFD.TimeWorkspace(ICFD.velocity(st), ICFD.scalar_fields(st))
+        ICFD.advance!(st, tw, ws, d, pb, ts, 1, 0.0, 1e-3)
+        return @allocated ICFD.advance!(st, tw, ws, d, pb, ts, 2, 1e-3, 1e-3)
+    end
+    ms = ManufacturedSolution(transient = true)
+    mixed = manufactured_scalar(ms; sides = scalar_sides(:neumann, :dirichlet, :neumann, :dirichlet))
+    step = WithScalars(BackwardFacingStep(L = 2.0), (; T = Scalar(diffusivity = 0.01,
+                       bcs = scalar_sides(Neumann(0.5), Neumann(), Dirichlet(0.0), Dirichlet((s, t) -> s * (1 - s))))))
+    periodic = WithScalars(TaylorGreenVortex(periodic = true), (; T = Scalar(diffusivity = 0.02, bcs = map(_ -> Periodic(), INSULATED),
+                                                                              source = (x, y, t) -> x * y * cos(t))))
+    for (pb, d) in ((WithScalars(ms, (; c = manufactured_scalar(ms), d = mixed)), DGSEM(3, 3)), (step, DGSEM(8, 2, 3)),
+                    (periodic, DGSEM(3, 3))), ts in (Euler(), AB2(), RK3(), RK3CN())
+        @test step_allocs(pb, d, ts) == 0
+    end
+end
+
+# Exactly: the velocity that carries the scalars is divergence-free at the nodes once projected, and
+# before that, at the step's impulsive start, -½ c ∇·u keeps a uniform scalar uniform all the same.
+@testset "a uniform scalar stays uniform on the DGSEM, and insulated walls conserve it" begin
+    for (pb, d) in ((LidDrivenCavity(), DGSEM(4, 3)), (BackwardFacingStep(L = 2.0), DGSEM(8, 2, 3)),
+                    (TaylorGreenVortex(periodic = true), DGSEM(4, 4)))
+        flow = ICFD.boundary_conditions(pb)
+        bcs = map(bc -> bc isa Periodic ? Periodic() : bc isa Inflow ? Dirichlet(1.0) : Neumann(), flow)
+        for ts in (AB2(), RK3CN())
+            s = simulate(WithScalars(pb, (; T = Scalar(; diffusivity = 0.01, bcs, initial = (x, y) -> 1.0))), d, ts; tend = 0.2)
+            @test maximum(abs, s.state.C.T .- 1) < 1e-13
+        end
+    end
+    c0(x, y) = sin(3x) * cos(2y) + x
+    for ts in (AB2(), RK3(), RK3CN())
+        pb, d = WithScalars(LidDrivenCavity(), (; T = insulated(0.02; initial = c0))), DGSEM(4, 3)
+        total(st) = weighted_sum(st.mesh, st.C.T)
+        @test total(simulate(pb, d, ts; tend = 0.3).state) ≈ total(ICFD.initial_state(d, pb)) rtol = 1e-13
+    end
+end
+
+# As MAC2's, with the DGSEM's spectral radii: Euler and AB2 need some diffusion, so a small κ binds
+# them as a large one binds the explicit schemes, and RK3CN's implicit diffusion never binds.
+@testset "the DGSEM's default step accounts for each scalar" begin
+    pb, d = LidDrivenCavity(), DGSEM(4, 3)                 # U = 1, ν = 0.01
+    dt(p, ts) = ICFD.stable_dt(d, p, ts)
+    with(κ) = WithScalars(pb, (; T = insulated(κ)))
+    @test dt(with(1e-4), Euler()) == 0.5 * 2e-4            # dt <= 2κ/U², with the safety factor 0.5
+    @test dt(with(1e-4), RK3()) == dt(pb, RK3())
+    @test dt(with(1.0), RK3()) < dt(pb, RK3())
+    @test dt(with(1.0), RK3CN()) == dt(pb, RK3CN())
+    @test dt(WithScalars(pb, (; T = insulated(0.02), Y = insulated(1e-4))), AB2()) == dt(with(1e-4), AB2())
+    @test dt(with(0.0), RK3()) == dt(pb, RK3())
+    @test_throws "scalar diffusivities" simulate(with(0.0), d, Euler(); tend = 0.1)
+end
+
+# Exchanging x and y maps the manufactured flow on Lx x Ly with A to the one on Ly x Lx with -A
+# (test_dgsem.jl), and a scalar with it whose data, source and initial value are exchanged too:
+# the runs are each other's transposes, to rounding.
+@testset "exchanging x and y transposes the DGSEM's scalars" begin
+    f(x, y) = sin(2x + 0.3) * cos(3y) + x * y^2
+    q(x, y, t) = x - y^2 + cos(t + x)
+    bcs = scalar_sides(Dirichlet((s, t) -> 1 + s * sin(t)), Neumann((s, t) -> s^2 - t), Dirichlet((s, t) -> cos(s + t)),
+                       Neumann((s, t) -> 0.5 - s))
+    exchanged(b) = scalar_sides(b.west, b.north, b.east, b.south)
+    scalar(b, f, q) = (; c = Scalar(diffusivity = 0.05, bcs = b, initial = f, source = q))
+    mms(Lx, Ly, A) = ManufacturedSolution(A = A, generic = true, Lx = Lx, Ly = Ly)
+    for ((Lx, Ly), (Kx, Ky)) in (((1.0, 1.0), (3, 3)), ((2.0, 1.0), (4, 2))), ts in (AB2(), RK3CN())
+        a = simulate(WithScalars(mms(Lx, Ly, 1.0), scalar(bcs, f, q)), DGSEM(Kx, Ky, 3), ts; tend = 0.05)
+        b = simulate(WithScalars(mms(Ly, Lx, -1.0), scalar(exchanged(bcs), (x, y) -> f(y, x), (x, y, t) -> q(y, x, t))),
+                     DGSEM(Ky, Kx, 3), ts; tend = 0.05)
+        @test a.dt == b.dt
+        @test maximum(abs, a.state.C.c .- b.state.C.c') < 1e-12
     end
 end
