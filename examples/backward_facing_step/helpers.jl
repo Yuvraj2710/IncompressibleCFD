@@ -2,9 +2,7 @@
 # velocities U and V (MAC2's arrays, ghost cells included) and the spacings, so it serves a run's
 # result and a saved state alike; the DGSEM's, at the end, take its state.
 include(joinpath(@__DIR__, "..", "common.jl"))
-using IncompressibleCFD
-using IncompressibleCFD.LinearAlgebra: dot
-const ICFD = IncompressibleCFD
+include(joinpath(@__DIR__, "..", "dgsem.jl"))
 
 const DATA = joinpath(@__DIR__, "data")
 
@@ -120,38 +118,8 @@ const ERTURK = (x1 = 5.917, x2 = 4.738, x3 = 10.2765,
                 lower = (ψ = -0.03374, x = 3.34, y = -0.21, ω = -2.2621),
                 upper = (ψ = 0.50651, x = 7.30, y = 0.32, ω = 1.0919))
 
-# The DGSEM, scored from its polynomials, in the solver's coordinates (y from 0 to 1) unless said
-# otherwise. Weights over a line's nodes that give, at x, the derivative (k = 1) of the line's
-# polynomial or its integral from 0 (k = −1); IncompressibleCFD.line_weights gives its value. At a
-# face between elements the derivative is the mean of the two elements'.
-function dg_weights(l, x, k)
-    0 <= x <= l.L || throw(ArgumentError("x = $x is outside [0, $(l.L)]"))
-    K, n, t = l.K, l.n, x * l.K / l.L
-    w = zeros(l.N)
-    if k == 1
-        r = round(Int, t)
-        es = isapprox(t, r; atol = 1e-12) && 0 < r < K ? (r, r + 1) : (min(floor(Int, t) + 1, K),)
-        for e in es
-            w[ICFD.element(e, n)] .+= vec(ICFD.interpolation_matrix(l.ξ, [2 * (t - e + 1) - 1]) * l.Dj) ./ length(es)
-        end
-    elseif k == -1
-        e = min(floor(Int, t) + 1, K)
-        for f in 1:e-1
-            w[ICFD.element(f, n)] .= l.ω[ICFD.element(f, n)]
-        end
-        ξ = 2 * (t - e + 1) - 1                                 # x in element e, on [−1, 1]
-        g, gw = ICFD.gauss_nodes_weights(n)                     # exact on [−1, ξ] for degree p
-        w[ICFD.element(e, n)] .= vec(((ξ + 1) / 2 * l.jac .* gw)' * ICFD.interpolation_matrix(l.ξ, (ξ + 1) / 2 .* (g .+ 1) .- 1))
-    else
-        throw(ArgumentError("k must be 1 or -1; got $k"))
-    end
-    return w
-end
-
-# ψ = ∫₀ʸ u and ω = ∂v/∂x − ∂u/∂y at (x, y).
-ψ_at(st, x, y) = dot(ICFD.line_weights(st.mesh.x, x), st.U, dg_weights(st.mesh.y, y, -1))
-ω_at(st, x, y) = dot(dg_weights(st.mesh.x, x, 1), st.V, ICFD.line_weights(st.mesh.y, y)) -
-                 dot(ICFD.line_weights(st.mesh.x, x), st.U, dg_weights(st.mesh.y, y, 1))
+# The DGSEM, scored from its polynomials (../dgsem.jl), in the solver's coordinates (y from 0 to 1)
+# unless said otherwise.
 
 # ψ and ω at (x, y) in Gartling's coordinates, such as his eddies' centres.
 point(st::ICFD.DGState, x, y) = (ψ = ψ_at(st, x, y + YSHIFT), ω = ω_at(st, x, y + YSHIFT))
