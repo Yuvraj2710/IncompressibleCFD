@@ -27,6 +27,11 @@ Neumann(q::Real) = Neumann(let q_ = Float64(q); (s, t) -> q_; end)
 # A scalar's side: Dirichlet, Neumann, or Periodic on the sides where the flow is periodic.
 const ScalarSide = Union{ScalarCondition, Periodic}
 
+# How a line of a discretization's solver layer ends on a scalar's side.
+scalar_end(::Dirichlet) = :dirichlet
+scalar_end(::Neumann) = :neumann
+scalar_end(::Periodic) = :periodic
+
 # The Boussinesq approximation: the density varies with the scalar c only in the weight, which adds
 # the body force f = -β (c - c₀) g to the momentum equation (per unit of the reference density; its
 # constant part is a gradient, which the pressure takes up). β is the expansion coefficient, the
@@ -68,6 +73,14 @@ diffusivities(pb) = map(s -> s.diffusivity, scalars(pb))
 # Whether a scalar pushes the flow, in which case the time schemes call add_buoyancy!. `map` over
 # the scalars' types unrolls, so this folds to a constant.
 has_buoyancy(pb) = any(map(s -> s.buoyancy !== nothing, values(scalars(pb))))
+
+# Every scalar of pb must have an exact solution for its error to be taken.
+function check_exact_scalars(pb)
+    for (name, s) in pairs(scalars(pb))
+        s.exact === nothing && error("scalar $name of $(nameof(typeof(pb))) has no exact solution")
+    end
+    return nothing
+end
 
 function validate_scalars(pb)
     sc = scalars(pb)

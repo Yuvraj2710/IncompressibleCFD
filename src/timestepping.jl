@@ -72,8 +72,10 @@ TimeWorkspace(u::Tuple, c = (), p = nothing) =
 
 # f(x, y, ...) for each scalar, with x, y, ... its entries of the NamedTuples (or tuples) xs, all
 # named alike. `map` unrolls over them, where a loop over zip(xs...) may allocate once there are
-# several scalars.
-each_scalar(f, xs...) = (map(f, xs...); nothing)
+# several scalars. Inlined, and specialized on f and on the number of xs, which it only passes on:
+# a call to it that was not inlined boxed its arguments, a closure capturing the workspace among
+# them (with two scalars, the DGSEM's convection allocated 3 kB per call).
+@inline each_scalar(f::F, xs::Vararg{Any, N}) where {F, N} = (map(f, map(values, xs)...); nothing)
 
 # The explicit terms of the scalars at the (sub)step's start: convection, and the Laplacian.
 function scalar_terms!(tw, d, ws, st, pb, t)

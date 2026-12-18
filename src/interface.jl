@@ -63,8 +63,9 @@ supports_scalars(d::Discretization, pb) = !has_scalars(pb)
 scalar_fields(st) = ()
 # Impose each scalar's boundary conditions at time t.
 apply_scalar_bc!(d::Discretization, ws, st, pb, t) = missing_method(:apply_scalar_bc!, d)
-# C (like scalar_fields(st)) = discrete div(u c) of each scalar, as a time derivative (MAC2 takes
-# div(u c) - c div(u), the same once the velocity is projected; see scalar_transport.jl).
+# C (like scalar_fields(st)) = discrete div(u c) of each scalar, as a time derivative (MAC2 and the
+# DGSEM take div(u c) - c div(u), which keeps a uniform scalar uniform; on MAC2 it is div(u c) once
+# the velocity is projected; see mac/scalar_transport.jl and dgsem/scalars.jl).
 scalar_convection!(C, d::Discretization, ws, st, pb, t) = missing_method(:scalar_convection!, d)
 # L = discrete Laplacian of each scalar, boundary data taken at time t.
 scalar_laplacian!(L, d::Discretization, ws, st, pb, t) = missing_method(:scalar_laplacian!, d)
@@ -136,7 +137,7 @@ function check_scalars(d::Discretization, pb)
     validate_scalars(pb)
     supports_scalars(d, pb) ||
         error("$(nameof(typeof(d))) does not transport scalars, but $(nameof(typeof(pb))) has some: a discretization ",
-              "transports them only if it extends IncompressibleCFD.supports_scalars (MAC2 does)")
+              "transports them only if it extends IncompressibleCFD.supports_scalars (MAC2 and the DGSEM do)")
     supports_buoyancy(d, pb) ||
         error("$(nameof(typeof(d))) does not let scalars push the flow, but a scalar of $(nameof(typeof(pb))) has a ",
               "buoyancy: a discretization applies it only if it extends IncompressibleCFD.supports_buoyancy (MAC2 does)")
