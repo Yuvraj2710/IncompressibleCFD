@@ -3,12 +3,14 @@
 # references work in κ/L with T from 0 to 1. A velocity or stream function converts from the one
 # to the other by √(Ra Pr), and a Nusselt number is the same in both.
 include(joinpath(@__DIR__, "..", "common.jl"))
+include(joinpath(@__DIR__, "..", "dgsem.jl"))
 
 const PR = 0.71
 
 # The steady flow at Rayleigh number Ra on N × N cells: MAC2 with central convection and RK3CN,
-# from rest at θ = 0.
-solve(Ra, N; tol = 1e-7) = simulate(DifferentiallyHeatedCavity(Ra = Ra, Pr = PR), MAC2(N), RK3CN(); tol)
+# from rest at θ = 0. Or with the discretization d, such as a DGSEM.
+solve(Ra, N::Integer; tol = 1e-7) = solve(Ra, MAC2(N); tol)
+solve(Ra, d; tol = 1e-7) = simulate(DifferentiallyHeatedCavity(Ra = Ra, Pr = PR), d, RK3CN(); tol)
 
 # The heat crossing each column of faces x = (i − 1) dx, ∫ (√(Ra Pr) u θ − ∂θ/∂x) dy, in units of
 # the conduction across the cavity: the hot wall's Nusselt number at i = 1 (where u = 0, and
@@ -25,8 +27,9 @@ end
 # alike; the one left of the centre is reported. u_max is on the vertical centreline, v_max on the
 # horizontal one, Nu_max on the hot wall; `spread` is the largest difference between the heat
 # crossing a column and the hot wall's Nu.
-function analyse(s, Ra)
-    st, g = s.state, s.state.grid
+analyse(s, Ra) = analyse(s.state, s, Ra)
+function analyse(st::Fields, s, Ra)
+    g = st.grid
     k = sqrt(Ra * PR)
     ψ = streamfunction(st.U, g.dy) .* k
     e = extremum2(ψ, g.dx, g.dy, argmin)
@@ -37,6 +40,24 @@ function analyse(s, Ra)
     numax, ynu = extremum(((1:g.Ny) .- 0.5) .* g.dy, wall_gradient(st, :T, :west), argmax)
     return (ψmid = -ψ[g.Nx÷2+1, g.Ny÷2+1], ψmax = -e.value, xψ, yψ, umax = k * umax, yu, vmax = k * vmax, xv,
             nu = q[1], numax, ynu, spread = maximum(abs, q .- q[1]))
+end
+
+# The DGSEM's, from its polynomials (../dgsem.jl): ψ's extremum by dg_extremum2, u_max and v_max
+# where the velocity peaks along the centreline, and Nu_max where the hot wall's flux, of degree p
+# along it (wall_gradient), does. A face between elements is no column of faces through which the
+# heat could be taken; `spread` is the difference between the heat the hot wall gives and the heat
+# the cold wall takes, which balance at a steady state.
+function analyse(st::ICFD.DGState, s, Ra)
+    m, k = st.mesh, sqrt(Ra * PR)
+    e = dg_extremum2((xs, ys) -> ψ_grid(st, xs, ys), m, argmin)
+    xψ, yψ = e.x <= 0.5 ? (e.x, e.y) : (1 - e.x, 1 - e.y)
+    u = dg_extremum(y -> ICFD.point_value(st, st.U, 0.5, y), 0.0, 1.0, argmax)
+    v = dg_extremum(x -> ICFD.point_value(st, st.V, x, 0.5), 0.0, 1.0, argmax)
+    hot = wall_gradient(st, :T, :west)
+    q = dg_extremum(y -> dot(ICFD.line_weights(m.y, y), hot), 0.0, 1.0, argmax)
+    nu = side_integral(m.y, hot)
+    return (ψmid = -k * ψ_at(st, 0.5, 0.5), ψmax = -k * e.value, xψ, yψ, umax = k * u.value, yu = u.x, vmax = k * v.value,
+            xv = v.x, nu, numax = q.value, ynu = q.x, spread = abs(nu + side_integral(m.y, wall_gradient(st, :T, :east))))
 end
 
 # The quantities in the order the tables print them, with their labels and decimals.

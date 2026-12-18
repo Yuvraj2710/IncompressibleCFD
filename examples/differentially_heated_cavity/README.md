@@ -150,16 +150,55 @@ At a steady state every column of faces carries the hot wall's heat. The largest
 4.6e-8 to 1.1e-7 at 10³, 1.3e-5 to 1.4e-5 at 10⁶, 4.1e-5 to 4.2e-5 at 10⁷ and 1.1e-5 to 1.7e-5 at
 10⁸, set by how close to steady the run stops.
 
+### The DGSEM
+
+`DGSEM(K, p)`, K × K elements of degree p = 4, 6 and 8, with RK3CN to a residual of 1e-7; K grows
+with Ra as the grids do: 4 at 10³ and 10⁴, 8 at 10⁵ and 16 at 10⁶. A solution is scored from its
+polynomials ([../dgsem.jl](../dgsem.jl)): the stream function's extremum by zooming in on it on
+finer and finer grids, the centrelines' maxima by the same search along them, and the Nusselt
+numbers from `wall_gradient` on the walls, integrated by their quadrature. At degree 8:
+
+| | Ra = 10³ (4 × 4) | 10⁴ (4 × 4) | 10⁵ (8 × 8) | 10⁶ (16 × 16) |
+|---|---|---|---|---|
+| ψ_mid | 1.1746 | 5.0737 | 9.1156 | 16.3864 |
+| ψ_max | 1.1746 | 5.0737 | 9.6168 | 16.8112 |
+| at x | 0.5000 | 0.5000 | 0.2845 | 0.1504 |
+| at y | 0.5000 | 0.5000 | 0.6015 | 0.5467 |
+| u_max | 3.6494 | 16.1833 | 34.7407 | 64.8343 |
+| at y | 0.8132 | 0.8232 | 0.8546 | 0.8499 |
+| v_max | 3.697 | 19.628 | 68.635 | 220.565 |
+| at x | 0.1783 | 0.1189 | 0.0659 | 0.0378 |
+| Nu | 1.1178 | 2.2448 | 4.5216 | 8.8252 |
+| Nu_max | 1.5063 | 3.5310 | 7.7201 | 17.5359 |
+| at y | 0.0884 | 0.1442 | 0.0821 | 0.0392 |
+
+These are MAC2's extrapolations to 0.005% in ψ, u_max, Nu and Nu_max, and to 0.04% in v_max, whose
+convergence on the grids is irregular. Degree 6 gives the same ψ and Nu to the digits shown, and
+u_max to 0.003% (16.1837 at 10⁴); v_max and Nu_max change from degree 6 to 8 by at most 0.04%
+(19.621 to 19.628 at 10⁴) and 0.01% (17.5342 to 17.5359 at 10⁶). Degree 4's values are within 0.4%
+of degree 8's. The Nusselt numbers are Hortmann et al.'s to four or five digits (Nu 2.2448, 4.5216
+and 8.8252 against 2.2448, 4.5216 and 8.8251; Nu_max 3.5310, 7.7201 and 17.5359 against 3.5309,
+7.7201 and 17.5360), and at 10⁶ ψ is Le Quéré's to the digits he gives: ψ_mid 16.3864 against
+16.386, ψ_max 16.8112 at (0.1504, 0.5467) against 16.811 at (0.150, 0.547).
+
+The velocity's divergence is at most 6e-14 at the nodes. The cold wall takes the hot wall's heat to
+rounding (at most 1.7e-13), at every step and not only at the steady state, so this is no test of
+steadiness: the scalar is conserved, and the flow's centro-symmetry keeps the total heat at zero.
+Degree 8 on 16 × 16 elements takes about 4.5 minutes at 10⁶.
+
 ## Running it
 
 ```bash
 julia --project=examples -e 'using Pkg; Pkg.instantiate()'                            # once
 julia --project=examples examples/differentially_heated_cavity/benchmark.jl           # Ra = 10³ to 10⁶ (about 10 minutes)
 julia --project=examples examples/differentially_heated_cavity/benchmark.jl 1e7 1e8   # Ra = 10⁷ and 10⁸ (about two hours)
+julia --project=examples examples/differentially_heated_cavity/benchmark.jl dgsem     # the DGSEM, Ra = 10³ to 10⁶ (about 7 minutes)
 ```
 
 The script prints a table for each Ra given (10³ to 10⁶ by default) and writes the isotherms,
-streamlines and the hot wall's local Nusselt number to `results/dhc_ra1eN.png`.
+streamlines and the hot wall's local Nusselt number to `results/dhc_ra1eN.png`. Given `dgsem`
+first, it runs the DGSEM at p = 4, 6 and 8 for the Ra given after it, and prints a table for each
+against every reference, and the hot wall's heat less the cold wall's.
 
 ## CI check
 
@@ -169,4 +208,10 @@ streamlines and the hot wall's local Nusselt number to `results/dhc_ra1eN.png`.
   the sources' Nu agree to 0.3% where they overlap;
 - Ra = 10³, 10⁴ and 10⁵ on 32 × 32 cells (under a second each): steady, divergence-free, the same
   heat through every column to 1e-5, and ψ_mid, u_max, v_max and Nu within 1%, 1.5% and 4% of de
-  Vahl Davis's (largest deviations observed 0.8%, 1.1% and 3.5%).
+  Vahl Davis's (largest deviations observed 0.8%, 1.1% and 3.5%);
+- the DGSEM's scoring helpers give known answers (the extremum of a parabola, the centre of a known
+  bowl of ψ, a pressure of degree p − 1 where it is needed, and one unit of heat through each wall
+  in conduction);
+- Ra = 10³, 10⁴ and 10⁵ on the DGSEM, 8 × 8 elements of degree 4 (a second or two each): steady,
+  divergence-free, the same heat through both walls to rounding, and ψ_mid, u_max, v_max and Nu
+  within 0.2% of de Vahl Davis's (largest deviation observed 0.09%).
