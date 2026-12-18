@@ -101,6 +101,55 @@ agree with theirs to 0.01% at 10⁵ and lie below them at 10⁴ (u_max by 0.33%,
 10⁶ (by 0.26% and 0.16%). At 10⁴ the difference is larger than our grids' error: u_max is 0.25157,
 0.25147 and 0.25145 on the three.
 
+### The DGSEM
+
+The onset on `DGSEM(Kx, Ky, p)`, Kx × Ky elements with Ky across the layer, by the same runs:
+
+| Elements | p | Ra = 1600 | Ra = 1700 | Ra = 1800 | Ra_c | error |
+|---|---|---|---|---|---|---|
+| 2 × 1 | 4 | −0.032873 | −0.012629 | 0.005936 | 1767.104 | 59.342 |
+| 2 × 1 | 5 | −0.021674 | −0.001450 | 0.017087 | 1707.520 | −0.242 |
+| 2 × 1 | 6 | −0.021718 | −0.001494 | 0.017041 | 1707.754 | −0.008 |
+| 2 × 1 | 7 | −0.021718 | −0.001496 | 0.017038 | 1707.763 | 0.001 |
+| 2 × 1 | 8 | −0.021718 | −0.001496 | 0.017038 | 1707.762 | −0.000 |
+| 4 × 2 | 4 | −0.021729 | −0.001506 | 0.017028 | 1707.816 | 0.054 |
+| 4 × 2 | 6 | −0.021718 | −0.001496 | 0.017038 | 1707.762 | −0.000 |
+
+With one element across the layer the error falls from 59 at degree 4, five nodes across, to 0.24
+at degree 5 and 0.008 at degree 6, and at degrees 7 and 8 the critical Ra is within 0.001 of the
+theory's. The growth rates settle to six decimals from degree 7 on 2 × 1 elements and degree 6 on
+4 × 2; MAC2's on 256 × 128 cells are still about 1e-4 from them. The error changes sign from mesh
+to mesh, where MAC2's grids all put the onset below the true one.
+
+The box on `DGSEM(8, p)`, 8 × 8 elements of degree p = 4, 6 and 8, from the same start to a
+residual of 1e-7, is scored from its polynomials ([../dgsem.jl](../dgsem.jl)): the centrelines'
+maxima by zooming in on them, and the Nusselt numbers from `wall_gradient` on the floor and the
+ceiling, integrated by their quadrature. At degree 8:
+
+| | Ra = 10⁴ | 10⁵ | 10⁶ |
+|---|---|---|---|
+| Nu, floor | 2.1581 | 3.9105 | 6.3134 |
+| u_max | 0.25144 | 0.34436 | 0.36989 |
+| at y | 0.8036 | 0.8636 | 0.9027 |
+| v_max | 0.26344 | 0.37566 | 0.40534 |
+| at x | 0.8247 | 0.8972 | 0.9366 |
+| Nu_max | 3.023 | 6.064 | 11.696 |
+| at x | 0.7170 | 0.6977 | 0.6475 |
+
+These are MAC2's extrapolations to 0.01%, but for Nu_max at 10⁶ (11.696 against 11.698), whose
+convergence on MAC2's grids is irregular. Degree 4 is within 0.004% of degree 8 at 10⁴ and 0.1% at
+10⁵, but at 10⁶ the boundary layers are too thin for it: its Nu is 3.8% low (6.0748), and degree 6
+is still 0.2% high (6.3250). Like MAC2's, the DGSEM's Nusselt numbers are within 0.01% of
+Ouertatani et al.'s at 10⁴ and 10⁵ and 0.07% above at 10⁶, and its velocity maxima lie below
+theirs at 10⁴ (u_max by 0.33%, v_max by 0.09%) and 10⁶ (by 0.27% and 0.16%), while at 10⁵ they
+agree to 0.01%. The two discretizations agree with each other far better than with Ouertatani et
+al., whose u_max at 10⁴ is 0.33% above both.
+
+The velocity's divergence is at most 4e-14 at the nodes. The ceiling takes the floor's heat to
+rounding (at most 6.4e-14), at every step and not only at the steady state: the scalar is
+conserved, and the flow, centro-symmetric, keeps the total heat at zero. Degree 8 takes about 6.5
+minutes at 10⁶.
+
 ## Running it
 
 ```bash
@@ -109,11 +158,16 @@ julia --project=examples examples/rayleigh_benard/onset.jl            # N = 16 t
 julia --project=examples examples/rayleigh_benard/onset.jl 64         # N = 16 to 64 (about a minute)
 julia --project=examples examples/rayleigh_benard/ouertatani.jl       # the box at Ra = 10⁴, 10⁵ and 10⁶ (about an hour and a half)
 julia --project=examples examples/rayleigh_benard/ouertatani.jl 1e5   # one Ra
+julia --project=examples examples/rayleigh_benard/onset.jl dgsem      # the onset on the DGSEM (about 10 seconds)
+julia --project=examples examples/rayleigh_benard/ouertatani.jl dgsem # the box on the DGSEM, p = 4, 6 and 8 (about 12 minutes)
 ```
 
 onset.jl prints the tables above and writes the error of the critical Ra against the grid to
 `results/rb_onset.png`; ouertatani.jl prints a table for each Ra and writes the isotherms and
-streamlines to `results/rb_box_ra1eN.png`.
+streamlines to `results/rb_box_ra1eN.png`. Given `dgsem`, onset.jl prints the DGSEM's table
+instead, and ouertatani.jl runs the DGSEM at p = 4, 6 and 8 for each Ra given after it (10⁴, 10⁵
+and 10⁶ by default) and prints a table for each against Ouertatani et al.'s, with the floor's heat
+less the ceiling's; neither writes a figure.
 
 ## CI check
 
@@ -124,4 +178,10 @@ streamlines to `results/rb_box_ra1eN.png`.
   one grid to the next (observed 33.7, 8.7 and 3.9);
 - the box at Ra = 10⁴ on 32 cells (a few seconds): steady, divergence-free, the same heat through
   floor and ceiling, and Nu, u_max and v_max within 1% of Ouertatani et al.'s (observed 0.54%,
-  0.16% and 0.20%).
+  0.16% and 0.20%);
+- the onset on the DGSEM, 2 × 1 elements of degree 6 (about a second): the critical mode decays at
+  Ra = 1600 and grows at 1800, and the critical Ra is within 0.05 of 1707.762 (observed 0.008);
+- the box at Ra = 10⁴ on the DGSEM, 8 × 8 elements of degree 4 (a few seconds): steady,
+  divergence-free, the same heat through floor and ceiling to rounding, Nu, u_max and v_max within
+  0.5% of Ouertatani et al.'s (observed 0.001%, 0.33% and 0.10%) and within 0.01% of MAC2's
+  extrapolations.
