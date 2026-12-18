@@ -3,6 +3,7 @@
 # (θ = +1/2) and the floor cold (θ = −1/2); the sides are insulated, and Pr = 0.71. In the lid's
 # units (the side L, the lid speed U) the buoyancy is Ri θ ĵ with Ri = Gr/Re², and κ = 1/(Re Pr).
 include(joinpath(@__DIR__, "..", "common.jl"))
+include(joinpath(@__DIR__, "..", "dgsem.jl"))
 
 const PR = 0.71
 
@@ -13,15 +14,21 @@ function mixed_cavity(Re, Gr)
     return WithScalars(LidDrivenCavity(Re = Re), (; T))
 end
 
-# The steady flow on N × N cells: MAC2 with central convection and RK3CN, from rest at θ = 0.
-solve(Re, Gr, N; tol = 1e-7) = simulate(mixed_cavity(Re, Gr), MAC2(N), RK3CN(); tol)
+# The steady flow on N × N cells: MAC2 with central convection and RK3CN, from rest at θ = 0. Or
+# with the discretization d, such as a DGSEM.
+solve(Re, Gr, N::Integer; tol = 1e-7) = solve(Re, Gr, MAC2(N); tol)
+solve(Re, Gr, d; tol = 1e-7) = simulate(mixed_cavity(Re, Gr), d, RK3CN(); tol)
 
 # The average Nusselt numbers of the lid, ∫ ∂θ/∂y dx along it (the heat it gives the fluid, in units
 # of conduction across the cavity), and of the floor (the heat it takes). Steady, they are equal.
-function nusselt(s)
-    st, g = s.state, s.state.grid
+# The DGSEM's integrate its fluxes at the nodes along the wall by its quadrature (../dgsem.jl).
+nusselt(s) = nusselt(s.state)
+function nusselt(st::Fields)
+    g = st.grid
     return (lid = sum(wall_gradient(st, :T, :north)) * g.dx, floor = -sum(wall_gradient(st, :T, :south)) * g.dx)
 end
+nusselt(st::ICFD.DGState) = (lid = side_integral(st.mesh.x, wall_gradient(st, :T, :north)),
+                             floor = -side_integral(st.mesh.x, wall_gradient(st, :T, :south)))
 
 const RES = (100.0, 400.0, 1000.0)
 const GRS = (1e2, 1e4, 1e6)

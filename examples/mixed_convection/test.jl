@@ -29,3 +29,17 @@ end
     @test abs(nus[2] / IWATSU[(100.0, 1e4)] - 1) < 0.05
     @test 1 < nus[3] < 1.05
 end
+
+# Re = 100 on the DGSEM, 8 × 8 elements of degree 4, at Gr = 10², 10⁴ and 10⁶ (a few seconds each):
+# steady, divergence-free, the lid giving the heat the floor takes to the steady state's tolerance,
+# as on MAC2 (observed 1.4e-6 to 4.4e-6), and the lid's Nusselt number within 0.1% of MAC2's
+# extrapolation from 32, 64 and 128 cells (README; observed 0.056%, 0.060% and 0.004% below it).
+@testset "Re = 100 on the DGSEM" begin
+    for (Gr, extrapolated) in zip(GRS, (2.0399, 1.4002, 1.0204))
+        s = solve(100.0, Gr, DGSEM(8, 4))
+        n = nusselt(s)
+        @test s.residual <= 1e-7 && s.divmax < 1e-13
+        @test abs(n.lid / n.floor - 1) < 1e-5
+        @test abs(n.lid / extrapolated - 1) < 1e-3
+    end
+end
