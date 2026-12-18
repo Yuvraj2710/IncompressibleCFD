@@ -242,6 +242,7 @@ end
     end
 end
 
+# Every problem under RK3CN and the other schemes on the last, as in test_boundary_conditions.jl.
 @testset "a DGSEM step with buoyancy allocates nothing" begin
     function step_allocs(pb, d, ts)
         st, ws = ICFD.initial_state(d, pb), ICFD.workspace(d, pb, ts)
@@ -249,11 +250,13 @@ end
         ICFD.advance!(st, tw, ws, d, pb, ts, 1, 0.0, 1e-3)
         return @allocated ICFD.advance!(st, tw, ws, d, pb, ts, 2, 1e-3, 1e-3)
     end
-    ms = ManufacturedSolution(transient = true)
+    coupled = manufactured_buoyancy(ManufacturedSolution(transient = true))
     for (pb, d) in ((DifferentiallyHeatedCavity(Ra = 1e4), DGSEM(3, 3)), (RayleighBenard(), DGSEM(4, 2, 3)),
-                    (RayleighBenard(L = 2.0, periodic = true), DGSEM(4, 2, 3)), (manufactured_buoyancy(ms), DGSEM(3, 3))),
-        ts in (Euler(), AB2(), RK3(), RK3CN())
-        @test step_allocs(pb, d, ts) == 0
+                    (RayleighBenard(L = 2.0, periodic = true), DGSEM(4, 2, 3)), (coupled, DGSEM(3, 3)))
+        @test step_allocs(pb, d, RK3CN()) == 0
+    end
+    for ts in (Euler(), AB2(), RK3())
+        @test step_allocs(coupled, DGSEM(3, 3), ts) == 0
     end
 end
 

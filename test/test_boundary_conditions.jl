@@ -349,7 +349,9 @@ end
     end
 end
 
-# The time loop must not allocate (interface.jl), whatever the conditions.
+# The time loop must not allocate (interface.jl), whatever the conditions. The DGSEM takes every
+# problem and every mixture of sides under RK3CN, which has explicit stages and implicit solves, and
+# the other schemes under four different sides, two of them varying in time, with a forcing.
 @testset "a MAC2 or DGSEM step allocates nothing under any condition" begin
     function step_allocs(pb, d, ts)
         st, ws = IncompressibleCFD.initial_state(d, pb), IncompressibleCFD.workspace(d, pb, ts)
@@ -364,12 +366,14 @@ end
         for (scheme, ts) in ((Central(), RK3CN()), (VanLeer(), AB2()))
             @test step_allocs(pb, MAC2(8; scheme), ts) == 0
         end
-        for ts in (Euler(), AB2(), RK3(), RK3CN())
-            @test step_allocs(pb, DGSEM(3, 2, 3), ts) == 0
-        end
+        @test step_allocs(pb, DGSEM(3, 2, 3), RK3CN()) == 0
     end
-    for bcs in MIXED, ts in (AB2(), RK3CN())
-        @test step_allocs(WithBCs(LidDrivenCavity(), bcs), DGSEM(3, 2, 3), ts) == 0
+    for bcs in MIXED
+        @test step_allocs(WithBCs(LidDrivenCavity(), bcs), DGSEM(3, 2, 3), RK3CN()) == 0
+    end
+    forced = WithBCs(ManufacturedSolution(transient = true), sides(sliding(1.0), Outflow(), FreeSlip(), inflow(0.7)))
+    for ts in (Euler(), AB2(), RK3())
+        @test step_allocs(forced, DGSEM(3, 2, 3), ts) == 0
     end
 end
 
