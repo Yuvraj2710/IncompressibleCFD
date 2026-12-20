@@ -23,21 +23,27 @@ concurrency:
 
 jobs:
   test:
-    name: Julia ${{ matrix.julia-version }} on ${{ matrix.os }}, group ${{ matrix.group }}
+    name: Julia ${{ matrix.julia-version }} on ${{ matrix.os }}${{ matrix.group && format(', group {0}', matrix.group) || '' }}
     runs-on: ${{ matrix.os }}
     env:
       THOROUGH: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || inputs.thorough) && '1' || '' }}
-      TEST_GROUP: ${{ matrix.group }}
+      TEST_GROUP: ${{ matrix.group }}   # empty on macOS, where every group runs
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
         julia-version: ['lts', '1']
-        group: [1, 2, 3]                # test/runtests.jl's groups, each a job of its own
-        include:                        # Julia 1 on ubuntu measures each group's coverage
-          - os: ubuntu-latest
+        group: [1, 2, 3]                # test/runtests.jl's groups, each a job of its own on Linux
+        include:
+          - os: ubuntu-latest           # Julia 1 on Linux measures each group's coverage
             julia-version: '1'
             coverage: true
+          # macOS runs every group in one job per Julia version: its runners are scarce, and with a
+          # job per group the runs waited for them and often had one cancelled before it started.
+          - os: macos-latest
+            julia-version: 'lts'
+          - os: macos-latest
+            julia-version: '1'
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3

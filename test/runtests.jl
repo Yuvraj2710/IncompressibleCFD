@@ -24,10 +24,11 @@ walls(ulid = 0.0) = (south = NoSlip(), east = NoSlip(), north = NoSlip(ulid), we
 allocs(f::F, args::Vararg{Any,N}) where {F,N} = (f(args...); @allocated f(args...))
 
 # The test files in the order they run, each free to use what the files before it define, and the
-# group each belongs to. CI runs the three groups as parallel jobs, each naming its group in
-# TEST_GROUP; without it every group runs. Most of the suite's time is compilation, which a group
-# repeats for itself, so the files that run the same code share one: the scalars with buoyancy,
-# the boundary conditions with the variable viscosity and density, and the DGSEM with the examples.
+# group each belongs to. CI runs the three groups as parallel jobs on Linux, each naming its group
+# in TEST_GROUP; without it every group runs, as in CI's macOS jobs. Most of the suite's time is
+# compilation, which a group repeats for itself, so the files that run the same code share one: the
+# scalars with buoyancy, the boundary conditions with the variable viscosity and density, and the
+# DGSEM with the examples.
 const FILES = ["test_pressure.jl" => 3, "test_solvers.jl" => 3, "test_convection.jl" => 3, "test_timestepping.jl" => 3,
                "test_cavity.jl" => 3, "test_interface.jl" => 2, "test_rectangles.jl" => 2,
                "test_boundary_conditions.jl" => 2, "test_scalars.jl" => 1, "test_buoyancy.jl" => 1,
