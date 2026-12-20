@@ -1090,8 +1090,8 @@ julia --project=test test/runtests.jl
 
 The summary gives each file's time and those of its test sets. `TEST_GROUP=1`, `2` or `3` runs one
 of the three groups that CI runs as parallel jobs on Linux, and `THOROUGH=1` adds the long
-validations, as CI does on pushes to master, weekly and on demand: the backward-facing step on the
-DGSEM and on 960 × 32 cells.
+validations, as CI's jobs without coverage do on pushes to master, weekly and on demand: the
+backward-facing step on the DGSEM and on 960 × 32 cells.
 
 ```bash
 TEST_GROUP=1 julia --project=test test/runtests.jl     # one group: the scalars and buoyancy
