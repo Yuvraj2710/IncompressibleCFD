@@ -19,6 +19,9 @@ the release notes.
   in its three parallel groups on Linux only. macOS runners are scarce: with a job per group the
   runs waited for them, and GitHub often cancelled one before it started, which failed the run and
   kept a release untagged until the job was run again.
+- CI's jobs that measure coverage no longer run the long validations, which coverage slows several
+  times over: on pushes to master group 3's coverage job took 35 minutes with them, and the release
+  waited for it. The other jobs still run them, on both Julia versions.
 
 ## [0.6.0] - 2026-12-18
 

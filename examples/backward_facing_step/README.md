@@ -149,7 +149,8 @@ about 22 minutes, as each step gets smaller as (p + 1)⁻² and costs more with 
 - the DGSEM's scoring helpers give known answers (derivatives and integrals exact for polynomials
   of degree p, the zero of a linear wall flow, the centre of a known bowl of ψ).
 
-With `THOROUGH=1` set, as CI does on pushes to master, weekly and on demand, it also runs:
+With `THOROUGH=1` set, as CI's jobs without coverage do on pushes to master, weekly and on demand,
+it also runs:
 
 - Re = 800 on the DGSEM, 30 × 4 elements of degree 4 in a channel 15 long (about a minute), whose
   points are those of 60 × 4 elements at L = 30 to the four decimals shown: the same checks;
