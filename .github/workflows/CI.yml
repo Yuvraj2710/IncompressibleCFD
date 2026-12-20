@@ -1,7 +1,8 @@
 name: CI
 
 # Pull requests run the test suite. Pushes to master, a weekly run and manual runs add the long
-# validations (THOROUGH=1), so Release.yml tags only a commit that passed them.
+# validations (THOROUGH=1), so Release.yml tags only a commit that passed them. Coverage slows the
+# validations several times over, so only the jobs without it run them.
 on:
   push:
     branches: [master]
@@ -26,7 +27,7 @@ jobs:
     name: Julia ${{ matrix.julia-version }} on ${{ matrix.os }}${{ matrix.group && format(', group {0}', matrix.group) || '' }}
     runs-on: ${{ matrix.os }}
     env:
-      THOROUGH: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || inputs.thorough) && '1' || '' }}
+      THOROUGH: ${{ !matrix.coverage && (github.event_name == 'push' || github.event_name == 'schedule' || inputs.thorough) && '1' || '' }}
       TEST_GROUP: ${{ matrix.group }}   # empty on macOS, where every group runs
     strategy:
       fail-fast: false

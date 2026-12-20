@@ -79,8 +79,8 @@ end
     @test c.ψ ≈ -0.16 atol = 1e-12
 end
 
-# The long runs, about a minute each, only when THOROUGH is set, as CI does on pushes to master,
-# weekly and on demand.
+# The long runs, about a minute each, only when THOROUGH is set, as CI's jobs without coverage do
+# on pushes to master, weekly and on demand.
 if get(ENV, "THOROUGH", "") == "1"
     # The step on the DGSEM, 30 × 4 elements of degree 4 (0.5 × 0.25) in a channel 15 long, which
     # changes the points from L = 30's by less than 1e-4 (the outflow's position): steady without
