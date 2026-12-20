@@ -13,6 +13,13 @@ the release notes.
 
 ## [Unreleased]
 
+### Changed
+
+- CI runs the test suite on macOS in one job per Julia version, two jobs where there were six, and
+  in its three parallel groups on Linux only. macOS runners are scarce: with a job per group the
+  runs waited for them, and GitHub often cancelled one before it started, which failed the run and
+  kept a release untagged until the job was run again.
+
 ## [0.6.0] - 2026-12-18
 
 The discontinuous Galerkin spectral element method (the roadmap's DGSEM phase, D1 to D4):

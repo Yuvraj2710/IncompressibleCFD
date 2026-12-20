@@ -1089,9 +1089,9 @@ julia --project=test test/runtests.jl
 ```
 
 The summary gives each file's time and those of its test sets. `TEST_GROUP=1`, `2` or `3` runs one
-of the three groups that CI runs as parallel jobs, and `THOROUGH=1` adds the long validations, as CI
-does on pushes to master, weekly and on demand: the backward-facing step on the DGSEM and on
-960 × 32 cells.
+of the three groups that CI runs as parallel jobs on Linux, and `THOROUGH=1` adds the long
+validations, as CI does on pushes to master, weekly and on demand: the backward-facing step on the
+DGSEM and on 960 × 32 cells.
 
 ```bash
 TEST_GROUP=1 julia --project=test test/runtests.jl     # one group: the scalars and buoyancy
@@ -1154,7 +1154,7 @@ one); for the backward-facing step, Re = 800 with MAC2 on 480 × 16 cells (and w
 960 × 32 cells and with the DGSEM on 30 × 4 elements of degree 4); for the flows driven by
 buoyancy, coarse versions of their studies (16 or 32 cells across, or 16 × 128 for the tall cavity's
 start); for the non-Newtonian cavity, Bingham plastics against Syrakos et al. and power-law fluids
-against Li et al. and Neofytou on 32 × 32 and 64 × 64 cells. CI runs it on Julia LTS and stable
-across Linux and macOS, a job for each group, and the three jobs on Linux with Julia stable upload
-the coverage of `src/` to Codecov, whose project and patch checks ([codecov.yml](codecov.yml))
-report on pull requests once all three have.
+against Li et al. and Neofytou on 32 × 32 and 64 × 64 cells. CI runs it on Julia LTS and stable:
+on Linux in a job for each group, and on macOS, whose runners are scarce, in one job for each
+version. The three jobs on Linux with Julia stable upload the coverage of `src/` to Codecov, whose
+project and patch checks ([codecov.yml](codecov.yml)) report on pull requests once all three have.
