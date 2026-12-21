@@ -175,16 +175,18 @@ Params(; Re::Real = 100.0, ulid::Real = 1.0) = Params(Re, ulid, abs(ulid) / Re) 
 # The state of a MAC discretization, and the grid it lives on. The transported scalars, named as
 # in scalars(pb), sit at the cell centres with one ghost layer: C.name[i+1, j+1] is the value at
 # the centre of cell (i, j), each array (Nx+2) x (Ny+2).
-struct Fields{G<:Grid, S<:NamedTuple}
+struct Fields{G<:Grid, S<:NamedTuple, T}
     U::Matrix{Float64}
     V::Matrix{Float64}
     P::Matrix{Float64}
     C::S
     grid::G
+    T::T                        # a turbulence model's fields, (k = ..., ε = ...) like a scalar's, or nothing
 end
 
 # One scalar array for each entry of sc, named alike: mapping over sc keeps its names in the type,
-# where NamedTuple{keys(sc)} hides them from inference on Julia 1.10.
-Fields(g::Grid, sc::NamedTuple = (;)) =
+# where NamedTuple{keys(sc)} hides them from inference on Julia 1.10. With turbulent, k and ε too.
+Fields(g::Grid, sc::NamedTuple = (;), turbulent::Bool = false) =
     Fields(zeros(g.Nx + 1, g.Ny + 2), zeros(g.Nx + 2, g.Ny + 1), zeros(g.Nx, g.Ny),
-           map(_ -> zeros(g.Nx + 2, g.Ny + 2), sc), g)
+           map(_ -> zeros(g.Nx + 2, g.Ny + 2), sc), g,
+           turbulent ? (k = zeros(g.Nx + 2, g.Ny + 2), ε = zeros(g.Nx + 2, g.Ny + 2)) : nothing)
