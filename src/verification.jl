@@ -10,7 +10,8 @@ per_scalar(f, pb) = (names = keys(scalars(pb)); NamedTuple{names}(map(f, names))
 
 # Max velocity and pressure errors for each n and the observed orders, at the steady state or, with
 # tend, at that time (with steps dt if given; keep them small enough for the spatial error to dominate).
-# The same for each transported scalar of the problem, by name: ec.name and order_c.name.
+# The same for each transported scalar of the problem, by name: ec.name and order_c.name, and for a
+# turbulence model's fields: et.k and order_t.k for k-ε (empty without a turbulence model).
 function mms_convergence(make, ns; pb = ManufacturedSolution(), ts = RK3CN(), tol = 1e-10, maxit = 400_000,
                          tend = nothing, dt = nothing)
     errs = map(ns) do n
@@ -19,12 +20,15 @@ function mms_convergence(make, ns; pb = ManufacturedSolution(), ts = RK3CN(), to
         tend === nothing && s.residual > tol &&
             @warn "n = $n stopped at residual $(s.residual) > tol = $tol; its errors include iteration error"
         (velocity_error(d, s.state, pb, s.t), pressure_error(d, s.state, pb, s.t),
-         has_scalars(pb) ? scalar_error(d, s.state, pb, s.t) : (;))
+         has_scalars(pb) ? scalar_error(d, s.state, pb, s.t) : (;),
+         has_turbulence(pb) ? turbulence_error(d, s.state, pb, s.t) : (;))
     end
     eu, ep = getindex.(errs, 1), getindex.(errs, 2)
     ec = per_scalar(name -> map(e -> e[3][name], errs), pb)
+    names = keys(first(errs)[4])
+    et = NamedTuple{names}(map(name -> map(e -> e[4][name], errs), names))
     return (; ns, eu, ep, order_u = order_of(eu, ns), order_p = order_of(ep, ns),
-              ec, order_c = map(e -> order_of(e, ns), ec))
+              ec, order_c = map(e -> order_of(e, ns), ec), et, order_t = map(e -> order_of(e, ns), et))
 end
 
 # Temporal order of a time scheme with the transient manufactured solution, whose forcing varies in
