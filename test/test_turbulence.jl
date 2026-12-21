@@ -1,0 +1,209 @@
+# The k-ε model (src/turbulence.jl, src/mac/turbulence.jl): its constants and wall functions, the
+# conditions of k and ε, the problems that carry it, MAC2's viscosity and wall stress with it, the
+# decay of homogeneous turbulence (the time integration of k and ε), a manufactured solution
+# (second order in space), and steps that allocate nothing. The channel against Lee & Moser's DNS
+# is the example examples/turbulent_channel.
+
+@testset "the k-ε model" begin
+    m = KEpsilon()
+    @test (m.Cμ, m.C1, m.C2, m.σk, m.σε, m.κ, m.E) == (0.09, 1.44, 1.92, 1.0, 1.3, 0.41, 9.8)
+    @test m.wall_functions && m.scheme isa VanLeer
+    @test m.ylam ≈ log(m.E * m.ylam) / m.κ rtol = 1e-14                # where the log law meets u⁺ = y⁺
+    @test 11.5 < m.ylam < 11.6
+    @test ICFD.eddy_viscosity(m, 2.0, 0.5) ≈ 0.09 * 4 / 0.5
+    for kw in ((Cμ = 0.0,), (C2 = -1.0,), (σε = Inf,), (κ = NaN,), (E = 1.0,))
+        @test_throws ArgumentError KEpsilon(; kw...)
+    end
+    @test_throws ArgumentError KEpsilon(scheme = :upwind)
+    @test_throws ArgumentError KEpsilon(bcs = (k = 1.0,))
+    @test_throws ArgumentError KEpsilon(initial = (ε = 1.0, k = 1.0))
+    @test occursin("comes from the fields the flow carries", errmsg(() -> m(0.0, 0.0, 0.0, 1.0)))
+
+    # Above y_lam the wall's viscosity gives the log law's shear stress: u_p on the log law of
+    # friction velocity u* = Cμ^(1/4) √k makes it u*², and then the wall cell's production is its ε.
+    ν, yp = 1e-3, 0.05
+    for k in (0.5, 1.0, 3.0)                                           # y* = 19 to 47
+        us = m.Cμ^0.25 * sqrt(k)
+        up = us * log(m.E * us * yp / ν) / m.κ
+        @test ICFD.wall_viscosity(m, ν, k, yp) * up / yp ≈ us^2 rtol = 1e-12
+        @test ICFD.wall_production(m, us^2, k, yp) ≈ ICFD.wall_dissipation(m, k, yp) rtol = 1e-12
+    end
+    klam = (m.ylam * ν / (yp * m.Cμ^0.25))^2                           # y* = y_lam
+    @test ICFD.wall_viscosity(m, ν, 0.999klam, yp) == ν                 # viscous below,
+    @test ICFD.wall_viscosity(m, ν, 1.001klam, yp) ≈ ν rtol = 1e-3      # and continuous
+    @test ICFD.wall_viscosity(m, ν, 0.0, yp) == ν && ICFD.wall_dissipation(m, 0.0, yp) == 0
+end
+
+@testset "the conditions of k and ε" begin
+    bcs = ICFD.turbulence_bcs(KEpsilon(), ICFD.boundary_conditions(TurbulentChannel()))
+    @test bcs.k === bcs.ε
+    @test bcs.k.south isa Neumann && bcs.k.north isa Neumann && bcs.k.east isa Periodic && bcs.k.west isa Periodic
+    run1(pb, d = MAC2(4, 8)) = errmsg(() -> simulate(pb, d, RK3CN(); maxit = 1))
+    # a wall without wall functions, and an inflow, need conditions of their own
+    @test occursin("without wall functions", run1(TurbulentChannel(model = KEpsilon(wall_functions = false))))
+    @test occursin("an inflow needs the values of k and ε", run1(WithViscosity(PoiseuilleFlow(periodic = false), KEpsilon()), MAC2(8, 4)))
+    # given ones are periodic where the flow is, and scalar conditions
+    insulated = (south = Neumann(), east = Neumann(), north = Neumann(), west = Neumann())
+    @test occursin("periodic on the sides where the flow is", run1(TurbulentChannel(model = KEpsilon(bcs = (k = insulated, ε = insulated)))))
+    bad = (south = NoSlip(), east = Periodic(), north = Neumann(), west = Periodic())
+    @test occursin("must be Dirichlet, Neumann or Periodic", run1(TurbulentChannel(model = KEpsilon(bcs = (k = bad, ε = bad)))))
+
+    # The ghosts: each side's, and at the corners the bilinear extrapolation, so that from Dirichlet
+    # sides of a linear field every ghost is exact; across a periodic side, a period away.
+    f(x, y) = 1 + 2x - 3y
+    g = ICFD.grid(MAC2(6, 4), LidDrivenCavity())
+    exact = [f(ICFD.cell_at(g.xaxis, i), ICFD.cell_at(g.yaxis, j)) for i in 1:g.Nx+2, j in 1:g.Ny+2]
+    C = copy(exact)
+    C[1, :] .= NaN; C[end, :] .= NaN; C[:, 1] .= NaN; C[:, end] .= NaN
+    sides = (south = Dirichlet((s, t) -> f(s, 0.0)), east = Dirichlet((s, t) -> f(1.0, s)),
+             north = Dirichlet((s, t) -> f(s, 1.0)), west = Dirichlet((s, t) -> f(0.0, s)))
+    ICFD.turbulence_bc!(C, g, sides, 0.0)
+    @test C ≈ exact rtol = 1e-14
+    periodic = (south = Neumann(), east = Periodic(), north = Neumann(), west = Periodic())
+    ICFD.turbulence_bc!(C, g, periodic, 0.0)
+    Nx, Ny = g.Nx, g.Ny
+    @test C[1, 1] == C[Nx+1, 1] && C[Nx+2, 1] == C[2, 1] && C[1, Ny+2] == C[Nx+1, Ny+2] && C[Nx+2, Ny+2] == C[2, Ny+2]
+    @test allocs(ICFD.turbulence_bc!, C, g, sides, 0.0) == 0
+end
+
+@testset "a problem carries its turbulence model" begin
+    pb = TurbulentChannel(Re_τ = 2000, L = 3)
+    @test ICFD.has_turbulence(pb) && ICFD.has_variable_viscosity(pb) && ICFD.viscosity_model(pb) isa KEpsilon
+    @test (@inferred ICFD.has_turbulence(pb)) && !(@inferred ICFD.has_turbulence(LidDrivenCavity()))
+    @test ICFD.domain(pb) == (3.0, 2.0) && ICFD.viscosity(pb) == 1 / 2000 && ICFD.forcing(pb, 0.3, 0.7, 1.0) == (1.0, 0.0)
+    Ub = ICFD.velocity_scale(pb)
+    @test Ub ≈ log(2000) / 0.41 + 5.2 - 1 / 0.41
+    # it starts from the 1/7 power law at the bulk velocity U_b, symmetric about the centreline
+    h = 2 / 200_000
+    @test sum(ICFD.initial_velocity(pb, 0.0, (j - 0.5) * h)[1] for j in 1:200_000) * h / 2 ≈ Ub rtol = 1e-5
+    @test ICFD.initial_velocity(pb, 0.0, 0.4) == ICFD.initial_velocity(pb, 0.0, 1.6)
+    @test_throws ArgumentError TurbulentChannel(Re_τ = 0)
+    @test_throws ArgumentError TurbulentChannel(L = Inf)
+    # the default fields at t = 0: an intensity of 5% of U and a length of 7% of the smaller side
+    fk, fε = ICFD.initial_turbulence(KEpsilon(), pb)
+    @test fk(0.1, 0.2) ≈ 1.5 * (0.05Ub)^2 && fε(0.1, 0.2) ≈ 0.09^0.75 * fk(0.0, 0.0)^1.5 / (0.07 * 2)
+    fk, fε = ICFD.initial_turbulence(KEpsilon(initial = (k = 2.0, ε = (x, y) -> x + y)), pb)
+    @test fk(0.1, 0.2) == 2 && fε(0.1, 0.2) ≈ 0.3
+    # any problem takes one through WithViscosity, but not with a variable density
+    @test ICFD.has_turbulence(WithViscosity(LidDrivenCavity(), KEpsilon()))
+    dense = WithDensity(pb, PrescribedDensity((x, y, t) -> 1 + 0.1y; bounds = (1, 1.2)))
+    @test occursin("constant density", errmsg(() -> simulate(dense, MAC2(4, 8), RK3CN(); maxit = 1)))
+end
+
+@testset "a discretization refuses a turbulence model it does not support" begin
+    pb = WithViscosity(LidDrivenCavity(Re = 1e4), KEpsilon())
+    for d in (MAC4(8), DGSEM(2, 2))
+        @test occursin("does not support turbulence models", errmsg(() -> simulate(pb, d, RK3CN(); maxit = 1)))
+    end
+    @test simulate(pb, MAC2(8), RK3CN(); maxit = 1).iters == 1
+    # the eddy viscosity has no bound known in advance, so the explicit schemes need dt
+    @test occursin("viscosity between 0.0 and Inf", errmsg(() -> simulate(pb, MAC2(8), RK3(); maxit = 1)))
+    @test simulate(pb, MAC2(8), RK3(); maxit = 1, dt = 1e-3).iters == 1
+end
+
+# The momentum's viscosity is ν + ν_t at the cells, the mean of four cells at a node, and the wall's
+# from the log law at a wall node, whose shear stress wall_shear_stress gives.
+@testset "MAC2's viscosity and wall stress with the k-ε model" begin
+    pb = TurbulentChannel(Re_τ = 500)
+    m, ν = ICFD.viscosity_model(pb), 1 / 500
+    d = MAC2(6, 8)
+    st, ws = ICFD.initial_state(d, pb), ICFD.workspace(d, pb, RK3CN())
+    g = st.grid
+    k, ε = st.T.k, st.T.ε
+    for j in 1:g.Ny+2, i in 1:g.Nx+2                                     # varying both ways, ghosts too
+        k[i, j] = 1 + 0.1i + 0.05j^2
+        ε[i, j] = 2 + 0.2j + 0.03i^2
+    end
+    ICFD.apply_bc!(d, st, pb, 0.0)
+    S = (zero(st.U), zero(st.V))
+    νmax = ICFD.stress_divergence!(S, d, ws, st, pb, 0.0)
+    νc, νn = ws.visc.νc, ws.visc.νn
+    @test all(νc[i, j] ≈ ν + 0.09k[i, j]^2 / ε[i, j] for i in 1:g.Nx+2, j in 1:g.Ny+2)
+    @test all(νn[i, j] ≈ (νc[i, j] + νc[i+1, j] + νc[i, j+1] + νc[i+1, j+1]) / 4 for i in 1:g.Nx+1, j in 2:g.Ny)
+    yp = ICFD.width(g.yaxis, 2) / 2
+    @test all(νn[i, 1] == ICFD.wall_viscosity(m, ν, (k[i, 2] + k[i+1, 2]) / 2, yp) > 2ν for i in 1:g.Nx+1)   # y* ≈ 40
+    @test all(νn[i, g.Ny+1] == ICFD.wall_viscosity(m, ν, (k[i, g.Ny+1] + k[i+1, g.Ny+1]) / 2, yp) for i in 1:g.Nx+1)
+    @test νmax == max(maximum(νc), maximum(νn))
+    @test ICFD.eddy_viscosity(st, pb) ≈ [0.09k[i, j]^2 / ε[i, j] for i in 2:g.Nx+1, j in 2:g.Ny+1]
+    # u_p at y_p next to the wall at rest: ν_w u_p/y_p along each wall, its ends left out
+    @test wall_shear_stress(st, pb, :south) ≈ [νn[i, 1] * st.U[i, 2] / yp for i in 2:g.Nx]
+    @test wall_shear_stress(st, pb, :north) ≈ [νn[i, g.Ny+1] * st.U[i, g.Ny+1] / yp for i in 2:g.Nx]
+    @test_throws ArgumentError wall_shear_stress(st, pb, :top)
+    @test allocs(ICFD.stress_divergence!, S, d, ws, st, pb, 0.0) == 0
+end
+
+# A cavity has cells next to two walls, which take the larger production and ε of the two: here
+# the walls' distances differ, y_p = Δx/2 = 1/16 from the side walls and Δy/2 = 1/12 from the lid
+# and the floor, and the cells next to a wall take the log law's ε from their k.
+@testset "the cells next to the walls take the log law's ε" begin
+    pb = WithViscosity(LidDrivenCavity(Re = 1e4), KEpsilon())
+    s = simulate(pb, MAC2(8, 6), RK3CN(); maxit = 200)
+    k, ε = s.state.T.k, s.state.T.ε
+    @test all(isfinite, k) && all(isfinite, ε) && all(>(0), k) && all(>(0), ε)
+    m = KEpsilon()
+    εw(k, yp) = m.Cμ^0.75 * k^1.5 / (m.κ * yp)
+    @test all(ε[i, j] ≈ εw(k[i, j], 1 / 12) for i in 3:8, j in (2, 7))          # the floor and the lid
+    @test all(ε[i, j] ≈ εw(k[i, j], 1 / 16) for i in (2, 9), j in 2:7)          # the side walls, and the corners
+    @test !any(ε[i, j] ≈ εw(k[i, j], 1 / 12) || ε[i, j] ≈ εw(k[i, j], 1 / 16) for i in 3:8, j in 3:6)
+end
+
+# With the fluid at rest and k and ε uniform, the model is the decay of homogeneous turbulence,
+# dk/dt = -ε and dε/dt = -C2 ε²/k, whose solution is k = k₀ (1 + t/τ)^-n and ε = ε₀ (1 + t/τ)^-(n+1),
+# n = 1/(C2 - 1) and τ = n k₀/ε₀. MAC2 takes the destruction point-implicitly: first order in time,
+# which k's error reaches from below (orders 0.88, 0.94, 0.97 and 0.99 from dt = 0.1 to 0.00625).
+@testset "the decay of homogeneous turbulence is first order in time" begin
+    k0, ε0, T = 1.0, 0.5, 1.0
+    m = KEpsilon(initial = (k = k0, ε = ε0))
+    pb = WithViscosity(TaylorGreenVortex(periodic = true, U0 = 0.0), m)
+    n = 1 / (m.C2 - 1)
+    τ = n * k0 / ε0
+    errs = map((0.05, 0.025, 0.0125)) do dt
+        st = simulate(pb, MAC2(4), RK3CN(); tend = T, dt).state
+        k, ε = st.T.k[2:end-1, 2:end-1], st.T.ε[2:end-1, 2:end-1]
+        @test maximum(abs, st.U) == 0 && all(==(k[1]), k) && all(==(ε[1]), ε)
+        (abs(k[1] - k0 * (1 + T / τ)^-n), abs(ε[1] - ε0 * (1 + T / τ)^-(n + 1)))
+    end
+    ek, eε = first.(errs), last.(errs)
+    @test all(o -> abs(o - 1) < 0.075, log2.(ek[1:2] ./ ek[2:3]))     # 0.94 and 0.97 observed
+    @test all(o -> abs(o - 1) < 0.075, log2.(eε[1:2] ./ eε[2:3]))     # 1.01 and 1.005
+    @test ek[end] < 3e-4 && eε[end] < 5e-4                            # 1.9e-4 and 3.0e-4
+end
+
+# manufactured_turbulence from the exact state to t = 0.5: MAC2 is second order for the velocity,
+# the pressure, k and ε, which take their exact values on the sides.
+@testset "MAC2 is second order with the k-ε model" begin
+    pb = manufactured_turbulence()
+    m = ICFD.viscosity_model(pb)
+    @test !m.wall_functions && m.bcs.k.south isa Dirichlet && ICFD.has_exact_solution(pb)
+    @test m.exact.k(0.3, 0.6, 0.0) > 0 && m.exact.ε(0.3, 0.6, 0.0) > 0
+    r = mms_convergence(n -> MAC2(n), (16, 32, 64); pb, tend = 0.5)
+    @test all(>(1.9), r.order_u) && all(>(1.95), r.order_p)                # 2.08, 1.97 and 2.04, 2.00 observed
+    @test all(>(2.0), r.order_t.k) && all(>(1.8), r.order_t.ε)             # 2.33, 2.05 and 1.84, 1.89
+    @test isempty(mms_convergence(n -> MAC2(n), (8,); tend = 0.01).et)     # none without a turbulence model
+    @test_throws ErrorException manufactured_turbulence(LidDrivenCavity())  # no exact solution
+    @test_throws ArgumentError manufactured_turbulence(manufactured_viscosity(ManufacturedSolution()))
+    @test_throws ArgumentError manufactured_turbulence(; k0 = -1.0)
+end
+
+@testset "a MAC2 step with the k-ε model allocates nothing" begin
+    function step_allocs(pb, d, ts)
+        st, ws = ICFD.initial_state(d, pb), ICFD.workspace(d, pb, ts)
+        tw = ICFD.TimeWorkspace(ICFD.velocity(st), ICFD.scalar_fields(st))
+        ICFD.advance!(st, tw, ws, d, pb, ts, 1, 0.0, 1e-3)
+        ICFD.advance_turbulence!(d, ws, st, pb, 1e-3, 1e-3)
+        return (@allocated ICFD.advance!(st, tw, ws, d, pb, ts, 2, 1e-3, 1e-3)) +
+               (@allocated ICFD.advance_turbulence!(d, ws, st, pb, 2e-3, 1e-3))
+    end
+    for (pb, d) in ((TurbulentChannel(), MAC2(4, 8)), (manufactured_turbulence(), MAC2(8)),
+                    (WithViscosity(LidDrivenCavity(Re = 1e4), KEpsilon()), MAC2(8)))
+        for ts in (RK3CN(), AB2())
+            @test step_allocs(pb, d, ts) == 0
+        end
+    end
+    # nor does simulate's loop: more steps, the same bytes
+    pb, d = TurbulentChannel(), MAC2(4, 8)
+    bytes(n; kw...) = @allocated simulate(pb, d, RK3CN(); dt = 1e-3, kw..., maxit = n)
+    bytes(5; tend = 5e-3); bytes(5; tol = 0.0)
+    @test bytes(10; tend = 1e-2) == bytes(20; tend = 2e-2)
+    @test bytes(10; tol = 0.0) == bytes(20; tol = 0.0)
+end

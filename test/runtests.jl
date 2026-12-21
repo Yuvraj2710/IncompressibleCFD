@@ -27,13 +27,13 @@ allocs(f::F, args::Vararg{Any,N}) where {F,N} = (f(args...); @allocated f(args..
 # group each belongs to. CI runs the three groups as parallel jobs on Linux, each naming its group
 # in TEST_GROUP; without it every group runs, as in CI's macOS jobs. Most of the suite's time is
 # compilation, which a group repeats for itself, so the files that run the same code share one: the
-# scalars with buoyancy, the boundary conditions with the variable viscosity and density, and the
-# DGSEM with the examples.
+# scalars with buoyancy and the turbulence model, whose fields are convected as the scalars are, the
+# boundary conditions with the variable viscosity and density, and the DGSEM with the examples.
 const FILES = ["test_pressure.jl" => 3, "test_solvers.jl" => 3, "test_convection.jl" => 3, "test_timestepping.jl" => 3,
                "test_cavity.jl" => 3, "test_interface.jl" => 2, "test_rectangles.jl" => 2,
                "test_boundary_conditions.jl" => 2, "test_scalars.jl" => 1, "test_buoyancy.jl" => 1,
-               "test_viscosity.jl" => 2, "test_density.jl" => 2, "test_stretched.jl" => 2, "test_mac4.jl" => 2,
-               "test_dgsem.jl" => 3]
+               "test_viscosity.jl" => 2, "test_density.jl" => 2, "test_turbulence.jl" => 1, "test_stretched.jl" => 2,
+               "test_mac4.jl" => 2, "test_dgsem.jl" => 3]
 const EXAMPLES_GROUP = 3
 const GROUP = get(ENV, "TEST_GROUP", "")
 GROUP in ("", "1", "2", "3") || error("TEST_GROUP is \"$GROUP\": the groups are 1, 2 and 3")
