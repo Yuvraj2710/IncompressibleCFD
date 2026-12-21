@@ -93,6 +93,15 @@ stress_divergence!(S, d::Discretization, ws, st, pb, t) = missing_method(:stress
 # stress_divergence!, and ν/ρ for (ν/ρ)∇²u with ν = viscosity(pb); ρ is the last update_density!'s
 # (ρ = ρ0 = 1 without a density model).
 update_pressure_variable!(d::Discretization, ws, st, pb) = missing_method(:update_pressure_variable!, d)
+# Optional: a turbulence model (turbulence.jl), a viscosity model whose eddy viscosity comes from
+# fields the state carries, which stress_divergence! takes as they are. After each step of the
+# flow, simulate calls advance_turbulence! to advance them from t - dt to t with the new velocity;
+# it returns their residual, U max|Δf|/(dt max|f|) over the fields f, U the velocity scale, which a
+# steady run brings below tol as it does the velocity's.
+supports_turbulence(d::Discretization, pb) = !has_turbulence(pb)
+advance_turbulence!(d::Discretization, ws, st, pb, t, dt) = missing_method(:advance_turbulence!, d)
+# Max errors of the model's fields against their exact solutions, (k = ..., ε = ...) for k-ε.
+turbulence_error(d::Discretization, st, pb, t) = missing_method(:turbulence_error, d)
 # Optional: a variable density (density.jl), called only for a problem with a density model. The
 # time schemes divide the viscous term by ρ (taking it as a variable viscosity's: stress_divergence!
 # or ν laplacian!, then divide_by_density!) and take the pressure term as (1/ρ)∇p, split as Dodd &
@@ -149,6 +158,14 @@ function check_density(d::Discretization, pb)
     supports_variable_density(d, pb) ||
         error("$(nameof(typeof(d))) does not support a variable density, but $(nameof(typeof(pb))) has one: a ",
               "discretization supports it only if it extends IncompressibleCFD.supports_variable_density (MAC2 does)")
+    return nothing
+end
+
+function check_turbulence(d::Discretization, pb)
+    validate_turbulence(pb)
+    supports_turbulence(d, pb) ||
+        error("$(nameof(typeof(d))) does not support turbulence models, but $(nameof(typeof(pb))) has one: a ",
+              "discretization supports them only if it extends IncompressibleCFD.supports_turbulence (MAC2 does)")
     return nothing
 end
 

@@ -9,6 +9,7 @@ include("scalars.jl")            # transported scalars: Scalar, Dirichlet, Neuma
 include("buoyant_flows.jl")      # natural convection: DifferentiallyHeatedCavity, RayleighBenard
 include("viscosity.jl")          # variable viscosity: PowerLaw, Bingham, Carreau, WithViscosity
 include("density.jl")            # variable density: PrescribedDensity, ScalarDensity, WithDensity
+include("turbulence.jl")         # turbulence models: KEpsilon, TurbulentChannel
 include("timestepping.jl")       # Euler, AB2, RK3, RK3CN, written against the interface
 
 include("mac/grid.jl")           # MAC2: second-order staggered finite volumes
@@ -24,6 +25,7 @@ include("mac/helmholtz.jl")
 include("mac/stepsize.jl")
 include("mac/mac2.jl")
 include("mac/scalar_transport.jl")
+include("mac/turbulence.jl")
 include("mac/stencils.jl")       # MAC4: fourth-order staggered finite differences
 include("mac/mac4.jl")
 
@@ -44,6 +46,7 @@ export Scalar, ScalarCondition, Dirichlet, Neumann, WithScalars, manufactured_sc
 export Buoyancy, DifferentiallyHeatedCavity, RayleighBenard, manufactured_buoyancy, wall_gradient
 export ViscosityModel, PrescribedViscosity, PowerLaw, Bingham, Carreau, WithViscosity, manufactured_viscosity
 export DensityModel, PrescribedDensity, ScalarDensity, WithDensity, manufactured_density
+export TurbulenceModel, KEpsilon, TurbulentChannel, manufactured_turbulence, wall_shear_stress
 export Discretization, MAC2, MAC4, DGSEM
 export TimeScheme, Euler, AB2, RK3, RK3CN
 export ConvectionScheme, Central, Blend

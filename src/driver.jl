@@ -9,6 +9,7 @@ function simulate(pb::Problem, d::Discretization, ts::TimeScheme = AB2();
     check_domain(d, pb)
     check_boundary_conditions(d, pb)
     check_scalars(d, pb)
+    check_turbulence(d, pb)                         # before the viscosity's: a turbulence model is one
     check_viscosity(d, pb)
     check_density(d, pb)
     st = initial_state(d, pb)
@@ -72,6 +73,7 @@ function run!(st, tw, ws, d, pb, ts, dt, tol, maxit, tend, verbose, callback)
         t = advance!(st, tw, ws, d, pb, ts, it, t, dt)
         res = maxabsdiff(u1, tw.old) / dt
         isempty(cs) || (res = max(res, scalar_residual(cs, tw.olds, dt)))
+        has_turbulence(pb) && (res = max(res, advance_turbulence!(d, ws, st, pb, t, dt)))
         isfinite(res) || error("simulation diverged at step $it (t = $t, dt = $dt); use a smaller dt")
         verbose && it % 1000 == 0 && println("it=$it  t=$t  residual=$res")
         callback === nothing || callback(st, t, it)

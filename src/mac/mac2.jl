@@ -42,7 +42,7 @@ supports_buoyancy(::MAC2, pb) = true
 supports_variable_viscosity(::MAC2, pb) = true
 supports_variable_density(::MAC2, pb) = true
 
-struct MACWorkspace{G, S, H, BC, SC, SH, VF, DF}
+struct MACWorkspace{G, S, H, BC, SC, SH, VF, DF, TF}
     grid::G                     # the run's grid, for the methods that take no state
     solver::S                   # FFTSolver or PressureWS; project! leaves div(u*) in solver.D
     hz::H                       # Helmholtz for implicit viscosity, otherwise nothing
@@ -53,11 +53,13 @@ struct MACWorkspace{G, S, H, BC, SC, SH, VF, DF}
     sr::Matrix{Float64}         # right-hand side and solution of a scalar's implicit diffusion
     visc::VF                    # ViscosityFields for a variable viscosity, otherwise nothing
     dens::DF                    # DensityFields for a variable density, otherwise nothing
+    turb::TF                    # TurbulenceFields for a turbulence model, otherwise nothing
 end
 
 function workspace(d::MAC2, pb::Problem, ts::TimeScheme)
     check_boundary_conditions(d, pb)
     check_scalars(d, pb)
+    check_turbulence(d, pb)                         # before the viscosity's: a turbulence model is one
     check_viscosity(d, pb)
     check_density(d, pb)
     g = grid(d, pb)
@@ -69,8 +71,9 @@ function workspace(d::MAC2, pb::Problem, ts::TimeScheme)
     shz = implicit ? map(s -> scalar_fastdiag(g, s.bcs), sc) : nothing
     visc = has_variable_viscosity(pb) ? ViscosityFields(g) : nothing
     dens = has_variable_density(pb) ? DensityFields(g) : nothing
+    turb = has_turbulence(pb) ? TurbulenceFields(g, viscosity_model(pb), bcs) : nothing
     return MACWorkspace(g, solver, hz, zeros(g.Nx, g.Ny), bcs, sc, shz, implicit ? zeros(g.Nx, g.Ny) : zeros(0, 0), visc,
-                        dens)
+                        dens, turb)
 end
 
 velocity(f::Fields) = (f.U, f.V)
@@ -84,7 +87,7 @@ centre(g::Grid, i, j) = (cell_at(g.xaxis, i), cell_at(g.yaxis, j))    # position
 function initial_state(d::AbstractMAC, pb::Problem)
     g = grid(d, pb)
     sc = scalars(pb)
-    f = Fields(g, sc)
+    f = Fields(g, sc, has_turbulence(pb))
     if has_initial_velocity(pb)
         for j in 2:g.Ny+1, i in u_unknowns(g)
             f.U[i, j] = initial_velocity(pb, uface(g, i, j)...)[1]
@@ -99,6 +102,7 @@ function initial_state(d::AbstractMAC, pb::Problem)
             C[i, j] = s.initial(centre(g, i, j)...)
         end
     end
+    has_turbulence(pb) && initial_turbulence!(f, pb)
     return f
 end
 
@@ -107,10 +111,13 @@ convection!(C::Tuple, d::MAC2, ws, st::Fields, pb::Problem, t) = convection!(C[1
 laplacian!(L::Tuple, d::MAC2, ws, st::Fields, pb::Problem, t) = laplacian!(L[1], L[2], st.U, st.V, st.grid)
 
 function stress_divergence!(S::Tuple, d::MAC2, ws::MACWorkspace, st::Fields, pb::Problem, t)
-    νmax = viscosity!(ws.visc, st.U, st.V, st.grid, viscosity_model(pb), t)
+    νmax = model_viscosity!(ws, st, pb, viscosity_model(pb), t)
     viscous_stress!(S[1], S[2], ws.visc, st.U, st.V, st.grid)
     return νmax
 end
+model_viscosity!(ws::MACWorkspace, st::Fields, pb, model::ViscosityModel, t) = viscosity!(ws.visc, st.U, st.V, st.grid, model, t)
+model_viscosity!(ws::MACWorkspace, st::Fields, pb, model::KEpsilon, t) =
+    eddy_viscosity!(ws.visc, ws.turb, st, model, viscosity(pb), ws.bcs)
 
 # MAC2 takes the run's grid from its workspace: building a stretched grid allocates.
 add_forcing!(F::Tuple, d::AbstractMAC, ws, pb::Problem, t) = add_forcing!(F, grid(d, pb), pb, t)
