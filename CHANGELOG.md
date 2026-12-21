@@ -13,6 +13,30 @@ the release notes.
 
 ## [Unreleased]
 
+### Added
+
+- The standard k-ε model with wall functions (roadmap step 11): `KEpsilon()` (Launder & Spalding
+  1974), a `TurbulenceModel`. It is a viscosity model, so any problem takes one through
+  `WithViscosity`, and its eddy viscosity ν_t = Cμk²/ε joins the fluid's in the stress. MAC2
+  carries k and ε at the cell centres and advances them after each step of the flow: convected by
+  the model's scheme (van Leer's by default), diffused and produced explicitly in substeps, and
+  destroyed point-implicitly. A steady run waits for them too. Wall functions put the cells next to
+  a no-slip wall in the log layer, where the wall's shear stress, k's production and ε are the log
+  law's. The constants, the fields' conditions, initial values, sources and exact solutions are
+  keywords. MAC4 and the DGSEM refuse a turbulence model (`supports_turbulence`,
+  `advance_turbulence!` and `turbulence_error` in the interface). Runs without one are unchanged,
+  bit for bit.
+- `TurbulentChannel(; Re_τ, L, model)`: fully developed flow between parallel walls, in wall units;
+  and `wall_shear_stress(state, pb, side)`.
+- `manufactured_turbulence(pb)`: a manufactured solution for the k-ε model, after Eça and
+  co-workers', for any problem with an exact solution. Against it MAC2 converges at second order in
+  velocity, pressure, k and ε (orders 2.00, 2.00, 2.21 and 2.12 from N = 64 to 128).
+  `mms_convergence` reports the errors and orders of k and ε as `et` and `order_t`.
+- The turbulent channel example, against Lee & Moser's (2015) DNS at Re_τ ≈ 1000, 2000 and 5200,
+  the log law and Dean's (1978) correlation. The bulk velocity is 2.0% to 2.9% above the DNS's and
+  hardly depends on where the first cells lie (y⁺ = 30 to 100), and the profile is within 3.7% of
+  the DNS's.
+
 ### Changed
 
 - CI runs the test suite on macOS in one job per Julia version, two jobs where there were six, and

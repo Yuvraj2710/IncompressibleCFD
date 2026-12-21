@@ -346,6 +346,43 @@ merge, and each phase is released as a new minor version once all its steps have
     smaller.
   - **Other features.** The DGSEM has no variable viscosity or density, and its elements are all
     of one size, until later.
+- Step 11, standard k-ε with wall functions: `KEpsilon()` (Launder & Spalding 1974), a
+  `TurbulenceModel` and so a viscosity model, which any problem takes through `WithViscosity`;
+  `TurbulentChannel(Re_τ = ...)` sets up fully developed channel flow in wall units, and
+  `manufactured_turbulence(pb)` a manufactured solution.
+  - **How MAC2 applies it.** [src/mac/turbulence.jl](src/mac/turbulence.jl). k and ε sit at the
+    cell centres with a ghost layer, as the scalars do, the corner ghosts extrapolated bilinearly
+    (or copied across a periodic side) so that every node has four cells around it. The eddy
+    viscosity enters the momentum through the variable viscosity's stress and RK3CN's
+    predictor–corrector: ν + ν_t at the cells, the mean of four cells at the nodes, and at a no-slip
+    wall's nodes the wall's viscosity νκy*/ln(Ey*), y* = Cμ^(1/4)√k y_p/ν, which with the
+    velocity's mirror ghosts makes the wall's shear stress the log law's (ν below y_lam = 11.53).
+    After each step of the flow, k and ε take a step of their own with the new velocity: their
+    convection by the model's scheme (van Leer's by default), diffusion with ν + ν_t/σ and
+    production ν_t γ̇² explicit, in as many substeps as these need, and their destruction
+    point-implicit, which keeps them positive. The cells next to a wall take the log law's
+    production τ_w u*/(κy_p), from the shear stress the momentum sees at their wall nodes, and
+    ε = u*³/(κy_p); k has no flux through the wall. The fields lag the flow by a step and are first
+    order in time, but their update keeps the discrete steady state whatever the step, and a steady
+    run waits for them too. Runs without a turbulence model repeat the earlier arithmetic bit for
+    bit.
+  - **Verification.** [test/test_turbulence.jl](test/test_turbulence.jl). On the manufactured
+    solution, the generic manufactured flow at Re = 100 with ν_t ≈ ν and a production of about ε/8,
+    run from the exact state to t = 0.5, MAC2 converges at second order in velocity, pressure, k and
+    ε (orders 2.00, 2.00, 2.21 and 2.12 from N = 64 to 128). With the fluid at rest, k and ε follow
+    the decay of homogeneous turbulence at first order in time (0.97 and 1.005 on the smallest
+    steps). The wall functions give the log law's shear stress above y_lam and the viscous one below
+    it, continuously, and make the production in a wall cell its ε in equilibrium. A step allocates
+    nothing.
+  - **Validation.** [examples/turbulent_channel/](examples/turbulent_channel/). At Re_τ = 1000, 2000
+    and 5200, with the first cells at y⁺ ≈ 30, 50 and 100, the bulk velocity is 2.0% to 2.9% above
+    Lee & Moser's DNS (C_f 4% to 6% low) and changes by at most 0.27% with y⁺_p. Against Dean's
+    correlation it goes from 4.6% above to 1.0% below as Re_τ rises, as the correlation goes from
+    1.7% below the DNS to 3.1% above. The first cells sit on the log law (within 0.2% to 1.6%), and the
+    profile is within 3.7% of the DNS from the wall to the centreline, above it by about as much as
+    the log law of κ = 0.41 and E = 9.8 lies above the DNS's (0.27 to 0.46 at y⁺ = 30 to 100).
+  - **Other discretizations.** MAC4 and the DGSEM refuse turbulence models (`supports_turbulence`),
+    and MAC2 refuses one in a fluid of variable density.
 
 ## DGSEM phase (before Phase 4)
 
@@ -359,11 +396,8 @@ and Phase 4 then as v0.7.0.
 
 ## Phase 4: turbulence (RANS)
 
-11. **Standard k-ε with wall functions** (Launder & Spalding 1974). *Verify:* manufactured
-    solutions for eddy-viscosity models (Eça and co-workers). *Validate:* fully developed channel
-    flow (periodic, driven by a pressure gradient) at Re_τ ≈ 1000–5200, where the first cell lies
-    in the log layer, against the DNS of Lee & Moser (2015), the log law, and Dean's (1978)
-    skin-friction correlation.
+Step 11, the standard k-ε model with wall functions, is [done](#done).
+
 12. **Low-Reynolds-number k-ε** on stretched grids (y⁺ ≈ 1): Chien (1982) as specified by the
     NASA Turbulence Modeling Resource, or Launder & Sharma (1974). *Validate:* channel flow at
     Re_τ = 180–590 against Moser, Kim & Mansour (1999) and Lee & Moser (2015).
@@ -492,9 +526,9 @@ of the pressure (below) made such errors grow, and RK3-CN diverged at its defaul
 64 × 64 cells on whenever both the viscosity and the density varied. The shear rate at the domain's
 corners reads V's ghosts beyond the west and east sides in the south and north rows, which an
 inflow on the south or north side used to leave stale; `apply_bc!` now sets them again. An eddy
-viscosity can reuse the stress and RK3CN's split: Smagorinsky's (step 23) is a model of γ̇ as
-models are now, while k-ε's (step 11) and WALE's need a model to see the transported scalars or the
-whole velocity gradient.
+viscosity reuses the stress and RK3CN's split: k-ε's (step 11) comes from fields of its own in the
+state, Smagorinsky's (step 23) is a model of γ̇ as models are now, and WALE's needs the whole
+velocity gradient.
 
 **Variable density** (step 9). Dodd & Ferrante's split writes (1/ρ)∇p = (1/ρ0)∇p +
 (1/ρ − 1/ρ0)∇p̂ and drops (1/ρ − 1/ρ0)∇(p − p̂), so p − p̂ sets the order. MAC2 extrapolates each
@@ -546,6 +580,23 @@ with the cells clustered toward one end (14-fold for β = 2), they clip: the per
 Taylor–Green vortex converges at 1.52 to 1.66, against 1.84 and 1.96 with central convection.
 Where the middle of the domain is not a face, the centreline profiles interpolate linearly
 between the faces either side.
+
+**k-ε** (step 11). A manufactured solution for k-ε must keep the production well away from ε.
+With the sources fixed, the equilibrium of the k-ε equations at a production P = rε has, in units
+of ε/k, the Jacobian [[2r, −(r + 1)], [C1r + C2, −2C2]]. Its determinant, 1.44r² − 4.32r + 1.92, is
+negative for 0.54 < r < 2.46: a saddle, the growth of k-ε turbulence in homogeneous shear. At
+r = 1 it grows at 0.42 ε/k, and the discrete solution left the exact one and diverged at
+t ≈ 2.2. With P ≈ ε/8 (ε₀ = 8ν⟨γ̇²⟩, k₀ = √(νε₀/Cμ), so ν_t ≈ ν) the equilibrium is stable, and the
+runs stop at t = 0.5 as the other transient manufactured runs do. Far above ε (P ≈ 50 against
+ε ≈ 0.1 in a first attempt) the production's discretization error swamps k's balance. k and ε
+need a limiter: convected centrally by an explicit step they went unstable at a cell Péclet number
+of 16. The wall's viscosity sits at the wall's nodes, where the stress takes the velocity's mirror
+ghosts, so ν_w = νκy*/ln(Ey*) makes ν_w u_p/y_p the log law's shear stress exactly, and it equals
+ν at y_lam, where the log law meets u⁺ = y⁺. The wall cells' production is then the log law's from
+the shear stress the momentum sees, and in equilibrium it equals their ε. Elsewhere on a side with
+Dirichlet ghosts the mean of four cells at a node is the side's value to second order. Euler, AB2
+and RK3 need `dt`, as the eddy viscosity has no bound known in advance; RK3CN's default step does
+not depend on the viscosity.
 
 **Bit-identical cavity results.** Write a generalized kernel as (f_e − f_w + r f_n − r f_s)/Δx with
 r = Δx/Δy, multiplying term by term and keeping the left-to-right order; with r = 1.0 it repeats
