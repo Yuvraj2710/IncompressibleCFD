@@ -54,6 +54,25 @@ end
     @test  0.49 < r.upper.ψ <  0.55                         # Gartling  0.5064
 end
 
+# Erturk's configuration at N = 16 (640 × 16 cells, about 30 s): the parabola enters an inlet
+# channel 10 long whose floor is a solid block, RK3 as blocks take explicit schemes. Steady and
+# divergence-free, every column carrying the inflow's flux (ahead of the step through the channel
+# above the block, whose faces inside it are zero or ghosts), and the three eddy points measured
+# from the step about 0.16 shorter than without the inlet channel on the same cells (5.21, 3.59 and
+# 8.99), as Erturk's are shorter than Gartling's.
+@testset "Re = 800 with an inlet channel, N = 16" begin
+    s = simulate(BackwardFacingStep(inlet = 10.0), MAC2(640, 16), RK3(); tol = 1e-6)
+    st = s.state
+    @test s.residual <= 1e-6 && s.divmax < 1e-10
+    dy, i = st.grid.dy, 161                                 # the column of faces on the step
+    @test maximum(abs.(flux(st.U[1:i, 9:end], dy) .- (0.5 + dy^2))) < 1e-13
+    @test maximum(abs.(flux(st.U[i:end, :], dy) .- (0.5 + dy^2))) < 1e-13
+    r = analyse(st.U[i:end, :], st.V[i:end, :], st.grid.dx, dy)
+    @test 4.9 < r.x1 < 5.15                                 # observed 5.043; Erturk 5.917
+    @test 3.3 < r.x2 < 3.55                                 # observed 3.438; Erturk 4.738
+    @test 8.7 < r.x3 < 8.93                                 # observed 8.830; Erturk 10.2765
+end
+
 # The DGSEM's scoring helpers against known answers, on 3 × 2 elements of degree 4 over 3 × 1:
 # derivatives and integrals exact for polynomials of degree p (at the ends, inside an element, on a
 # face), the zeros of a wall flow, and an eddy's centre where ψ is a known bowl.
