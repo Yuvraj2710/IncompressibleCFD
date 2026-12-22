@@ -1,19 +1,20 @@
 # Turbulent channel
 
-Fully developed turbulent flow between two parallel walls, with two kinds of k-ε model:
+Fully developed turbulent flow between two parallel walls, with two kinds of turbulence model:
 
-- the standard model with wall functions (Launder & Spalding 1974), at Re_τ ≈ 1000, 2000 and
+- the standard k-ε model with wall functions (Launder & Spalding 1974), at Re_τ ≈ 1000, 2000 and
   5200, against Lee & Moser's (2015) DNS, the log law and Dean's (1978) skin-friction correlation;
-- the low-Reynolds-number models of Launder & Sharma (1974) and Chien (1982), which resolve the
-  viscous sublayer, at Re_τ ≈ 180 to 590, against the DNS of Moser, Kim & Mansour (1999) and Lee &
-  Moser (2015).
+- models that resolve the viscous sublayer, at Re_τ ≈ 180 to 590, against the DNS of Moser, Kim &
+  Mansour (1999) and Lee & Moser (2015): the low-Reynolds-number k-ε models of Launder & Sharma
+  (1974) and Chien (1982), Wilcox's (2006) k-ω, Menter's (1994) SST and the model of Spalart &
+  Allmaras (1992).
 
 `TurbulentChannel(Re_τ = ...)` puts the walls at y = 0 and y = 2, so the half height is δ = 1. The
 flow is periodic along x, over a length of 1 by default. A body force f = (1, 0) stands for the
 mean pressure gradient, so in the steady state the wall's shear stress is u_τ² = 1. Lengths are
 therefore in δ, velocities in the friction velocity u_τ, and ν = 1/Re_τ. The flow is uniform along
-x, so 4 cells along it are enough. It starts from the 1/7 power law, with k and ε at the model's
-defaults.
+x, so 4 cells along it are enough. It starts from the 1/7 power law, with the turbulence model's
+fields at its defaults.
 
 ## Reference data
 
@@ -77,14 +78,17 @@ C_f = 2/U_b⁺².
 - **Against Dean**, U_b⁺ goes from 4.6% above to 1.0% below as Re_τ rises. This follows the
   correlation's own departure from the DNS, given above.
 
-## Low-Reynolds-number models
+## Resolving the viscous sublayer
 
-`LaunderSharmaKEpsilon()` and `ChienKEpsilon()` resolve the viscous sublayer, so the cells next to
-the walls must be fine: the runs cluster 4 × Ny cells at the walls with `ClusteredSpacing(2.5)`
-along y, which puts the first centres at y⁺_1 ≈ 0.067 Re_τ/Ny. Each runs at the DNS's own Re_τ on
-Ny = 64, 128 and 256 cells, with RK3CN until the residuals fall below 1e-8. The channel is 4 long
-and the step dt = 0.05: the flow is uniform along x, so the length only sets the step that
-convection along it allows (the default step would follow the smallest cells).
+Five models resolve the viscous sublayer: the low-Reynolds-number k-ε models
+`LaunderSharmaKEpsilon()` and `ChienKEpsilon()`, Wilcox's `KOmega()`, Menter's `KOmegaSST()` and
+`SpalartAllmaras()`. k and ν̃ vanish on the walls, and the k-ω models hold ω at its sublayer value
+6ν/(βy²) in the cells next to them. Those cells must be fine: the runs cluster 4 × Ny cells at the
+walls with `ClusteredSpacing(2.5)` along y, which puts the first centres at
+y⁺_1 ≈ 0.067 Re_τ/Ny. Each model runs at the DNS's own Re_τ on Ny = 64, 128 and 256 cells, with
+RK3CN until the residuals fall below 1e-8. The channel is 4 long and the step dt = 0.05: the flow
+is uniform along x, so the length only sets the step that convection along it allows (the default
+step would follow the smallest cells).
 
 The bulk velocity on the three grids:
 
@@ -92,12 +96,24 @@ The bulk velocity on the three grids:
 |---|---|---|---|---|---|---|
 | 178.12 | Chien | 16.236 | 16.318 | 16.338 | 15.679 | +4.21% |
 | | Launder–Sharma | 16.208 | 16.701 | 16.842 | | +7.42% |
+| | k-ω | 15.383 | 15.221 | 15.146 | | −3.40% |
+| | SST | 15.318 | 15.225 | 15.167 | | −3.26% |
+| | Spalart–Allmaras | 15.820 | 15.834 | 15.846 | | +1.07% |
 | 392.24 | Chien | 18.126 | 18.257 | 18.290 | 17.545 | +4.25% |
 | | Launder–Sharma | 17.678 | 18.467 | 18.707 | | +6.62% |
+| | k-ω | 17.989 | 17.697 | 17.540 | | −0.03% |
+| | SST | 17.676 | 17.473 | 17.344 | | −1.15% |
+| | Spalart–Allmaras | 17.550 | 17.606 | 17.627 | | +0.47% |
 | 543.50 | Chien | 18.833 | 19.006 | 19.047 | 18.399 | +3.52% |
 | | Launder–Sharma | 18.130 | 19.131 | 19.447 | | +5.69% |
+| | k-ω | 19.061 | 18.710 | 18.504 | | +0.57% |
+| | SST | 18.679 | 18.407 | 18.229 | | −0.93% |
+| | Spalart–Allmaras | 18.272 | 18.357 | 18.385 | | −0.08% |
 | 587.19 | Chien | 18.995 | 19.181 | 19.224 | 18.654 | +3.06% |
 | | Launder–Sharma | 18.227 | 19.280 | 19.619 | | +5.18% |
+| | k-ω | 19.315 | 18.951 | 18.732 | | +0.42% |
+| | SST | 18.918 | 18.631 | 18.442 | | −1.14% |
+| | Spalart–Allmaras | 18.443 | 18.537 | 18.567 | | −0.47% |
 
 y⁺_1 is 0.20 to 0.67 on 64 cells, 0.10 to 0.32 on 128 and 0.05 to 0.16 on 256. On 256 cells, the
 centreline velocity U_c⁺ (from the even parabola through the two cells nearest the centreline), the
@@ -108,33 +124,66 @@ peak of k⁺ with its height:
 |---|---|---|---|---|---|---|---|
 | 178.12 | Chien | 19.118 | 18.301 | 5.78% | 3.921 | 20.8 | 4.105 at 15.3 |
 | | Launder–Sharma | 19.776 | | 8.42% | 2.842 | 21.7 | |
+| | k-ω | 17.717 | | 7.27% | 2.287 | 28.6 | |
+| | SST | 17.642 | | 7.47% | 2.284 | 28.6 | |
+| | Spalart–Allmaras | 18.443 | | 3.35% | | | |
 | 392.24 | Chien | 20.722 | 20.133 | 6.29% | 4.383 | 22.9 | 4.559 at 15.5 |
 | | Launder–Sharma | 21.250 | | 7.99% | 3.098 | 24.0 | |
+| | k-ω | 19.896 | | 4.69% | 2.647 | 40.6 | |
+| | SST | 19.544 | | 5.62% | 2.630 | 38.9 | |
+| | Spalart–Allmaras | 19.974 | | 5.17% | | | |
 | 543.50 | Chien | 21.415 | 21.000 | 5.38% | 4.494 | 22.7 | 4.716 at 15.9 |
 | | Launder–Sharma | 21.903 | | 7.02% | 3.162 | 25.0 | |
+| | k-ω | 20.799 | | 4.29% | 2.756 | 45.5 | |
+| | SST | 20.354 | | 5.39% | 2.736 | 45.5 | |
+| | Spalart–Allmaras | 20.693 | | 5.40% | | | |
 | 587.19 | Chien | 21.583 | 21.263 | 4.91% | 4.516 | 23.3 | 4.744 at 15.9 |
 | | Launder–Sharma | 22.059 | | 6.49% | 3.175 | 24.5 | |
+| | k-ω | 21.014 | | 4.40% | 2.779 | 47.0 | |
+| | SST | 20.552 | | 5.56% | 2.759 | 47.0 | |
+| | Spalart–Allmaras | 20.867 | | 5.22% | | | |
 
 The DNS's U_c⁺ and peak of k⁺ are those of the tables' points: Lee & Moser's last point lies at
 y/δ = 0.996, and over all the DNS's points the peaks of k⁺ are 0.2% higher at most, at y⁺ = 15.3,
 16.9, 17.0 and 17.6.
 
-- **Both models resolve the sublayer.** τ_w = 1 on both walls, as with wall functions. At the first
-  cells u⁺ = y⁺ to 3e-9 on 64 cells at Re_τ = 178, and k vanishes at the wall as y². On 256 cells
-  the profiles are within 0.11% of the DNS below y⁺ = 1, and within 0.44% (Chien) and 2.7%
-  (Launder–Sharma) below y⁺ = 5.
+- **All five resolve the sublayer.** τ_w = 1 on both walls, as with wall functions. At the first
+  cells u⁺ = y⁺ on 64 cells at Re_τ = 178, to 3e-9 with the k-ε models and 9e-9 with the others.
+  k vanishes at the wall as y² with the k-ε models, and faster with the k-ω models: where
+  ω = 6ν/(βy²), k grows as y^n with n(n − 1) = 6β*/β, y^3.3 with Wilcox's β = 0.0708 and y^3.2
+  with SST's 0.075. Spalart–Allmaras's ν̃ vanishes as y. On 256 cells the profiles are within 0.11%
+  of the DNS below y⁺ = 1, and below y⁺ = 5 within 0.44% (Chien), 1.4% (SST), 1.7% (k-ω), 2.1%
+  (Spalart–Allmaras) and 2.7% (Launder–Sharma).
 - **Chien's model converges at second order.** From 128 to 256 cells its U_b⁺ changes by 0.12% to
   0.22%, a quarter of the change from 64 to 128. Launder and Sharma's needs finer cells: it
   changes by 0.8% to 1.8% from 128 to 256, a third of the change before. On 512 cells at
   Re_τ = 587 (y⁺_1 = 0.08) it reaches 19.711, 0.47% above the 256 cells' 19.619, and second-order
   extrapolation puts the grid-converged value at 19.74: there the table's value lies about 0.6%
   below it.
-- **Both over-predict the bulk velocity**, and so under-predict the skin friction: Chien's model by
-  3.1% to 4.3% (C_f 6% to 8% low), Launder and Sharma's by 5.2% to 7.4% (C_f 10% to 13% low), the
-  less the higher Re_τ. The largest deviation of the profile lies in the outer layer, at
-  y⁺ = 100 to 160, where Chien's U⁺ is 0.9 to 1.1 above the DNS's and Launder and Sharma's 1.2 to 1.5.
-- **Chien's k⁺ peaks 3.9% to 4.8% below the DNS's, Launder and Sharma's 31% to 33% below.** Both
-  peak further from the wall, at y⁺ = 21 to 25 against 15 to 18.
+- **The k-ω models converge at first order.** At Re_τ = 392 the study also runs 512 cells. Over
+  64, 128, 256 and 512 cells U_b⁺ changes at the orders 2.02 and 2.00 with Chien's model, 1.72 and
+  1.91 with Launder and Sharma's and 1.44 and 1.97 with Spalart–Allmaras, but 0.90 and 1.03 with
+  k-ω and 0.65 and 0.89 with SST. From 256 to 512 cells k-ω's U_b⁺ falls a further 0.44% and SST's
+  0.40%, to 17.463 and 17.274, and first-order extrapolation puts their limits near 17.39 and
+  17.20, 0.9% and 1.9% below the DNS. The cause is ω's sublayer profile, 6ν/(βy²), singular at the
+  wall: with Menter's (1994) wall condition instead, ω on the wall ten times the sublayer value at
+  the first centre, k-ω converges at first order too (17.966, 17.686 and 17.535 on 64 to 256
+  cells), whereas holding ω at its sublayer value in every cell below y⁺ = 2.5 cuts the change from
+  256 to 512 cells to 0.010 (k-ω) and 0.003 (SST), at 17.372 and 17.180. That takes y⁺, and so
+  u_τ, along every wall, so the models hold ω in the cells next to the walls only.
+- **The k-ε models over-predict the bulk velocity**, and so under-predict the skin friction:
+  Chien's model by 3.1% to 4.3% (C_f 6% to 8% low), Launder and Sharma's by 5.2% to 7.4% (C_f 10%
+  to 13% low), the less the higher Re_τ. The largest deviation of the profile lies in the outer
+  layer, at y⁺ = 100 to 160, where Chien's U⁺ is 0.9 to 1.1 above the DNS's and Launder and
+  Sharma's 1.2 to 1.5.
+- **k-ω, SST and Spalart–Allmaras come closer.** On 256 cells, with Spalart–Allmaras U_b⁺ lies
+  within 1.1% of the DNS's at every Re_τ. With k-ω and SST it lies 3.4% and 3.3% below at
+  Re_τ = 178 and within 0.6% and 1.2% at the higher Re_τ, but falls further on finer cells, as
+  above. Their profiles deviate most in the buffer layer: k-ω's and SST's U⁺ lies 0.5 to 1.0 below
+  the DNS's near y⁺ = 25, and Spalart–Allmaras's 0.3 to 0.5 above it at y⁺ = 10 to 13.
+- **Chien's k⁺ peaks 3.9% to 4.8% below the DNS's, Launder and Sharma's 31% to 33% below**, and
+  k-ω's and SST's 41% to 44% below. All four peak further from the wall: the k-ε models at
+  y⁺ = 21 to 25 and the k-ω models at 29 to 47, against 15 to 18.
 - **Launder and Sharma's model also has the laminar solution, k = 0.** Started from the default
   fields with dt = 0.2 on a channel 16 long (the same Courant number along it), its turbulence died
   away at Re_τ = 587 on 256 cells, and the flow went to the laminar channel's U_b⁺ = Re_τ/3. With
@@ -146,7 +195,7 @@ y/δ = 0.996, and over all the DNS's points the peaks of k⁺ are 0.2% higher at
 ```bash
 julia --project=examples -e 'using Pkg; Pkg.instantiate()'           # once
 julia --project=examples examples/turbulent_channel/channel.jl       # wall functions (about 2 minutes)
-julia --project=examples examples/turbulent_channel/low_re.jl        # the low-Reynolds-number models (about 4 minutes)
+julia --project=examples examples/turbulent_channel/low_re.jl        # the models that resolve the sublayer (about 10 minutes)
 ```
 
 channel.jl prints the wall functions' table and writes `results/turbulent_channel.png`: the profiles
@@ -155,11 +204,13 @@ total: the channel takes about 200 time units δ/u_τ to settle, and the default
 the cells, so 172 cells across need 185,000 steps. k and ε take up to 6 substeps per step, as
 their diffusion is explicit.
 
-low_re.jl prints the low-Reynolds-number models' tables and writes
+low_re.jl prints the tables of the models that resolve the sublayer and writes
 `results/turbulent_channel_low_re.png`: the profiles of U⁺ and k⁺ on 256 cells against the DNS.
-Launder and Sharma's model takes most of the time: on 256 cells it takes 17,000 to 20,000 steps to
-settle, Chien's under 4,000. The diffusion of k and ε̃ across y is implicit, so the fine cells at
-the walls cost no extra substeps.
+Then it runs each model at Re_τ = 392 on 64 to 512 cells and prints the orders of convergence of
+U_b⁺. Launder and Sharma's model takes most of the time: on 256 cells it takes 17,000 to 20,000
+steps to settle, Chien's under 4,000, and the k-ω models and Spalart–Allmaras 2,700 to 3,400. The
+diffusion of the models' fields across y is implicit, so the fine cells at the walls cost no extra
+substeps.
 
 ## CI check
 
@@ -180,4 +231,11 @@ the walls cost no extra substeps.
   profiles of u and k are symmetric. The first cell's u⁺ is y⁺ to 1e-6, and k grows from the first
   cell to the second as y², within 5%. U_b⁺ is 3% to 4% above the DNS's with Chien's model and 2.5%
   to 4% with Launder and Sharma's (3.55% and 3.37% observed), and the peaks of k⁺ lie between 3.85
-  and 4.05 and between 2.8 and 2.95 (3.950 and 2.879).
+  and 4.05 and between 2.8 and 2.95 (3.950 and 2.879);
+- the same with k-ω, SST and Spalart–Allmaras, in a few seconds each: the same checks of
+  convergence, divergence, τ_w, symmetry and u⁺ = y⁺ at the first cell. U_b⁺ is 1% to 2.5% below
+  the DNS's with k-ω, 1.5% to 3% below with SST and up to 2% above with Spalart–Allmaras (−1.89%,
+  −2.30% and +0.90% observed). The k-ω models' peaks of k⁺ lie between 2.25 and 2.35 (2.298 and
+  2.290), k grows from the first cell to the second faster than y², and ω holds its sublayer value
+  6ν/(βy²) in the cells next to both walls. Spalart–Allmaras's ν̃ grows from the first cell to the
+  second as y, within 1%. The fields are positive.
