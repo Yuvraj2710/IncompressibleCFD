@@ -12,6 +12,7 @@ function simulate(pb::Problem, d::Discretization, ts::TimeScheme = AB2();
     check_turbulence(d, pb)                         # before the viscosity's: a turbulence model is one
     check_viscosity(d, pb)
     check_density(d, pb)
+    check_solids(d, pb)
     st = initial_state(d, pb)
     all(map(===, velocity(st), velocity(st))) ||
         error("velocity(state) must return the state's own arrays (or views of them), not copies: ",

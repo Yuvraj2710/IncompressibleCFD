@@ -5,6 +5,7 @@ using FFTW
 include("interface.jl")          # Problem / Discretization / TimeScheme and the interface contract
 include("boundary_conditions.jl") # NoSlip, FreeSlip, Periodic, Inflow, Outflow
 include("problems.jl")           # the cavity, the backward-facing step, exact and manufactured solutions
+include("solids.jl")             # solid blocks: SolidBlock, WithSolids
 include("scalars.jl")            # transported scalars: Scalar, Dirichlet, Neumann, WithScalars, Buoyancy
 include("buoyant_flows.jl")      # natural convection: DifferentiallyHeatedCavity, RayleighBenard
 include("viscosity.jl")          # variable viscosity: PowerLaw, Bingham, Carreau, WithViscosity
@@ -13,6 +14,7 @@ include("turbulence.jl")         # turbulence models: the k-ε models, Turbulent
 include("timestepping.jl")       # Euler, AB2, RK3, RK3CN, written against the interface
 
 include("mac/grid.jl")           # MAC2: second-order staggered finite volumes
+include("mac/solids.jl")
 include("mac/boundary.jl")
 include("mac/convection.jl")
 include("mac/diffusion.jl")
@@ -41,6 +43,7 @@ include("verification.jl")       # manufactured-solution checks for any discreti
 export Problem, LidDrivenCavity, BackwardFacingStep
 export TaylorGreenVortex, CouetteFlow, PoiseuilleFlow, KovasznayFlow, StokesSecondProblem
 export ManufacturedSolution
+export SolidBlock, WithSolids, solids
 export BoundaryCondition, NoSlip, FreeSlip, Periodic, Inflow, Outflow
 export Scalar, ScalarCondition, Dirichlet, Neumann, WithScalars, manufactured_scalar
 export Buoyancy, DifferentiallyHeatedCavity, RayleighBenard, manufactured_buoyancy, wall_gradient

@@ -438,7 +438,7 @@ side_xy(side, s, Lx, Ly) = side === :south ? (s, 0.0) : side === :north ? (s, Ly
 
 viscosity_model(m::TurbulentManufactured) = m.model
 for f in (:domain, :viscosity, :velocity_scale, :boundary_conditions, :has_initial_velocity, :has_exact_solution,
-          :ramp_time, :has_cavity_walls, :scalars, :density_model, :has_forcing)
+          :ramp_time, :has_cavity_walls, :scalars, :density_model, :has_forcing, :solids)
     @eval $f(m::TurbulentManufactured) = $f(m.vm)
 end
 lid_speed(m::TurbulentManufactured, t) = lid_speed(m.vm, t)

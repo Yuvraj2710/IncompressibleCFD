@@ -112,7 +112,7 @@ struct WithViscosity{P<:Problem, M<:ViscosityModel} <: Problem
 end
 viscosity_model(w::WithViscosity) = w.model
 for f in (:domain, :viscosity, :velocity_scale, :boundary_conditions, :has_forcing, :has_initial_velocity,
-          :has_exact_solution, :ramp_time, :has_cavity_walls, :scalars, :density_model)
+          :has_exact_solution, :ramp_time, :has_cavity_walls, :scalars, :density_model, :solids)
     @eval $f(w::WithViscosity) = $f(w.pb)
 end
 lid_speed(w::WithViscosity, t) = lid_speed(w.pb, t)
@@ -181,7 +181,7 @@ function manufactured_viscosity(pb::Problem; viscosity::Union{Nothing, Viscosity
 end
 viscosity_model(m::ViscousManufactured) = m.model
 for f in (:domain, :viscosity, :velocity_scale, :boundary_conditions, :has_initial_velocity, :has_exact_solution,
-          :ramp_time, :has_cavity_walls, :scalars, :density_model)
+          :ramp_time, :has_cavity_walls, :scalars, :density_model, :solids)
     @eval $f(m::ViscousManufactured) = $f(m.pb)
 end
 lid_speed(m::ViscousManufactured, t) = lid_speed(m.pb, t)

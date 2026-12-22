@@ -69,14 +69,19 @@ tangential_end(::Periodic) = :periodic
 # rows (the four corners of V) continue the row as the side's condition does; the shear rate at the
 # domain's corners reads them (stress.jl). Beyond a closed side the west and east conditions set
 # them before an inflow on the south or north side sets the row's faces, so they are set again.
+# Solid blocks (solids.jl) go first, so that the sides' ghosts see the zeros on their faces. The
+# sides then set every face along them, an inflow's inside a block too, so afterwards the blocks'
+# faces are zeroed again and their ghosts on the closed sides take their images (close_solids!).
 function apply_bc!(U::AbstractMatrix, V::AbstractMatrix, g::Grid, bcs::NamedTuple, t)
     check_ends(g, bcs)
+    apply_solids!(U, V, g.solids)
     apply_west!(U, V, g, bcs.west, t)
     apply_east!(U, V, g, bcs.east, t)
     apply_south!(U, V, g, bcs.south, t)
     apply_north!(U, V, g, bcs.north, t)
     bcs.south isa Inflow && v_corners!(V, g, bcs, 1, t)
     bcs.north isa Inflow && v_corners!(V, g, bcs, g.Ny + 1, t)
+    close_solids!(U, V, g.solids)
     return nothing
 end
 
