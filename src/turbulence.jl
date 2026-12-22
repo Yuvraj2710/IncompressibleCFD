@@ -250,6 +250,57 @@ forcing(::TurbulentChannel, x, y, t) = (1.0, 0.0)
 has_initial_velocity(::TurbulentChannel) = true
 initial_velocity(pb::TurbulentChannel, x, y) = (8 / 7 * channel_bulk(pb.Re_τ) * max(1 - abs(1 - y), 0.0)^(1 / 7), 0.0)
 
+# Driver & Seegmiller's (1985) backward-facing step as NASA's Turbulence Modeling Resource (TMR)
+# poses it, in lengths of the step's height H = 1: a channel 8 high over the step, 9 behind it, the
+# step at x = upstream and the outflow downstream behind it. The fluid enters the channel at x = 0,
+# 1 < y < 9, at the uniform velocity 1, with turbulence of intensity Tu and viscosity ratio
+# ν_t/ν = ratio, k = 1.5 Tu² and ε = Cμ k²/(ratio ν); the channel's walls start there, so its
+# boundary layers grow along the length upstream ahead of the step. The step is the solid block
+# [0, upstream] x [0, 1] (solids.jl). Re = H/ν on the inflow's velocity. The flow starts at the
+# inflow's velocity above the step's top, and at rest below it; k and ε start at the inflow's
+# values. model is a KEpsilon with wall functions: unless it has conditions and initial fields of
+# its own, it takes the inflow's and Neumann conditions on the other sides.
+#
+# The experiment's Re_H = 36,000 is on U_ref, the channel's centreline velocity 4H ahead of the step,
+# where the boundary layer on its floor is Re_θ ≈ 5000. With the standard k-ε model and wall
+# functions the defaults give both: the boundary layers grown over 96H make U_ref about 5% faster
+# than the inflow, Re_H about 36,000, and Re_θ about 5000.
+struct TurbulentBackwardStep{M<:KEpsilon} <: Problem
+    Re::Float64
+    upstream::Float64
+    downstream::Float64
+    Tu::Float64
+    ratio::Float64
+    model::M
+end
+function TurbulentBackwardStep(; Re::Real = 34_300.0, upstream::Real = 100.0, downstream::Real = 50.0, Tu::Real = 0.01,
+                               ratio::Real = 10.0, model::KEpsilon = KEpsilon())
+    all(c -> isfinite(c) && c > 0, (Re, upstream, downstream, Tu, ratio)) ||
+        throw(ArgumentError("Re, the lengths upstream and downstream, Tu and the viscosity ratio must be positive and " *
+                            "finite; got $Re, $upstream, $downstream, $Tu and $ratio"))
+    model.wall_functions ||
+        throw(ArgumentError("the turbulent backward-facing step takes the k-ε model with wall functions, KEpsilon()"))
+    k = 1.5 * Tu^2
+    ε = model.Cμ * k^2 / (ratio / Re)
+    N = Neumann()
+    bcs = model.bcs === nothing ? (k = (south = N, east = N, north = N, west = Dirichlet(k)),
+                                   ε = (south = N, east = N, north = N, west = Dirichlet(ε))) : model.bcs
+    initial = model.initial === nothing ? (k = k, ε = ε) : model.initial
+    m = KEpsilon(model.Cμ, model.C1, model.C2, model.σk, model.σε, model.κ, model.E, model.ylam, model.wall_functions,
+                 model.scheme, bcs, initial, model.sources, model.exact)
+    return TurbulentBackwardStep(Float64(Re), Float64(upstream), Float64(downstream), Float64(Tu), Float64(ratio), m)
+end
+domain(pb::TurbulentBackwardStep) = (pb.upstream + pb.downstream, 9.0)
+viscosity(pb::TurbulentBackwardStep) = 1 / pb.Re
+viscosity_model(pb::TurbulentBackwardStep) = pb.model
+velocity_scale(::TurbulentBackwardStep) = 1.0
+step_channel_inflow(y, t) = (y > 1 ? 1.0 : 0.0, 0.0)
+boundary_conditions(::TurbulentBackwardStep) =
+    (south = NoSlip(), east = Outflow(), north = NoSlip(), west = Inflow(step_channel_inflow))
+solids(pb::TurbulentBackwardStep) = (SolidBlock((0.0, pb.upstream), (0.0, 1.0)),)
+has_initial_velocity(::TurbulentBackwardStep) = true
+initial_velocity(::TurbulentBackwardStep, x, y) = step_channel_inflow(y, 0.0)
+
 # A manufactured solution for a k-ε model, after Eça and co-workers' for eddy-viscosity models:
 # pb's exact velocity and pressure, and smooth positive fields
 #   k = k₀ Φ_k(x, y),  ε = ε₀ Φ_ε(x, y).
