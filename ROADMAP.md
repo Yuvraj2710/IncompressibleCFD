@@ -351,7 +351,7 @@ merge, and each phase is released as a new minor version once all its steps have
   `TurbulentChannel(Re_τ = ...)` sets up fully developed channel flow in wall units, and
   `manufactured_turbulence(pb)` a manufactured solution.
   - **How MAC2 applies it.** [src/mac/turbulence.jl](src/mac/turbulence.jl). k and ε sit at the
-    cell centres with a ghost layer, as the scalars do, the corner ghosts extrapolated bilinearly
+    cell centres with a ghost layer, as the scalars do, the corner ghosts extrapolated linearly
     (or copied across a periodic side) so that every node has four cells around it. The eddy
     viscosity enters the momentum through the variable viscosity's stress and RK3CN's
     predictor–corrector: ν + ν_t at the cells, the mean of four cells at the nodes, and at a no-slip
@@ -383,6 +383,41 @@ merge, and each phase is released as a new minor version once all its steps have
     the log law of κ = 0.41 and E = 9.8 lies above the DNS's (0.27 to 0.46 at y⁺ = 30 to 100).
   - **Other discretizations.** MAC4 and the DGSEM refuse turbulence models (`supports_turbulence`),
     and MAC2 refuses one in a fluid of variable density.
+- Step 12, low-Reynolds-number k-ε: `LaunderSharmaKEpsilon()` (Launder & Sharma 1974, as
+  OpenFOAM's LaunderSharmaKE takes it) and `ChienKEpsilon()` (Chien 1982, as the NASA Turbulence
+  Modeling Resource specifies it), which resolve the viscous sublayer on grids clustered at the
+  walls; `manufactured_turbulence(; model)` gives either a manufactured solution on a channel.
+  - **How MAC2 applies them.** [src/mac/turbulence.jl](src/mac/turbulence.jl). The models carry k
+    and ε̃, by default zero on a no-slip wall, with ν_t = Cμ fμ k²/ε̃ (Launder and Sharma's fμ a
+    function of Re_t = k²/(νε̃), Chien's of y⁺ = u_τ d/ν) and the extra terms D in k's equation and
+    E in ε̃'s: D taken point-implicitly as a rate D/k, Chien's E as a rate of ε̃'s destruction, and
+    Launder and Sharma's E = 2νν_t|∇∇u|² explicitly. Beyond a wall the ghosts of k and ε̃ lie on the
+    parabola through the wall's value and the two cells nearest, exact for the y² at which k
+    vanishes. The mirror image would make the diffusive flux through the wall 2νk/Δy instead of
+    zero, an error of order one that left the first cells' k at about 60% of its value. ν_t's ghost
+    is the mirror image of the cell's through ν_t on the side, zero on a wall. Chien's u_τ comes
+    from the parabola through the velocity at the three cells nearest the wall, second order where a
+    fit through the wall's own value is first order. The diffusion of k and ε̃ across y is implicit,
+    with their destruction, a tridiagonal solve along each column (cyclic across periodic sides),
+    so the cells' Δy² at the walls no longer sets the substeps: a channel on 4 × 128 cells settled
+    in 6.5 s instead of 155 s, to the same digits.
+  - **Verification.** [test/test_turbulence.jl](test/test_turbulence.jl). The manufactured solution
+    for these models is Poiseuille flow at Re = 100 with k and ε̃ as sin²(πy) times a cosine along
+    x, vanishing on the walls. MAC2 converges at second order in velocity, pressure, k and ε̃, on
+    uniform grids and on grids clustered at the walls (orders 1.89 to 2.02 from N = 64 to 128). The
+    implicit diffusion satisfies the explicit differences with the ghosts to rounding, Chien's y⁺ is
+    exact in a laminar channel, and in a cavity at Re = 100 both models' turbulence dies away,
+    leaving the laminar flow. A step allocates nothing.
+  - **Validation.** [examples/turbulent_channel/](examples/turbulent_channel/). At Re_τ = 178, 392,
+    543 and 587, on 4 × 256 cells clustered at the walls (the first centres at y⁺ = 0.05 to 0.16),
+    the profiles follow the DNS through the viscous sublayer (within 0.11% below y⁺ = 1). Both models
+    over-predict the bulk velocity, Chien's by 3.1% to 4.3% and Launder and Sharma's by 5.2% to 7.4%
+    (C_f 6% to 8% and 10% to 13% low), the less the higher Re_τ; the profiles deviate most in the
+    outer layer. Chien's peak of k⁺ is 3.9% to 4.8% below the DNS's and Launder and Sharma's 31% to
+    33%, both further from the wall (y⁺ = 21 to 25 against 15 to 18). Chien's model converges at
+    second order with the grid (0.12% to 0.22% from 128 to 256 cells). Launder and Sharma's needs
+    finer cells (0.8% to 1.8%), and it also has the laminar solution, k = 0, to which a run with a
+    step four times as long fell at Re_τ = 587.
 
 ## DGSEM phase (before Phase 4)
 
@@ -396,11 +431,9 @@ and Phase 4 then as v0.7.0.
 
 ## Phase 4: turbulence (RANS)
 
-Step 11, the standard k-ε model with wall functions, is [done](#done).
+Steps 11 and 12, the standard k-ε model with wall functions and the low-Reynolds-number k-ε
+models, are [done](#done).
 
-12. **Low-Reynolds-number k-ε** on stretched grids (y⁺ ≈ 1): Chien (1982) as specified by the
-    NASA Turbulence Modeling Resource, or Launder & Sharma (1974). *Validate:* channel flow at
-    Re_τ = 180–590 against Moser, Kim & Mansour (1999) and Lee & Moser (2015).
 13. **Turbulent backward-facing step** (Driver & Seegmiller 1985, a NASA Turbulence Modeling
     Resource validation case). *Validate:* reattachment at x/H = 6.26 ± 0.10 and velocity profiles
     at x/H = −4, 1, 4, 6, 10. The example should show k-ε's known under-prediction of the

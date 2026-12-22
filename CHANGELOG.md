@@ -36,6 +36,24 @@ the release notes.
   the log law and Dean's (1978) correlation. The bulk velocity is 2.0% to 2.9% above the DNS's and
   hardly depends on where the first cells lie (y⁺ = 30 to 100), and the profile is within 3.7% of
   the DNS's.
+- The low-Reynolds-number k-ε models (roadmap step 12): `LaunderSharmaKEpsilon()` (Launder &
+  Sharma 1974) and `ChienKEpsilon()` (Chien 1982, as NASA's Turbulence Modeling Resource specifies
+  it). They resolve the viscous sublayer on grids clustered at the walls instead of bridging it
+  with wall functions, carrying k and ε̃ (zero on a no-slip wall by default) with their damping
+  functions and near-wall terms. MAC2 puts their ghosts beyond a wall on the parabola through the
+  wall and the two cells nearest, and takes their diffusion across y implicitly, a tridiagonal
+  solve along each column, so fine cells at the walls cost no extra substeps. Runs with the
+  standard model are unchanged, bit for bit.
+- `manufactured_turbulence(pb; model)` takes either low-Reynolds-number model on a channel, by
+  default Poiseuille flow, with k and ε̃ vanishing on the walls. MAC2 converges at second order in
+  velocity, pressure, k and ε̃ on uniform grids and on grids clustered at the walls (orders 1.89 to
+  2.02 from N = 64 to 128). The standard model's manufactured sources now take ∇ν_t by differences,
+  as the force does; its errors are unchanged to four digits.
+- The turbulent channel example also runs the low-Reynolds-number models at Re_τ ≈ 180 to 590,
+  against the DNS of Moser, Kim & Mansour (1999) and Lee & Moser (2015), on 4 × 64 to 4 × 256 cells.
+  The bulk velocity is 3.1% to 4.3% above the DNS's with Chien's model, which converges at second
+  order with the grid, and 5.2% to 7.4% with Launder and Sharma's, which needs finer cells. Chien's
+  peak of k⁺ is within 5% of the DNS's, Launder and Sharma's about a third low.
 
 ### Changed
 
