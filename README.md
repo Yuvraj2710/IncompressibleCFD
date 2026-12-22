@@ -1284,7 +1284,7 @@ julia --project=test test/runtests.jl
 The summary gives each file's time and those of its test sets. `TEST_GROUP=1`, `2` or `3` runs one
 of the three groups that CI runs as parallel jobs on Linux, and `THOROUGH=1` adds the long
 validations, as CI's jobs without coverage do on pushes to master, weekly and on demand: the
-backward-facing step on the DGSEM and on 960 × 32 cells.
+backward-facing step on the DGSEM, on 960 × 32 cells and with Erturk's inlet channel.
 
 ```bash
 TEST_GROUP=1 julia --project=test test/runtests.jl     # one group: the scalars, buoyancy and turbulence
@@ -1355,9 +1355,9 @@ at Re = 100 (MAC2, MAC4 and the DGSEM) and, against Botella & Peyret at Re = 100
 convergence-order gate for MAC2 and accuracy checks for MAC4 and the DGSEM; for the flows with exact solutions,
 their orders of convergence with MAC2 and the DGSEM and three exact properties (steady Couette
 flow, the periodic Poiseuille profile's offset, the free-slip vortex as a quarter of the periodic
-one); for the backward-facing step, Re = 800 with MAC2 on 480 × 16 cells and, with Erturk's inlet
-channel, on 640 × 16 (and with `THOROUGH=1` on 960 × 32 cells and with the DGSEM on 30 × 4
-elements of degree 4); for the flows driven by
+one); for the backward-facing step, Re = 800 with MAC2 on 480 × 16 cells (and with `THOROUGH=1` on
+960 × 32 cells, with Erturk's inlet channel on 640 × 16 and with the DGSEM on 30 × 4 elements of
+degree 4); for the flows driven by
 buoyancy, coarse versions of their studies (16 or 32 cells across, or 16 × 128 for the tall cavity's
 start); for the non-Newtonian cavity, Bingham plastics against Syrakos et al. and power-law fluids
 against Li et al. and Neofytou on 32 × 32 and 64 × 64 cells; for the turbulent channel, Re_τ = 1000
