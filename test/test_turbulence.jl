@@ -13,6 +13,9 @@
     @test m.ylam ≈ log(m.E * m.ylam) / m.κ rtol = 1e-14                # where the log law meets u⁺ = y⁺
     @test 11.5 < m.ylam < 11.6
     @test ICFD.eddy_viscosity(m, 2.0, 0.5) ≈ 0.09 * 4 / 0.5
+    # at a cell it is zero where ε is not positive, as at a ghost beyond an inflow next to a wall
+    @test ICFD.cell_eddy_viscosity(m, 2.0, 0.5) == ICFD.eddy_viscosity(m, 2.0, 0.5)
+    @test ICFD.cell_eddy_viscosity(m, 2.0, 0.0) == 0 && ICFD.cell_eddy_viscosity(m, 2.0, -1e-9) == 0
     for kw in ((Cμ = 0.0,), (C2 = -1.0,), (σε = Inf,), (κ = NaN,), (E = 1.0,))
         @test_throws ArgumentError KEpsilon(; kw...)
     end

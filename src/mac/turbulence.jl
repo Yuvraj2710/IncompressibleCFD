@@ -165,7 +165,7 @@ function eddy_viscosity!(vf::ViscosityFields, tf::TurbulenceFields, st::Fields, 
     (; νc, νn, s) = vf
     νt = tf.νt
     @inbounds for j in 1:Ny+2, i in 1:Nx+2
-        νt[i, j] = eddy_viscosity(m, k[i, j], max(ε[i, j], floatmin()))
+        νt[i, j] = cell_eddy_viscosity(m, k[i, j], ε[i, j])
         νc[i, j] = ν + νt[i, j]
     end
     @inbounds for j in 1:Ny+1, i in 1:Nx+1
@@ -478,10 +478,16 @@ end
 # ν_t at every cell, ghosts included.
 function cell_viscosity!(tf::TurbulenceFields, k, ε, m::KEpsilon, ν, g::Grid, flow, t)
     @inbounds for j in 1:g.Ny+2, i in 1:g.Nx+2
-        tf.νt[i, j] = eddy_viscosity(m, k[i, j], max(ε[i, j], floatmin()))
+        tf.νt[i, j] = cell_eddy_viscosity(m, k[i, j], ε[i, j])
     end
     return nothing
 end
+
+# The standard model's ν_t at a cell, zero where ε is not positive: only at a ghost, the linear
+# extrapolation through a Dirichlet side's value, where the cell inside holds more than twice it (as
+# where an inflow meets a wall and the wall functions' ε of the cell in the corner exceeds the
+# inflow's).
+cell_eddy_viscosity(m::KEpsilon, k, ε) = ε > 0 ? eddy_viscosity(m, k, ε) : 0.0
 cell_viscosity!(tf::TurbulenceFields, k, ε, m::LowReKEpsilon, ν, g::Grid, flow, t) =
     low_re_viscosity!(tf, k, ε, m, ν, g, flow, t)
 
