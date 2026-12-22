@@ -13,8 +13,11 @@ has_turbulence(pb) = viscosity_model(pb) isa TurbulenceModel
 (m::TurbulenceModel)(x, y, t, γ̇) =
     error("the viscosity of $(nameof(typeof(m))) comes from the fields the flow carries, not from (x, y, t, γ̇)")
 
-# The standard k-ε model (Launder & Spalding 1974): the turbulent kinetic energy k and its rate of
-# dissipation ε are carried by the mean flow and diffused,
+# The k-ε models: the turbulent kinetic energy k and its rate of dissipation ε are carried by the
+# mean flow and diffused, and the state holds them as (k = ..., ε = ...).
+abstract type AbstractKEpsilon <: TurbulenceModel end
+
+# The standard k-ε model (Launder & Spalding 1974):
 #   ∂k/∂t + ∇·(u k) = ∇·[(ν + ν_t/σk) ∇k] + P - ε,
 #   ∂ε/∂t + ∇·(u ε) = ∇·[(ν + ν_t/σε) ∇ε] + (ε/k)(C1 P - C2 ε),
 # with ν_t = Cμ k²/ε and P = ν_t γ̇², γ̇² = 2 S:S. With wall_functions, the cells next to a no-slip wall
@@ -34,7 +37,7 @@ has_turbulence(pb) = viscosity_model(pb) isa TurbulenceModel
 # side ℓ, k₀ = 1.5 (0.05 U)² and ε₀ = Cμ^(3/4) k₀^(3/2)/(0.07 ℓ). sources adds (k = f, ε = g) with
 # f(x, y, t) to their equations, and exact gives their exact solutions, for manufactured solutions.
 # scheme convects both fields, van Leer's limiter by default, which keeps them positive.
-struct KEpsilon{S, B, I, Q, X} <: TurbulenceModel
+struct KEpsilon{S, B, I, Q, X} <: AbstractKEpsilon
     Cμ::Float64
     C1::Float64
     C2::Float64
@@ -57,17 +60,22 @@ function KEpsilon(; Cμ::Real = 0.09, C1::Real = 1.44, C2::Real = 1.92, σk::Rea
     all(c -> isfinite(c) && c > 0, (Cμ, C1, C2, σk, σε, κ)) && isfinite(E) && E > 1 ||
         throw(ArgumentError("the k-ε constants Cμ, C1, C2, σk, σε and κ must be positive and finite and E > 1; got " *
                             "Cμ = $Cμ, C1 = $C1, C2 = $C2, σk = $σk, σε = $σε, κ = $κ, E = $E"))
-    scheme isa ConvectionScheme || throw(ArgumentError("scheme must be a ConvectionScheme; got $(typeof(scheme))"))
-    for (name, x) in (("bcs", bcs), ("initial", initial), ("sources", sources), ("exact", exact))
-        x === nothing || x isa NamedTuple && keys(x) == (:k, :ε) ||
-            throw(ArgumentError("$name must be nothing or a NamedTuple (k = ..., ε = ...); got $x"))
-    end
+    check_kepsilon_options(scheme, bcs, initial, sources, exact)
     ylam = 11.0
     for _ in 1:100                                  # y = ln(E y)/κ, a contraction near its root
         ylam = log(E * ylam) / κ
     end
     return KEpsilon(Float64(Cμ), Float64(C1), Float64(C2), Float64(σk), Float64(σε), Float64(κ), Float64(E), ylam,
                     wall_functions, scheme, bcs, initial, sources, exact)
+end
+
+function check_kepsilon_options(scheme, bcs, initial, sources, exact)
+    scheme isa ConvectionScheme || throw(ArgumentError("scheme must be a ConvectionScheme; got $(typeof(scheme))"))
+    for (name, x) in (("bcs", bcs), ("initial", initial), ("sources", sources), ("exact", exact))
+        x === nothing || x isa NamedTuple && keys(x) == (:k, :ε) ||
+            throw(ArgumentError("$name must be nothing or a NamedTuple (k = ..., ε = ...); got $x"))
+    end
+    return nothing
 end
 
 eddy_viscosity(m::KEpsilon, k, ε) = m.Cμ * k^2 / ε
@@ -83,6 +91,77 @@ end
 wall_dissipation(m::KEpsilon, k, yp) = m.Cμ^0.75 * max(k, 0.0)^1.5 / (m.κ * yp)
 wall_production(m::KEpsilon, τw, k, yp) = τw * m.Cμ^0.25 * sqrt(max(k, 0.0)) / (m.κ * yp)
 
+# Low-Reynolds-number k-ε models resolve the viscous sublayer instead of bridging it with wall
+# functions, on grids whose cells next to a wall are fine enough for their centres to lie at y⁺ of
+# about 1 or less. They carry k and ε̃, the dissipation less its value at the wall, and both vanish
+# at a no-slip wall:
+#   ∂k/∂t + ∇·(u k) = ∇·[(ν + ν_t/σk) ∇k] + P - ε̃ - D,
+#   ∂ε̃/∂t + ∇·(u ε̃) = ∇·[(ν + ν_t/σε) ∇ε̃] + C1 (ε̃/k) P - C2 f2 ε̃²/k + E,
+# with ν_t = Cμ fμ k²/ε̃, P = ν_t γ̇² and the turbulence's Reynolds number Re_t = k²/(ν ε̃). The
+# damping functions fμ and f2 and the terms D and E carry the model across the sublayer:
+#   LaunderSharmaKEpsilon() (Launder & Sharma 1974, as OpenFOAM's LaunderSharmaKE takes it):
+#     fμ = exp(-3.4/(1 + Re_t/50)²),  f2 = 1 - 0.3 exp(-Re_t²),  D = 2ν |∇√k|²,  E = 2ν ν_t |∇∇u|²,
+#     |∇∇u|² the sum of the squares of the velocity's second derivatives; Cμ = 0.09, C1 = 1.44,
+#     C2 = 1.92, σk = 1 and σε = 1.3;
+#   ChienKEpsilon() (Chien 1982, as NASA's Turbulence Modeling Resource specifies it):
+#     fμ = 1 - exp(-0.0115 y⁺),  f2 = 1 - (0.4/1.8) exp(-(Re_t/6)²),  D = 2ν k/d²,
+#     E = -2ν (ε̃/d²) exp(-y⁺/2); Cμ = 0.09, C1 = 1.35, C2 = 1.8, σk = 1 and σε = 1.3. d is the
+#     distance to the nearest no-slip wall and y⁺ = u_τ d/ν, u_τ = √(ν |∂u_t/∂n|) being the
+#     friction velocity at the point of that wall nearest, u_t the velocity along the wall and n
+#     the distance from it. Away from every wall (d = ∞) D and E vanish and fμ = 1.
+# By default k and ε̃ vanish on a no-slip wall and take the flow's conditions elsewhere, as KEpsilon's
+# do; scheme, bcs, initial, sources and exact are as for KEpsilon, the field ε being ε̃.
+abstract type LowReDamping end
+struct LaunderSharma <: LowReDamping end
+struct Chien <: LowReDamping end
+
+struct LowReKEpsilon{F<:LowReDamping, S, B, I, Q, X} <: AbstractKEpsilon
+    damping::F
+    Cμ::Float64
+    C1::Float64
+    C2::Float64
+    σk::Float64
+    σε::Float64
+    scheme::S
+    bcs::B                      # nothing, or (k = sides, ε = sides)
+    initial::I                  # nothing, or (k = f(x, y), ε = g(x, y))
+    sources::Q                  # nothing, or (k = f(x, y, t), ε = g(x, y, t))
+    exact::X                    # nothing, or (k = f(x, y, t), ε = g(x, y, t))
+end
+const LaunderSharmaKEpsilon = LowReKEpsilon{LaunderSharma}
+const ChienKEpsilon = LowReKEpsilon{Chien}
+
+function LowReKEpsilon(damping::LowReDamping; Cμ::Real, C1::Real, C2::Real, σk::Real, σε::Real, scheme = VanLeer(),
+                       bcs = nothing, initial = nothing, sources = nothing, exact = nothing)
+    all(c -> isfinite(c) && c > 0, (Cμ, C1, C2, σk, σε)) ||
+        throw(ArgumentError("the k-ε constants Cμ, C1, C2, σk and σε must be positive and finite; got " *
+                            "Cμ = $Cμ, C1 = $C1, C2 = $C2, σk = $σk, σε = $σε"))
+    check_kepsilon_options(scheme, bcs, initial, sources, exact)
+    return LowReKEpsilon(damping, Float64(Cμ), Float64(C1), Float64(C2), Float64(σk), Float64(σε), scheme, bcs, initial,
+                         sources, exact)
+end
+LowReKEpsilon{LaunderSharma}(; Cμ::Real = 0.09, C1::Real = 1.44, C2::Real = 1.92, σk::Real = 1.0, σε::Real = 1.3, kw...) =
+    LowReKEpsilon(LaunderSharma(); Cμ, C1, C2, σk, σε, kw...)
+LowReKEpsilon{Chien}(; Cμ::Real = 0.09, C1::Real = 1.35, C2::Real = 1.8, σk::Real = 1.0, σε::Real = 1.3, kw...) =
+    LowReKEpsilon(Chien(); Cμ, C1, C2, σk, σε, kw...)
+
+# Whether the model needs the distance to the walls and y⁺.
+uses_wall_distance(::AbstractKEpsilon) = false
+uses_wall_distance(::ChienKEpsilon) = true
+
+# fμ at Re_t and y⁺, and f2 at Re_t.
+damping_μ(::LaunderSharma, Ret, yp) = exp(-3.4 / (1 + Ret / 50)^2)
+damping_μ(::Chien, Ret, yp) = -expm1(-0.0115 * yp)
+damping_2(::LaunderSharma, Ret) = 1 - 0.3 * exp(-Ret^2)
+damping_2(::Chien, Ret) = 1 - (0.4 / 1.8) * exp(-(Ret / 6)^2)
+
+# ν_t from k, ε̃ and y⁺ (which only Chien's model reads), zero where k is.
+function eddy_viscosity(m::LowReKEpsilon, k, ε, ν, yp)
+    k > 0 || return 0.0
+    ε = max(ε, floatmin())
+    return m.Cμ * damping_μ(m.damping, k^2 / (ν * ε), yp) * k^2 / ε
+end
+
 # The condition of k and ε on each side: the model's, or the flow's own.
 function turbulence_bcs(m::KEpsilon, flow)
     m.bcs === nothing || return m.bcs
@@ -95,6 +174,18 @@ function turbulence_bcs(m::KEpsilon, flow)
             throw(ArgumentError("without wall functions a no-slip wall needs conditions on k and ε: give KEpsilon " *
                                 "bcs = (k = sides, ε = sides)"))
         return Neumann()
+    end
+    sides = (south = side_bc(:south), east = side_bc(:east), north = side_bc(:north), west = side_bc(:west))
+    return (k = sides, ε = sides)
+end
+function turbulence_bcs(m::LowReKEpsilon, flow)
+    m.bcs === nothing || return m.bcs
+    side_bc(side) = begin
+        bc = flow[side]
+        bc isa Periodic && return Periodic()
+        bc isa Inflow && throw(ArgumentError("an inflow needs the values of k and ε: give the model bcs = (k = sides, " *
+                                             "ε = sides) with a Dirichlet condition on the $side side"))
+        return bc isa NoSlip ? Dirichlet(0.0) : Neumann()
     end
     sides = (south = side_bc(:south), east = side_bc(:east), north = side_bc(:north), west = side_bc(:west))
     return (k = sides, ε = sides)
@@ -119,7 +210,7 @@ function validate_turbulence(pb)
 end
 
 # The fields' values at t = 0 at (x, y): the model's, or the defaults above.
-function initial_turbulence(m::KEpsilon, pb)
+function initial_turbulence(m::AbstractKEpsilon, pb)
     if m.initial === nothing
         Lx, Ly = domain(pb)
         k0 = 1.5 * (0.05 * velocity_scale(pb))^2
@@ -159,80 +250,161 @@ forcing(::TurbulentChannel, x, y, t) = (1.0, 0.0)
 has_initial_velocity(::TurbulentChannel) = true
 initial_velocity(pb::TurbulentChannel, x, y) = (8 / 7 * channel_bulk(pb.Re_τ) * max(1 - abs(1 - y), 0.0)^(1 / 7), 0.0)
 
-# A manufactured solution for the k-ε model, after Eça and co-workers' for eddy-viscosity models:
+# A manufactured solution for a k-ε model, after Eça and co-workers' for eddy-viscosity models:
 # pb's exact velocity and pressure, and smooth positive fields
-#   k = k₀ Φ_k(x, y),  ε = ε₀ Φ_ε(x, y),
-# Φ the manufactured scalars' shape (scalars.jl) with amplitudes 0.3 and 0.2, periodic in both
-# directions and symmetric about no side. The momentum's force is pb's less ∇·[2 ν_t S(u)] along the
-# exact solution (manufactured_viscosity's, with ν + ν_t of the exact fields), and sources balance
-# the fields' equations along it, so the exact velocity, pressure, k and ε solve the k-ε equations.
-# The fields take their exact values on every side that is not periodic, without wall functions.
-# By default ν_t is as large as ν and the production P = ν_t γ̇² an eighth of ε, on average over the
-# domain: ε₀ = 8ν⟨γ̇²⟩ and k₀ = √(ν ε₀/Cμ), ⟨γ̇²⟩ the mean of the exact flow's γ̇². With the sources
-# fixed, the k-ε equations' equilibrium at P = rε is a saddle for 0.54 < r < 2.46 (det of their
-# Jacobian, 1.44r² - 4.32r + 1.92 < 0: the growth of k-ε turbulence in homogeneous shear), which
-# grows at 0.42 ε/k at r = 1, and the discrete solution would leave the exact one; below r = 0.54 it
-# is stable. Far above ε, P's discretization error would swamp k.
-struct TurbulentManufactured{P<:Problem, M<:KEpsilon} <: Problem
+#   k = k₀ Φ_k(x, y),  ε = ε₀ Φ_ε(x, y).
+# For the standard model Φ is the manufactured scalars' shape (scalars.jl) with amplitudes 0.3 and
+# 0.2, periodic in both directions and symmetric about no side, and the fields take their exact
+# values on every side that is not periodic, without wall functions. A low-Reynolds-number model's
+# fields vanish on the walls, which takes a channel: pb has no-slip walls on its south and north
+# sides and is periodic along x, as PoiseuilleFlow is (the default, at Re = 100 on the unit square),
+# and with s = sin(πy/H)
+#   Φ_k = s² (1 + 0.3 cos(2πx/L + 0.4)),  Φ_ε = s² (1 + 0.2 cos(2πx/L + 2.0)).
+# k vanishes at a wall as y², as it does in a flow; ε̃ vanishes as y² too. Chien's distance to the
+# nearest wall, and with it his y⁺ (whose u_τ comes from pb's exact velocity), has a kink at the
+# centreline. The momentum's force is pb's less ∇·[2 ν_t S(u)] along the exact solution
+# (manufactured_viscosity's, with ν + ν_t of the exact fields), and sources balance the fields'
+# equations along it, so the exact velocity, pressure, k and ε solve the model's equations; ∇ν_t
+# and, for Launder and Sharma's E, the velocity's second derivatives come from fourth-order central
+# differences with the step e = 10⁻³ min(Lx, Ly), as the force's do. model gives the constants and
+# the scheme.
+#
+# By default ν_t is as large as ν where fμ = 1 and the production P = ν_t γ̇² an eighth of ε there, on
+# average over the domain: ε₀ = 8ν⟨γ̇²⟩ and k₀ = √(ν ε₀/Cμ), ⟨γ̇²⟩ the mean of the exact flow's γ̇².
+# With the sources fixed, the k-ε equations' equilibrium at P = rε is a saddle for 0.54 < r < 2.46
+# (det of their Jacobian, 1.44r² - 4.32r + 1.92 < 0: the growth of k-ε turbulence in homogeneous
+# shear), which grows at 0.42 ε/k at r = 1, and the discrete solution would leave the exact one;
+# below r = 0.54 it is stable. Far above ε, P's discretization error would swamp k.
+struct TurbulentManufactured{P<:Problem, M<:AbstractKEpsilon} <: Problem
     vm::P                               # the ViscousManufactured whose force balances ν_t's stress
     model::M
 end
 
-struct ManufacturedTurbulence
-    model_constants::NTuple{5, Float64} # Cμ, C1, C2, σk, σε
+# The low-Reynolds-number models' shape on the channel [0, L] x [0, H]: sin(πy/H)^n (1 + a cos(2πx/L + φ)),
+# with its time derivative, gradient and Laplacian, as ManufacturedField gives them.
+struct ChannelField
+    L::Float64
+    H::Float64
+    n::Int
+    a::Float64
+    φ::Float64
+end
+function (f::ChannelField)(x, y, t)
+    kx, ky, n = 2π / f.L, π / f.H, f.n
+    X, Xx, Xxx = 1 + f.a * cos(kx * x + f.φ), -f.a * kx * sin(kx * x + f.φ), -f.a * kx^2 * cos(kx * x + f.φ)
+    sn, c = sin(ky * y), cos(ky * y)
+    s, sy, syy = sn^n, n * ky * sn^(n - 1) * c, n * ky^2 * ((n - 1) * sn^(n - 2) * c^2 - sn^n)
+    return (s * X, 0.0, s * Xx, sy * X, s * Xxx + syy * X)
+end
+
+# The exact fields along pb's exact velocity.
+struct ManufacturedTurbulence{M<:AbstractKEpsilon, P<:Problem, F}
+    model::M                            # for its constants and damping functions
+    pb::P
     ν::Float64
-    k::ManufacturedField
-    ε::ManufacturedField
+    k::F                                # Φ_k and Φ_ε: (Φ, ∂Φ/∂t, ∂Φ/∂x, ∂Φ/∂y, ∇²Φ) at (x, y, t)
+    ε::F
     k0::Float64
     ε0::Float64
+    e::Float64                          # the step of the differences
+end
+
+# y⁺ along the exact solution, for Chien's model: the distance to the nearer wall of the channel,
+# negative beyond it, times u_τ there, from pb's exact velocity, over ν.
+function exact_yplus(mt::ManufacturedTurbulence, x, y, t)
+    uses_wall_distance(mt.model) || return 0.0
+    H = domain(mt.pb)[2]
+    wall = y <= H / 2 ? 0.0 : H
+    uy = velocity_gradient(mt.pb, x, wall, t, mt.e)[2]
+    return (wall == 0 ? y : H - y) * sqrt(abs(uy) / mt.ν)
+end
+
+# ν_t of the exact fields, without eddy_viscosity's guards: smooth across a wall, where the fields
+# change sign and the differences of the force and the sources next to it reach (zero on it).
+function exact_eddy_viscosity(mt::ManufacturedTurbulence, x, y, t)
+    m = mt.model
+    k, ε = mt.k0 * mt.k(x, y, t)[1], mt.ε0 * mt.ε(x, y, t)[1]
+    ε == 0 && return 0.0
+    m isa KEpsilon && return m.Cμ * k^2 / ε
+    return m.Cμ * damping_μ(m.damping, k^2 / (mt.ν * ε), exact_yplus(mt, x, y, t)) * k^2 / ε
 end
 
 # The exact ν + ν_t, a function of (x, y, t) for PrescribedViscosity.
-struct ManufacturedEddyViscosity
-    mt::ManufacturedTurbulence
+struct ManufacturedEddyViscosity{T<:ManufacturedTurbulence}
+    mt::T
 end
-function (f::ManufacturedEddyViscosity)(x, y, t)
-    mt = f.mt
-    k, ε = mt.k0 * mt.k(x, y, t)[1], mt.ε0 * mt.ε(x, y, t)[1]
-    return mt.ν + mt.model_constants[1] * k^2 / ε
+(f::ManufacturedEddyViscosity)(x, y, t) = f.mt.ν + exact_eddy_viscosity(f.mt, x, y, t)
+
+# |∇∇u|² of pb's exact velocity, by fourth-order central differences of its gradient.
+function exact_hessian2(pb, x, y, t, e)
+    d(a, b, c, f) = (a .- 8 .* b .+ 8 .* c .- f) ./ (12e)
+    gx = d(velocity_gradient(pb, x - 2e, y, t, e), velocity_gradient(pb, x - e, y, t, e),
+           velocity_gradient(pb, x + e, y, t, e), velocity_gradient(pb, x + 2e, y, t, e))
+    gy = d(velocity_gradient(pb, x, y - 2e, t, e), velocity_gradient(pb, x, y - e, t, e),
+           velocity_gradient(pb, x, y + e, t, e), velocity_gradient(pb, x, y + 2e, t, e))
+    return sum(abs2, gx) + sum(abs2, gy)        # u_xx² + 2u_xy² + u_yy² and the same of v
 end
 
-# The sources of k (field = 1) and ε (field = 2) at (x, y, t), along the exact velocity of pb.
-struct ManufacturedTurbulenceSource{P}
-    pb::P
-    mt::ManufacturedTurbulence
+# A model's terms beyond the standard one's along the exact solution: D, E and f2.
+near_wall_source(m::KEpsilon, mt, k, kx, ky, ε, νt, yp, x, y, t) = (0.0, 0.0, 1.0)
+function near_wall_source(m::LaunderSharmaKEpsilon, mt, k, kx, ky, ε, νt, yp, x, y, t)
+    return (mt.ν * (kx^2 + ky^2) / 2k, 2mt.ν * νt * exact_hessian2(mt.pb, x, y, t, mt.e), damping_2(m.damping, k^2 / (mt.ν * ε)))
+end
+function near_wall_source(m::ChienKEpsilon, mt, k, kx, ky, ε, νt, yp, x, y, t)
+    H = domain(mt.pb)[2]
+    d = min(y, H - y)
+    return (2mt.ν * k / d^2, -2mt.ν * ε / d^2 * exp(-yp / 2), damping_2(m.damping, k^2 / (mt.ν * ε)))
+end
+
+# The sources of k (field = 1) and ε (field = 2) at (x, y, t).
+struct ManufacturedTurbulenceSource{T<:ManufacturedTurbulence}
+    mt::T
     field::Int
 end
 function (s::ManufacturedTurbulenceSource)(x, y, t)
     mt = s.mt
-    Cμ, C1, C2, σk, σε = mt.model_constants
+    m, ν, e = mt.model, mt.ν, mt.e
     k, kt, kx, ky, kl = mt.k0 .* mt.k(x, y, t)
     ε, εt, εx, εy, εl = mt.ε0 .* mt.ε(x, y, t)
-    νt = Cμ * k^2 / ε
-    νtx = Cμ * (2k * kx / ε - k^2 * εx / ε^2)
-    νty = Cμ * (2k * ky / ε - k^2 * εy / ε^2)
-    u, v = exact_solution(s.pb, x, y, t)
-    ux, uy, vx, vy = velocity_gradient(s.pb, x, y, t, 1e-3 * min(domain(s.pb)...))
+    νt = exact_eddy_viscosity(mt, x, y, t)
+    νtx = (exact_eddy_viscosity(mt, x - 2e, y, t) - 8 * exact_eddy_viscosity(mt, x - e, y, t) +
+           8 * exact_eddy_viscosity(mt, x + e, y, t) - exact_eddy_viscosity(mt, x + 2e, y, t)) / (12e)
+    νty = (exact_eddy_viscosity(mt, x, y - 2e, t) - 8 * exact_eddy_viscosity(mt, x, y - e, t) +
+           8 * exact_eddy_viscosity(mt, x, y + e, t) - exact_eddy_viscosity(mt, x, y + 2e, t)) / (12e)
+    u, v = exact_solution(mt.pb, x, y, t)
+    ux, uy, vx, vy = velocity_gradient(mt.pb, x, y, t, e)
     P = νt * (2ux^2 + 2vy^2 + (uy + vx)^2)
+    D, E, f2 = near_wall_source(m, mt, k, kx, ky, ε, νt, exact_yplus(mt, x, y, t), x, y, t)
     if s.field == 1
-        diffusion = (mt.ν + νt / σk) * kl + (νtx * kx + νty * ky) / σk
-        return kt + u * kx + v * ky - diffusion - P + ε
+        diffusion = (ν + νt / m.σk) * kl + (νtx * kx + νty * ky) / m.σk
+        return kt + u * kx + v * ky - diffusion - P + ε + D
     else
-        diffusion = (mt.ν + νt / σε) * εl + (νtx * εx + νty * εy) / σε
-        return εt + u * εx + v * εy - diffusion - (ε / k) * (C1 * P - C2 * ε)
+        diffusion = (ν + νt / m.σε) * εl + (νtx * εx + νty * εy) / m.σε
+        return εt + u * εx + v * εy - diffusion - m.C1 * (ε / k) * P + m.C2 * f2 * ε^2 / k - E
     end
 end
 
-function manufactured_turbulence(pb::Problem = ManufacturedSolution(Re = 100.0, generic = true); k0 = nothing, ε0 = nothing,
-                                 scheme = VanLeer(), kw...)
+# The model with the manufactured solution's conditions, initial fields, sources and exact fields.
+with_fields(m::KEpsilon, bcs, initial, sources, exact) =
+    KEpsilon(m.Cμ, m.C1, m.C2, m.σk, m.σε, m.κ, m.E, m.ylam, false, m.scheme, bcs, initial, sources, exact)
+with_fields(m::LowReKEpsilon, bcs, initial, sources, exact) =
+    LowReKEpsilon(m.damping, m.Cμ, m.C1, m.C2, m.σk, m.σε, m.scheme, bcs, initial, sources, exact)
+
+function manufactured_turbulence(pb::Union{Nothing, Problem} = nothing; model::AbstractKEpsilon = KEpsilon(), k0 = nothing,
+                                 ε0 = nothing)
+    low_re = model isa LowReKEpsilon
+    pb = something(pb, low_re ? PoiseuilleFlow(Re = 100.0, L = 1.0) : ManufacturedSolution(Re = 100.0, generic = true))
     check_exact(pb)
     (has_variable_viscosity(pb) || has_variable_density(pb)) &&
         throw(ArgumentError("manufactured_turbulence takes a problem of constant viscosity and density"))
+    flow = boundary_conditions(pb)
+    low_re && !(flow.south isa NoSlip && flow.north isa NoSlip && flow.west isa Periodic) &&
+        throw(ArgumentError("a low-Reynolds-number model's manufactured solution takes a channel: no-slip walls on the " *
+                            "south and north sides, periodic along x; $(nameof(typeof(pb))) has $flow"))
     Lx, Ly = domain(pb)
-    proto = KEpsilon(; kw...)
     ν = viscosity(pb)
+    e = 1e-3 * min(Lx, Ly)
     if ε0 === nothing
-        e = 1e-3 * min(Lx, Ly)
         G = sum(range(0, Lx, 65)) do x
             sum(range(0, Ly, 65)) do y
                 ux, uy, vx, vy = velocity_gradient(pb, x, y, 0.0, e)
@@ -241,15 +413,14 @@ function manufactured_turbulence(pb::Problem = ManufacturedSolution(Re = 100.0, 
         end / 65^2
         ε0 = 8ν * G
     end
-    k0 === nothing && (k0 = sqrt(ν * ε0 / proto.Cμ))
+    k0 === nothing && (k0 = sqrt(ν * ε0 / model.Cμ))
     isfinite(k0) && k0 > 0 && isfinite(ε0) && ε0 > 0 || throw(ArgumentError("k0 and ε0 must be positive and finite; got $k0 and $ε0"))
-    mt = ManufacturedTurbulence((proto.Cμ, proto.C1, proto.C2, proto.σk, proto.σε), viscosity(pb),
-                                ManufacturedField(Lx, Ly, 0.3, 0.2, false), ManufacturedField(Lx, Ly, -0.2, 0.3, false),
-                                Float64(k0), Float64(ε0))
+    fk, fε = low_re ? (ChannelField(Lx, Ly, 2, 0.3, 0.4), ChannelField(Lx, Ly, 2, 0.2, 2.0)) :
+                      (ManufacturedField(Lx, Ly, 0.3, 0.2, false), ManufacturedField(Lx, Ly, -0.2, 0.3, false))
+    mt = ManufacturedTurbulence(model, pb, ν, fk, fε, Float64(k0), Float64(ε0), e)
     νm = ManufacturedEddyViscosity(mt)
     lo, hi = extrema(νm(x, y, 0.0) for x in range(0, Lx, 65), y in range(0, Ly, 65))
     vm = manufactured_viscosity(pb; viscosity = PrescribedViscosity(νm; bounds = (lo, hi)))
-    flow = boundary_conditions(pb)
     exact_k = (x, y, t) -> mt.k0 * mt.k(x, y, t)[1]
     exact_ε = (x, y, t) -> mt.ε0 * mt.ε(x, y, t)[1]
     side_bc(f, side) = flow[side] isa Periodic ? Periodic() :
@@ -257,11 +428,11 @@ function manufactured_turbulence(pb::Problem = ManufacturedSolution(Re = 100.0, 
             (s, t) -> f(side_xy(side, s, Lx, Ly)..., t)
         end)
     sides(f) = (south = side_bc(f, :south), east = side_bc(f, :east), north = side_bc(f, :north), west = side_bc(f, :west))
-    model = KEpsilon(; kw..., wall_functions = false, scheme, bcs = (k = sides(exact_k), ε = sides(exact_ε)),
-                     initial = (k = (x, y) -> exact_k(x, y, 0.0), ε = (x, y) -> exact_ε(x, y, 0.0)),
-                     sources = (k = ManufacturedTurbulenceSource(pb, mt, 1), ε = ManufacturedTurbulenceSource(pb, mt, 2)),
-                     exact = (k = exact_k, ε = exact_ε))
-    return TurbulentManufactured(vm, model)
+    bcs = low_re ? nothing : (k = sides(exact_k), ε = sides(exact_ε))      # a low-Re model's: zero on the walls
+    m = with_fields(model, bcs, (k = (x, y) -> exact_k(x, y, 0.0), ε = (x, y) -> exact_ε(x, y, 0.0)),
+                    (k = ManufacturedTurbulenceSource(mt, 1), ε = ManufacturedTurbulenceSource(mt, 2)),
+                    (k = exact_k, ε = exact_ε))
+    return TurbulentManufactured(vm, m)
 end
 side_xy(side, s, Lx, Ly) = side === :south ? (s, 0.0) : side === :north ? (s, Ly) : side === :west ? (0.0, s) : (Lx, s)
 
