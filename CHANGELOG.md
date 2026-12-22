@@ -54,6 +54,31 @@ the release notes.
   The bulk velocity is 3.1% to 4.3% above the DNS's with Chien's model, which converges at second
   order with the grid, and 5.2% to 7.4% with Launder and Sharma's, which needs finer cells. Chien's
   peak of k⁺ is within 5% of the DNS's, Launder and Sharma's about a third low.
+- Solid blocks (roadmap step 13): `SolidBlock((x0, x1), (y0, y1))`, a rectangle of no-slip wall
+  inside the domain or against its sides, which `WithSolids(pb, blocks...)` adds to any problem
+  and a problem lists by extending `solids(pb)`. MAC2 takes blocks on its grid lines: the faces of
+  their cells carry no velocity but for ghosts that make their sides walls, and the pressure keeps
+  the rectangle's fast transforms, corrected for the blocks by the capacitance-matrix method. It
+  takes them with the explicit schemes, the FFT pressure solver and an outflow, without scalars or
+  a variable density, and with a constant viscosity or the k-ε model with wall functions, whose
+  fields have no flux through the blocks and whose wall functions line their sides. A channel
+  beside a block is the channel without it to rounding, laminar and with the k-ε model. MAC4 and
+  the DGSEM refuse blocks (`supports_solids` in the interface). Runs without blocks are unchanged,
+  bit for bit.
+- `BackwardFacingStep(; inlet)`: an inlet channel ahead of the step, its floor a solid block, as in
+  Erturk's (2008) configuration, which the backward-facing step example now runs too: extrapolated
+  from N = 16 to 64, the lower eddy's reattachment is Erturk's to the digits he gives and the upper
+  eddy's points are 2.4% and 0.3% from his.
+- `TurbulentBackwardStep(; Re, upstream, downstream, Tu, ratio, model)`: Driver & Seegmiller's
+  (1985) backward-facing step, the step a solid block and the channel's boundary layers grown from
+  a uniform inflow to the experiment's Re_θ ≈ 5000 ahead of the step; and
+  `wall_shear_stress(state, pb, n, side)` along a side of the n-th block.
+- The turbulent backward-facing step example, against Driver & Seegmiller's measurements as NASA's
+  Turbulence Modeling Resource gives them. On three grids, to 528 × 120 cells, the boundary layer
+  ahead of the step is the experiment's (Re_θ within 1.4% of 5000, C_f within 5%, the velocity
+  within 0.042), and the reattachment falls 13.5% to 22% short of the measured 6.26, as the
+  standard model's is known to, moving with the height of the cells along the step's top. From
+  x/H = 4 on, the shear layer's peak shear stress is 7% to 31% above the measured.
 
 ### Changed
 
@@ -64,6 +89,12 @@ the release notes.
 - CI's jobs that measure coverage no longer run the long validations, which coverage slows several
   times over: on pushes to master group 3's coverage job took 35 minutes with them, and the release
   waited for it. The other jobs still run them, on both Julia versions.
+
+### Fixed
+
+- The k-ε model's eddy viscosity is zero at a ghost cell whose ε is not positive, as where an inflow
+  meets a wall with wall functions and the wall cell's ε exceeds twice the inflow's. ε was taken as
+  the smallest positive number there, which made ν_t astronomically large and the run fail.
 
 ## [0.6.0] - 2026-12-18
 
