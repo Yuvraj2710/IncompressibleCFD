@@ -34,7 +34,8 @@ const FILES = ["test_pressure.jl" => 3, "test_solvers.jl" => 3, "test_convection
                "test_cavity.jl" => 3, "test_interface.jl" => 2, "test_rectangles.jl" => 2,
                "test_boundary_conditions.jl" => 2, "test_scalars.jl" => 1, "test_buoyancy.jl" => 1,
                "test_viscosity.jl" => 2, "test_density.jl" => 2, "test_turbulence.jl" => 1, "test_komega_sa.jl" => 1,
-               "test_stretched.jl" => 2, "test_mac4.jl" => 2, "test_dgsem.jl" => 3, "test_solids.jl" => 3]
+               "test_buoyant_turbulence.jl" => 1, "test_stretched.jl" => 2, "test_mac4.jl" => 2, "test_dgsem.jl" => 3,
+               "test_solids.jl" => 3]
 const EXAMPLES_GROUP = 3
 const GROUP = get(ENV, "TEST_GROUP", "")
 GROUP in ("", "1", "2", "3") || error("TEST_GROUP is \"$GROUP\": the groups are 1, 2 and 3")

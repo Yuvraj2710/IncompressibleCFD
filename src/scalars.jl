@@ -52,6 +52,9 @@ end
 # The force per unit of c - c₀, -β g.
 buoyancy_vector(b::Buoyancy) = (-b.expansion * b.gravity[1], -b.expansion * b.gravity[2])
 
+# In a turbulent flow (turbulence.jl) the scalar diffuses with κ + ν_t/σ_t, ν_t the model's eddy
+# viscosity and σ_t the turbulent Prandtl number (a turbulent Schmidt number for a species):
+# turbulent_prandtl, 0.9 by default, the usual value for heat in air.
 struct Scalar{B<:NamedTuple, S, I, E, G<:Union{Nothing, Buoyancy}}
     diffusivity::Float64        # κ
     bcs::B                      # one condition per side: (; south, east, north, west)
@@ -59,17 +62,23 @@ struct Scalar{B<:NamedTuple, S, I, E, G<:Union{Nothing, Buoyancy}}
     initial::I                  # c(x, y) at t = 0, or nothing for zero
     exact::E                    # c(x, y, t), or nothing
     buoyancy::G                 # Buoyancy, through which the scalar pushes the flow, or nothing
+    turbulent_prandtl::Float64  # σ_t
 end
 function Scalar(; diffusivity::Real, bcs::NamedTuple, source = nothing, initial = nothing, exact = nothing,
-                buoyancy::Union{Nothing, Buoyancy} = nothing)
+                buoyancy::Union{Nothing, Buoyancy} = nothing, turbulent_prandtl::Real = 0.9)
     isfinite(diffusivity) && diffusivity >= 0 ||
         throw(ArgumentError("a scalar's diffusivity must be finite and nonnegative; got $diffusivity"))
-    return Scalar(Float64(diffusivity), bcs, source, initial, exact, buoyancy)
+    isfinite(turbulent_prandtl) && turbulent_prandtl > 0 ||
+        throw(ArgumentError("a scalar's turbulent Prandtl number must be positive and finite; got $turbulent_prandtl"))
+    return Scalar(Float64(diffusivity), bcs, source, initial, exact, buoyancy, Float64(turbulent_prandtl))
 end
 
 scalars(::Problem) = (;)
 has_scalars(pb) = !isempty(scalars(pb))
 diffusivities(pb) = map(s -> s.diffusivity, scalars(pb))
+# Whether the scalars diffuse with a variable diffusivity, κ + ν_t/σ_t in a turbulent flow; the time
+# schemes then take their diffusion from scalar_diffusion! (interface.jl).
+variable_diffusion(pb) = has_scalars(pb) && has_turbulence(pb)
 # Whether a scalar pushes the flow, in which case the time schemes call add_buoyancy!. `map` over
 # the scalars' types unrolls, so this folds to a constant.
 has_buoyancy(pb) = any(map(s -> s.buoyancy !== nothing, values(scalars(pb))))
