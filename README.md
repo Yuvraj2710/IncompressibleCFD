@@ -44,10 +44,14 @@ measured ones NASA TM 110446 compiles. Driver & Seegmiller's (1985) **turbulent 
 step** validates the standard model with wall functions on a separating flow, its step a **solid
 block**: MAC2 takes rectangles of wall at rest inside the domain on its grid lines, verified against
 channels without them and validated on the laminar step with Erturk's (2008) inlet channel too.
+In a turbulent flow the scalars diffuse with the eddy viscosity, and a buoyant one feeds the k-ε
+and k-ω models or damps them, verified against manufactured solutions with every model and
+validated on **turbulent natural convection** in Betts & Bokhari's (2000) tall cavity.
 Problems, spatial discretizations and time schemes are separate modules behind a small interface,
 so a new discretization plugs into the existing time schemes and verification, as the DGSEM did
 ([Architecture](#architecture)). [ROADMAP.md](ROADMAP.md) sets out what comes next, step by step:
-turbulent natural convection, multiphase flow, each with its validation cases.
+multiphase flow, then immersed boundaries, higher Reynolds numbers and 3D, each with its
+validation cases.
 
 The scheme is a **projection (fractional-step) method** on a **staggered MAC grid**:
 
@@ -60,7 +64,7 @@ The scheme is a **projection (fractional-step) method** on a **staggered MAC gri
 - **Boussinesq buoyancy** (MAC2 and the DGSEM): a scalar with a `Buoyancy` pushes the flow with the body force −β(c − c₀)g, taken on MAC2 at each velocity face from the two cells either side and on the DGSEM at its nodes; `DifferentiallyHeatedCavity` and `RayleighBenard` set up natural convection in free-fall units
 - **variable viscosity** (MAC2): the stress ∇·[2ν S(u)] with ν from a model of the position, the time and the rate of strain (`PowerLaw`, `Bingham`, `Carreau`, `PrescribedViscosity`, or one's own), normal stresses at the cell centres and shear stresses at the nodes; RK3-CN keeps its fast implicit solves, taking a constant viscosity implicitly and the rest explicitly in a predictor–corrector
 - **variable density** (MAC2): ρ prescribed, or a function of the transported scalars so that the flow carries it; the pressure equation keeps its constant coefficient and its fast solves, the pressure term split as Dodd & Ferrante (2014) split it, and AB2, RK3 and RK3-CN are second order in time
-- **RANS turbulence** (MAC2): the standard k-ε model, its eddy viscosity ν_t = Cμk²/ε entering the momentum through the variable viscosity's stress; k and ε at the cell centres, convected by a TVD limiter (van Leer's by default), diffused and produced explicitly in substeps and destroyed point-implicitly; wall functions put the cells next to a no-slip wall in the log layer, with the log law's shear stress, production and dissipation; or the low-Reynolds-number models of Launder & Sharma and Chien resolve the viscous sublayer, k and ε̃ vanishing on the walls, with ghosts exact for the y² of k there and their diffusion across y implicit; so do Wilcox's k-ω, Menter's SST and Spalart–Allmaras, the k-ω models holding ω at its sublayer value in the cells next to the walls, SST and Spalart–Allmaras reading the distance to the nearest wall; `TurbulentChannel` sets up fully developed channel flow in wall units, and `TurbulentBackwardStep` Driver & Seegmiller's backward-facing step
+- **RANS turbulence** (MAC2): the standard k-ε model, its eddy viscosity ν_t = Cμk²/ε entering the momentum through the variable viscosity's stress; k and ε at the cell centres, convected by a TVD limiter (van Leer's by default), diffused and produced explicitly in substeps and destroyed point-implicitly; wall functions put the cells next to a no-slip wall in the log layer, with the log law's shear stress, production and dissipation; or the low-Reynolds-number models of Launder & Sharma and Chien resolve the viscous sublayer, k and ε̃ vanishing on the walls, with ghosts exact for the y² of k there and their diffusion across y implicit; so do Wilcox's k-ω, Menter's SST and Spalart–Allmaras, the k-ω models holding ω at its sublayer value in the cells next to the walls, SST and Spalart–Allmaras reading the distance to the nearest wall; `TurbulentChannel` sets up fully developed channel flow in wall units, and `TurbulentBackwardStep` Driver & Seegmiller's backward-facing step; the scalars diffuse with κ + ν_t/σ_t, and a buoyant one produces or destroys turbulence in the k-ε and k-ω models, as in Betts & Bokhari's tall cavity heated from the side
 - **solid blocks** (MAC2): rectangles of no-slip wall inside the domain or against its sides, between grid lines; the faces of their cells carry no velocity but for ghosts that make their sides walls, and the pressure keeps the rectangle's fast transforms, corrected by the capacitance-matrix method
 - a **fourth-order** discretization of the same grid (`MAC4`): fourth-order differences and interpolations inside, one-sided closures at the walls that need no pressure boundary condition, and the resulting non-symmetric pressure and viscous systems inverted exactly by **fast diagonalization** (both are separable, with nearly normal 1D factors)
 - **discontinuous Galerkin spectral elements** (`DGSEM(Kx, Ky, p)`) of any degree p on Kx × Ky rectangular elements, the velocity at Legendre–Gauss–Lobatto nodes and the pressure one degree lower at Gauss nodes: skew-symmetric convection with a local Lax–Friedrichs flux, an interior-penalty viscous term, every boundary condition imposed weakly, and an exact projection that leaves the velocity divergence-free to rounding; the pressure and viscous systems are sums of 1D operators, inverted directly by fast diagonalization (any rectangle, every boundary condition)
@@ -409,6 +413,32 @@ s = simulate(pb, step_discretization(pb; level = 1), RK3(); dt = step_dt(1), tol
 reattachment(s.state, pb)                # 5.27 step heights behind the step, against the measured 6.26
 ```
 
+**Turbulent natural convection.** In a turbulent flow a scalar diffuses with κ + ν_t/σ_t, σ_t
+being its `turbulent_prandtl` (`Scalar(...; turbulent_prandtl = 0.9)`, the default), and a buoyant
+scalar's stratification feeds the turbulence: it produces k at the rate G = ν_t B, B = −b·∇c/σ_t
+summed over the buoyant scalars, b = −βg being each one's force per unit of c. G is positive where
+the fluid is unstably stratified and destroys k where it is stable. The k-ε models add
+C1 C3 (ε/k) G to ε's equation, with C3 = tanh(|u_b|/|u_⊥|), u_b being the velocity along g and u_⊥
+across it, so that the term is whole in a layer rising along a heated wall and vanishes in one
+flowing across gravity. The k-ω models add (ω/k)[(γ + 1)C3 G − G] to ω's, what those terms become
+with ε = β*kω, as γ = C1 − 1 (SST blending γ). Each term's positive part is a source and its
+negative part a destruction, taken point-implicitly, so that the fields stay positive.
+Spalart–Allmaras has no buoyancy term: ν̃ feels the buoyancy only through the flow. MAC2 diffuses
+the scalars as it does the velocity with a variable viscosity: at a face the diffusivity is the
+mean of the cells' either side, and RK3-CN takes 1.2 times the largest implicitly and the rest
+explicitly, in a predictor–corrector. The models that resolve the sublayer make ν_t vanish on a
+no-slip wall, so the wall's flux is molecular; the k-ε model's wall functions have no thermal
+counterpart, and with them the wall cell's eddy diffusivity reaches the wall.
+`DifferentiallyHeatedCavity(; ends = :conducting)` holds the floor and the ceiling at θ = 1/2 − x,
+falling linearly from the hot wall to the cold one, as the partially conducting ends of Betts &
+Bokhari's (2000) tall cavity nearly do ([examples/turbulent_tall_cavity/](examples/turbulent_tall_cavity/));
+the default, `ends = :insulated`, lets no heat through them:
+
+```julia
+pb = WithViscosity(DifferentiallyHeatedCavity(Ra = 0.86e6, H = 2180 / 76.2, ends = :conducting), LaunderSharmaKEpsilon())
+s = simulate(pb, MAC2(32, 256; x = ClusteredSpacing(2.0), y = ClusteredSpacing(2.0)), RK3CN(); dt = 0.02, tol = 1e-5)
+```
+
 ## Examples
 
 Each example is a flow with reference data (an exact solution or a published benchmark) in a folder
@@ -432,6 +462,7 @@ of its own under [examples/](examples/):
 | [Turbulent channel](examples/turbulent_channel/) | fully developed channel flow with the k-ε model and wall functions at Re_τ ≈ 1000, 2000 and 5200, the first cells at y⁺ ≈ 30 to 100; with the low-Reynolds-number models of Launder & Sharma and Chien, Wilcox's k-ω, Menter's SST and Spalart–Allmaras at Re_τ ≈ 180 to 590, the first cells at y⁺ = 0.05 to 0.67: the bulk velocity (the skin friction), the mean velocity profile and k, MAC2 | Lee & Moser (2015); Moser, Kim & Mansour (1999); the log law; Dean (1978) | wall functions: the bulk velocity within 2.0% to 2.9% of the DNS's (C_f 4% to 6% low), changing by at most 0.27% from y⁺ = 100 to 30, and within 4.8% of Dean's correlation, which itself lies 1.7% below to 3.1% above the DNS; the profile within 3.7% of the DNS from the first cell to the centreline. The models that resolve the sublayer, on 256 cells: the profile within 0.11% of the DNS below y⁺ = 1; the bulk velocity 3.1% to 4.3% above the DNS's with Chien's model (C_f 6% to 8% low), converging at second order with the grid, 5.2% to 7.4% with Launder and Sharma's (C_f 10% to 13% low), which needs finer cells, within 1.1% with Spalart–Allmaras, and with k-ω and SST 3.4% and 3.3% below at Re_τ = 178 and within 0.6% and 1.2% at the higher Re_τ, converging at first order; Chien's peak of k⁺ 3.9% to 4.8% below the DNS's, Launder and Sharma's 31% to 33%, the k-ω models' 41% to 44% |
 | [Turbulent backward-facing step](examples/turbulent_backward_step/) | Driver & Seegmiller's (1985) step at Re_H = 36,000 with the k-ε model and wall functions, the step a solid block: the boundary layer ahead of the step, the reattachment, the profiles of u and −u'v' at x/H = −4 to 10 and the skin friction, MAC2 | Driver & Seegmiller (1985), as NASA's Turbulence Modeling Resource gives them | on three grids to 528 × 120 cells: the boundary layer at x/H = −4 the experiment's (Re_θ within 1.4% of 5000, C_f within 5%, u within 0.042); the reattachment 13.5% to 22% short of the measured 6.26, as the model's is known to be, moving with the height of the cells along the step's top; from x/H = 4 on, the shear layer's peak shear stress 7% to 31% above the measured |
 | [Free shear flows](examples/free_shear_flows/) | the self-similar plane mixing layer and plane jet with the k-ε model, Wilcox's k-ω, Menter's SST and Spalart–Allmaras, their similarity equations solved directly: the spreading rates, their dependence on the free streams' turbulence, and the velocity profiles | the measured rates NASA TM 110446 recommends (Liepmann & Laufer 1947; Bradbury 1965) and its own similarity solutions | the k-ε model's and Spalart–Allmaras's rates within 0.4% of the TM's, SST's 1.1% and 1.5% below; every model spreads the mixing layer too slowly (Spalart–Allmaras by 5.6%, the k-ε model and SST by 14%, k-ω by 42%), the k-ε model and SST the jet within 0.3% of the measured range and Spalart–Allmaras 31% too fast; k-ω's rates rise with the free streams' eddy viscosity, by 45% and 9% from 10⁻¹⁰ to 10⁻³ |
+| [Turbulent tall cavity](examples/turbulent_tall_cavity/) | Betts & Bokhari's (2000) cavity, 28.6 times as tall as it is wide, heated from the side at Ra = 0.86 × 10⁶ and 1.43 × 10⁶, with the low-Reynolds-number models of Launder & Sharma and Chien, Wilcox's k-ω, Menter's SST and Spalart–Allmaras, the floor and the ceiling conducting: the profiles of v and θ at nine heights and the hot plate's Nusselt number, MAC2 | Betts & Bokhari (2000), as the ERCOFTAC database (case 79) gives them | on 32 × 256 cells every model settles, each erring alike at both Rayleigh numbers: the peaks of v at mid-height a third below the measured with Launder & Sharma's model, 16% and 22% below with Chien's, 12% above with k-ω, 22% and 20% with SST and 47% and 42% with Spalart–Allmaras, and near the ends within 10.4% of the measured but for Chien's (25% to 32% low); θ at mid-width within 0.023 of the measured near the ends with SST and Spalart–Allmaras, which stratify the isothermal core (±0.053 to ±0.069 at y/H = 0.3 and 0.7), the core within 0.006 of θ = 0 with Launder & Sharma's and Chien's models, which fall short near the ends by up to 0.052 and 0.116; the hot plate's mean Nusselt number from 4.22 to 6.61 and 4.91 to 7.87 across the models |
 | [Non-Newtonian cavity](examples/non_newtonian_cavity/) | Bingham plastics in creeping flow (Bn = 2) and at Re = 1000 (Bn = 10): centreline profiles; power-law fluids at Re = 100 and 500 (n = 0.5 to 1.5): the primary vortex | Syrakos, Georgiou & Alexandrou (2013, 2014); Neofytou (2005); Li et al. (2014) | at Re = 1000 on 256², the centreline within 6.4e-4 of Syrakos et al.'s 2048² solution, closer than their own 512² one; in creeping flow within 9.7e-4 of theirs on 256²; the power-law vortex centres within 0.0065 of Neofytou's and 0.0039 of Li et al.'s, about as far as those two lie apart |
 
 The full studies run from the `examples` environment:
@@ -453,6 +484,7 @@ julia --project=examples examples/turbulent_channel/channel.jl                # 
 julia --project=examples examples/turbulent_channel/low_re.jl                 # the models that resolve the sublayer at Re_τ ≈ 180 to 590 (about 10 minutes)
 julia --project=examples examples/turbulent_backward_step/driver_seegmiller.jl   # k-ε with wall functions on three grids (about 25 minutes)
 julia --project=examples examples/free_shear_flows/spreading.jl               # the mixing layer and the plane jet with four models (about 3 minutes)
+julia --project=examples examples/turbulent_tall_cavity/betts_bokhari.jl     # five models at both Rayleigh numbers on 32 × 256 cells (about 70 minutes)
 ```
 
 [ROADMAP.md](ROADMAP.md) lists the examples to come. A new example is a folder with a `README.md`
@@ -893,6 +925,31 @@ The tests also check the models' constants, eddy viscosities and blending functi
 default conditions, the wall distances to the sides and to solid blocks, ω's sublayer value in the
 cells next to the walls, and steps that allocate nothing.
 
+With `buoyancy`, `manufactured_turbulence(; model, buoyancy = Buoyancy(...))` adds a manufactured
+scalar c that pushes the flow and diffuses with κ + ν_t/σ_t (the keywords `diffusivity = 0.01` and
+`turbulent_prandtl = 0.9`), and its sources balance the buoyancy's production of k, ν_t B, and its
+share in ε's or ω's equation, from the exact velocity and c. Every model then takes the channel,
+Poiseuille flow at Re = 100, where the buoyancy produces about half as much k as the shear does
+(more than twice as much with the low-Reynolds-number models); on the generic flow it produces
+less than 1%. With β = 2 and g = (0.6, −0.8), so that C3 varies across the channel, MAC2 converges
+at second order in everything from the exact state to t = 0.5 (errors at N = 128, orders from
+N = 64; [studies/buoyant_turbulence_mms.jl](studies/buoyant_turbulence_mms.jl)):
+
+| Model | velocity | order | pressure | order | k or ν̃ | order | ε or ω | order | c | order |
+|---|---|---|---|---|---|---|---|---|---|---|
+| k-ε | 8.486e-5 | 2.01 | 4.786e-5 | 1.99 | 4.843e-5 | 2.09 | 4.998e-5 | 2.13 | 4.018e-4 | 2.00 |
+| Launder–Sharma | 1.048e-4 | 2.00 | 6.685e-5 | 1.99 | 3.632e-5 | 2.02 | 4.136e-5 | 1.92 | 4.712e-4 | 2.00 |
+| Chien | 1.045e-4 | 2.00 | 6.661e-5 | 1.99 | 3.732e-5 | 2.01 | 4.051e-5 | 1.92 | 4.713e-4 | 2.00 |
+| k-ω | 8.187e-5 | 2.00 | 4.985e-5 | 1.99 | 4.221e-5 | 2.12 | 3.034e-3 | 2.25 | 3.952e-4 | 2.00 |
+| SST | 8.182e-5 | 2.00 | 4.988e-5 | 1.99 | 4.071e-5 | 2.16 | 3.001e-3 | 2.25 | 3.951e-4 | 2.00 |
+| Spalart–Allmaras | 1.021e-4 | 2.00 | 6.465e-5 | 1.99 | 2.160e-6 | 2.37 | | | 4.532e-4 | 2.00 |
+
+The tests also check the turbulent diffusion of a scalar against the Laplacian and a cell computed
+by hand, the buoyancy's production and C3 along, across and at 45° to gravity, the cavity's
+conducting ends, and that a step with a buoyant scalar in a turbulent flow allocates nothing.
+Turbulent runs without scalars and laminar runs with them repeat the earlier arithmetic bit for
+bit.
+
 **Stretched grids (MAC2).** The exact and manufactured flows above run again on three kinds of
 stretched cells, and on uniform ones for comparison: clustered toward both ends of each direction
 (β = 1.5, from 0.31 to 1.66 times the uniform width on 64 cells), toward the west and the north
@@ -976,6 +1033,7 @@ julia --project=studies studies/viscosity_mms.jl      # variable viscosity: orde
 julia --project=studies studies/density_mms.jl        # variable density: orders in space through every kind of side (pressure too), carried by the flow, and in time
 julia --project=studies studies/kepsilon_mms.jl       # the k-ε models: orders in space (velocity, pressure, k and ε; the low-Reynolds-number models uniform and clustered) and in time
 julia --project=studies studies/komega_sa_mms.jl      # the k-ω models and Spalart–Allmaras: orders in space (velocity, pressure and the fields; about 5 minutes)
+julia --project=studies studies/buoyant_turbulence_mms.jl   # every turbulence model with a buoyant scalar: orders in space (velocity, pressure, the fields and the scalar; about 3 minutes)
 julia --project=studies studies/stretched_mms.jl      # stretched grids: orders in space through every kind of side (pressure, a scalar, TVD limiters, variable viscosity and density too) and in time, a thin layer, the cavity at Re = 1000
 ```
 
@@ -1286,7 +1344,7 @@ Useful references: Kopriva, *Implementing Spectral Methods for Partial Different
 | [src/problems.jl](src/problems.jl) | `LidDrivenCavity`, the flows with exact solutions, `ManufacturedSolution`, the problem contract (domain, data) |
 | [src/boundary_conditions.jl](src/boundary_conditions.jl) | the boundary conditions, one per side, and the cavity's walls as every problem's default |
 | [src/solids.jl](src/solids.jl) | solid blocks: `SolidBlock`, `WithSolids`, `solids` |
-| [src/scalars.jl](src/scalars.jl) | transported scalars: `Scalar`, their conditions (`Dirichlet`, `Neumann`), `Buoyancy`, `WithScalars`, `manufactured_scalar`, `manufactured_buoyancy` |
+| [src/scalars.jl](src/scalars.jl) | transported scalars: `Scalar` (with its turbulent Prandtl number), their conditions (`Dirichlet`, `Neumann`), `Buoyancy`, `WithScalars`, `manufactured_scalar`, `manufactured_buoyancy` |
 | [src/buoyant_flows.jl](src/buoyant_flows.jl) | natural convection in free-fall units: `DifferentiallyHeatedCavity`, `RayleighBenard` |
 | [src/viscosity.jl](src/viscosity.jl) | variable viscosity: the models (`PrescribedViscosity`, `PowerLaw`, `Bingham`, `Carreau`), `WithViscosity`, `manufactured_viscosity` |
 | [src/density.jl](src/density.jl) | variable density: the models (`PrescribedDensity`, `ScalarDensity`), `WithDensity`, `manufactured_density` |
@@ -1306,8 +1364,8 @@ Useful references: Kopriva, *Implementing Spectral Methods for Partial Different
 | [src/mac/solvers.jl](src/mac/solvers.jl) | the solver layer: 1D line solvers (`FFTLine` for each pair of boundary conditions, `DenseLine`, symmetrized by weights on a stretched axis), the line of an axis of the grid (`solver_line`), and fast diagonalization (`FastDiag`) |
 | [src/mac/poisson_fft.jl](src/mac/poisson_fft.jl) | direct pressure solve on the solver layer, its lines closed as the sides say (the default) |
 | [src/mac/helmholtz.jl](src/mac/helmholtz.jl) | direct solve of the implicit viscous step on the solver layer, its lines closed as the sides say |
-| [src/mac/scalar_transport.jl](src/mac/scalar_transport.jl) | MAC2's transported scalars: ghost cells from each side's condition, convective fluxes, Laplacian, sources, implicit diffusion on the solver layer, buoyancy at the faces, `wall_gradient` |
-| [src/mac/turbulence.jl](src/mac/turbulence.jl) | MAC2's k-ε models: k and ε at the cell centres, the eddy and wall viscosities, their substeps, the wall cells' production and ε, `wall_shear_stress`; the low-Reynolds-number models' ghosts at a wall, y⁺, near-wall terms and implicit diffusion across y |
+| [src/mac/scalar_transport.jl](src/mac/scalar_transport.jl) | MAC2's transported scalars: ghost cells from each side's condition, convective fluxes, Laplacian, the turbulent diffusion ∇·[(κ + ν_t/σ_t)∇c], sources, implicit diffusion on the solver layer, buoyancy at the faces, `wall_gradient` |
+| [src/mac/turbulence.jl](src/mac/turbulence.jl) | MAC2's k-ε models: k and ε at the cell centres, the eddy and wall viscosities, their substeps, the wall cells' production and ε, `wall_shear_stress`; the low-Reynolds-number models' ghosts at a wall, y⁺, near-wall terms and implicit diffusion across y; the buoyancy's production of k, for the k-ω models too |
 | [src/mac/stepsize.jl](src/mac/stepsize.jl) | default time steps on the MAC grid, from its narrowest cells |
 | [src/mac/mac4.jl](src/mac/mac4.jl) | `MAC4`: fourth-order operators, wall closures, fast-diagonalization pressure and viscous solves |
 | [src/mac/stencils.jl](src/mac/stencils.jl) | Fornberg finite-difference weights, 1D operators with wall closures |
@@ -1387,7 +1445,10 @@ stress, the cells next to the walls taking the log law's ε, the decay of homoge
 first order in time, second order on a manufactured solution, and steps that allocate nothing; the
 low-Reynolds-number models' constants, damping functions and conditions, their ghosts at a wall,
 implicit diffusion across y and Chien's y⁺, their laminarizing in a cavity at Re = 100, and second
-order on manufactured solutions on uniform and clustered grids),
+order on manufactured solutions on uniform and clustered grids; with a buoyant scalar, its
+turbulent diffusion against the Laplacian and a cell computed by hand, the buoyancy's production
+of k and C3 along, across and at 45° to gravity, steps that allocate nothing, and second order on
+manufactured solutions with every model),
 stretched grids (the spacings
 and what they refuse, the dense lines of a stretched axis agreeing with the fast ones on uniform
 cells and diagonalizing its second differences, MAC2's solvers inverting its operators under
@@ -1421,7 +1482,9 @@ against Li et al. and Neofytou on 32 × 32 and 64 × 64 cells; for the turbulent
 on 4 × 20 cells against Lee & Moser's DNS, the log law and Dean's correlation, and Re_τ = 178 with
 each low-Reynolds-number model on 4 × 64 cells against Moser, Kim & Mansour's; for the turbulent
 backward-facing step, the coarsest of its grids, 134 × 30 cells, against Driver & Seegmiller's
-measurements. CI runs it on Julia
+measurements; for the turbulent tall cavity, its helpers on known fields and the first 100 time
+units on 16 × 128 cells with Launder & Sharma's model and SST, which keep the cavity's symmetry
+about its centre to rounding. CI runs it on Julia
 LTS and stable: on Linux in a job for each group, and on macOS, whose runners are scarce, in one
 job for each version. The three jobs on Linux with Julia stable upload the coverage of `src/` to Codecov, whose
 project and patch checks ([codecov.yml](codecov.yml)) report on pull requests once all three have.
