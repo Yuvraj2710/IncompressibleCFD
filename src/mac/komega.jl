@@ -35,6 +35,8 @@ struct KOmegaFields{BK, BW}
     ωold::Matrix{Float64}
     Sk::Matrix{Float64}         # the model's sources of k and ω at the step's start, if it has any
     Sω::Matrix{Float64}
+    B::Matrix{Float64}          # with a buoyant scalar, k's buoyant production per unit of ν_t and
+    B3::Matrix{Float64}         # its part that ω takes (buoyancy_production!) at the cells, else empty
     ak::Matrix{Float64}         # the factors of k's and ω's implicit destruction at the cells
     aω::Matrix{Float64}
     lo::Vector{Float64}         # a column's tridiagonal system (implicit_columns!)
@@ -53,9 +55,11 @@ function turbulence_fields(g::Grid, m::AbstractKOmega, pb)
     n() = zeros(Nx + 1, Ny + 1)
     l() = zeros(Ny + 2)
     q = m.sources === nothing ? 0 : 1
+    b = has_buoyancy(pb) ? 1 : 0
     return KOmegaFields(bcs.k, bcs.ω, c(), c(), c(), c(), c(), c(), c(), n(), n(), wall_distances(g, flow, wall_distance(pb)),
                         wall_omega(g, m, flow, ν), BlockWall(0.0, ν), c(), c(), c(), c(), c(), c(),
-                        zeros(q * (Nx + 2), q * (Ny + 2)), zeros(q * (Nx + 2), q * (Ny + 2)), c(), c(), l(), l(), l(), l(),
+                        zeros(q * (Nx + 2), q * (Ny + 2)), zeros(q * (Nx + 2), q * (Ny + 2)),
+                        zeros(b * (Nx + 2), b * (Ny + 2)), zeros(b * (Nx + 2), b * (Ny + 2)), c(), c(), l(), l(), l(), l(),
                         l(), l())
 end
 
@@ -135,6 +139,10 @@ end
     return blend(F1, m.γ1, m.γ2) * G, blend(F1, m.β1, m.β2), 2(1 - F1) * m.σω2 * kω / ω
 end
 
+# ω's coefficient of production γ at cell (i, j), SST's blended by F1.
+@inline omega_gamma(m::KOmega, tf::KOmegaFields, i, j) = m.γ
+@inline omega_gamma(m::KOmegaSST, tf::KOmegaFields, i, j) = blend(@inbounds(tf.F1[i, j]), m.γ1, m.γ2)
+
 # One substep of length h of k and ω at time t, the velocity's γ̇² and Ω² in G and W and the sources
 # in Sk and Sω.
 function turbulence_substep!(k, ω, tf::KOmegaFields, U, V, g::Grid, m::AbstractKOmega, ν, flow, h, t)
@@ -143,7 +151,7 @@ function turbulence_substep!(k, ω, tf::KOmegaFields, U, V, g::Grid, m::Abstract
     diffusivities!(tf, k, ω, m, ν, g, flow, t)
     scalar_convection!(tf.Kk, k, U, V, g, tf.bk, m.scheme, t)
     scalar_convection!(tf.Kω, ω, U, V, g, tf.bω, m.scheme, t)
-    src = m.sources !== nothing
+    src, buoyant = m.sources !== nothing, !isempty(tf.B)
     @inbounds for j in 2:Ny+1, i in 2:Nx+1
         is_solid(g.solids, i, j) && continue
         kc, ωc, G = max(k[i, j], 0.0), max(ω[i, j], floatmin()), tf.G[i, j]
@@ -156,10 +164,15 @@ function turbulence_substep!(k, ω, tf::KOmegaFields, U, V, g::Grid, m::Abstract
             rk += tf.Sk[i, j]
             rω += tf.Sω[i, j]
         end
+        bk, bω = 0.0, 0.0
+        if buoyant
+            X = (omega_gamma(m, tf, i, j) + 1) * tf.B3[i, j] - tf.B[i, j]
+            rk, bk, rω, bω = add_buoyancy(rk, rω, tf.νt[i, j], tf.B[i, j], X, kc, ωc, 1.0)
+        end
         tf.knew[i, j] = max(kc + h * rk, 0.0)
         tf.ωnew[i, j] = max(ωc + h * rω, 0.0)
-        tf.ak[i, j] = 1 + h * m.βstar * ωc
-        tf.aω[i, j] = 1 + h * (β * ωc + max(-C, 0.0) / ωc)
+        tf.ak[i, j] = 1 + h * m.βstar * ωc + h * bk
+        tf.aω[i, j] = 1 + h * (β * ωc + max(-C, 0.0) / ωc) + h * bω
     end
     implicit_columns!(tf.knew, tf.ak, tf.Dk, nothing, g, tf.bk, flow, tf.kwall, h, t + h, tf)
     implicit_columns!(tf.ωnew, tf.aω, tf.Dω, tf.ωwall, g, tf.bω, flow, nothing, h, t + h, tf)
@@ -188,6 +201,7 @@ function advance_model!(m::AbstractKOmega, ws::MACWorkspace, st::Fields, pb::Pro
     tf.kold .= k
     tf.ωold .= ω
     strain_vorticity!(tf.G, tf.W, tf.s, tf.w, st.U, st.V, g)
+    isempty(tf.B) || buoyancy_production!(tf.B, tf.B3, st.C, ws.scalars, st.U, st.V, g)
     t0 = t - dt
     if m.sources !== nothing                        # once a step: its substeps are first order in time anyway
         @inbounds for j in 2:g.Ny+1, i in 2:g.Nx+1
