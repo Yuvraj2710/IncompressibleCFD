@@ -79,6 +79,40 @@ the release notes.
   within 0.042), and the reattachment falls 13.5% to 22% short of the measured 6.26, as the
   standard model's is known to, moving with the height of the cells along the step's top. From
   x/H = 4 on, the shear layer's peak shear stress is 7% to 31% above the measured.
+- The k-ω models and Spalart–Allmaras (roadmap step 14): `KOmega()` (Wilcox 2006), `KOmegaSST()`
+  (Menter 1994) and `SpalartAllmaras()` (Spalart & Allmaras 1992), as NASA's Turbulence Modeling
+  Resource specifies them. Like the low-Reynolds-number k-ε models they resolve the viscous
+  sublayer, and MAC2 takes them the same way: k and ν̃ vanish on a no-slip wall, with their ghosts
+  on the parabola through the wall's value and the two cells nearest, and the diffusion across y
+  is implicit. The k-ω models hold ω at its sublayer value 6ν/(βy²) in the cells next to a no-slip
+  wall (`wall_treatment`). SST's blending functions and Spalart–Allmaras's terms read the distance
+  from each cell's centre to the nearest no-slip side or block side. Runs with the k-ε models are
+  unchanged, bit for bit.
+- `manufactured_turbulence(pb; model)` takes the k-ω models and Spalart–Allmaras too, by default
+  on the generic manufactured flow at Re = 100, with smooth positive fields and a manufactured wall
+  distance. MAC2 converges at second order in velocity, pressure and the fields: from N = 32 to 64
+  at the orders 1.97 and 2.01 in velocity and pressure with the k-ω models, 2.04 and 2.10 in k, and
+  2.05 and 2.07 in ω, and with Spalart–Allmaras at 1.96, 1.82 and 2.12 in ν̃ (2.00, 1.99 and 2.05
+  from 64 to 128).
+- Solid blocks take the k-ω models and Spalart–Allmaras: a block's side is to their fields what a
+  no-slip side of the domain is, and a channel beside a block is the channel without it to 1e-12
+  with every turbulence model. `TurbulentBackwardStep(; model)` takes them too, but the step
+  example does not run them: on grids fine enough at the walls for them, MAC2's explicit viscous
+  terms with blocks would need over two million steps.
+- The turbulent channel example also runs the k-ω models and Spalart–Allmaras at Re_τ ≈ 180 to
+  590. On 4 × 256 cells Spalart–Allmaras's bulk velocity is within 1.1% of the DNS's at every
+  Re_τ. k-ω's and SST's is 3.4% and 3.3% low at Re_τ = 178 and within 0.6% and 1.2% at the higher
+  Re_τ. The k-ω models converge only at first order with the grid, since ω's sublayer profile is
+  singular at the wall: extrapolated, their bulk velocity at Re_τ = 392 lies 0.9% and 1.9% below
+  the DNS's. Their peaks of k⁺ are 41% to 44% low.
+- The free shear flows example: the self-similar plane mixing layer and plane jet with the k-ε
+  model, Wilcox's k-ω, SST and Spalart–Allmaras, their similarity equations solved directly as NASA
+  TM 110446 poses them, against the measured spreading rates it recommends and its own solutions.
+  The k-ε model's and Spalart–Allmaras's rates are the TM's within 0.4%, and SST's lie 1.1% and
+  1.5% below. Every model spreads the mixing layer too slowly (Spalart–Allmaras by 5.6%, within the
+  measurement's 10%, the k-ε model and SST by 14%, k-ω by 42%). The k-ε model and SST spread the
+  jet within 0.3% of the measured range, k-ω 1.9% below it and Spalart–Allmaras 31% too fast.
+  Wilcox's k-ω still depends on the free streams' ω.
 
 ### Changed
 

@@ -32,20 +32,22 @@ coefficient (Dodd & Ferrante 2014), verified at second order in space through ev
 and in time. The cells can be **stretched**, clustered toward the sides or laid out by a map of
 one's own, keeping second order against manufactured solutions through every kind of side.
 **Turbulence** closes the Reynolds-averaged equations with the standard **k-ε model** and wall
-functions (Launder & Spalding 1974), or with the **low-Reynolds-number k-ε models** of Launder &
-Sharma (1974) and Chien (1982), which resolve the viscous sublayer on grids clustered at the walls.
-Each is verified at second order against a manufactured solution after Eça and co-workers' for
+functions (Launder & Spalding 1974), or with models that resolve the viscous sublayer on grids
+clustered at the walls: the **low-Reynolds-number k-ε models** of Launder & Sharma (1974) and Chien
+(1982), Wilcox's (2006) **k-ω**, Menter's (1994) **SST** and **Spalart–Allmaras** (1992). Each is
+verified at second order against a manufactured solution after Eça and co-workers' for
 eddy-viscosity models, and validated on fully developed channel flow: wall functions at
 Re_τ ≈ 1000 to 5200 against Lee & Moser's (2015) DNS, the log law and Dean's (1978) correlation,
-the low-Reynolds-number models at Re_τ ≈ 180 to 590 against the DNS of Moser, Kim & Mansour (1999)
-and Lee & Moser. Driver & Seegmiller's (1985) **turbulent backward-facing step** validates the
-standard model with wall functions on a separating flow, its step a **solid block**: MAC2 takes
-rectangles of wall at rest inside the domain on its grid lines, verified against channels without
-them and validated on the laminar step with Erturk's (2008) inlet channel too.
+the others at Re_τ ≈ 180 to 590 against the DNS of Moser, Kim & Mansour (1999) and Lee & Moser.
+The self-similar **plane mixing layer and plane jet** compare the models' spreading rates with the
+measured ones NASA TM 110446 compiles. Driver & Seegmiller's (1985) **turbulent backward-facing
+step** validates the standard model with wall functions on a separating flow, its step a **solid
+block**: MAC2 takes rectangles of wall at rest inside the domain on its grid lines, verified against
+channels without them and validated on the laminar step with Erturk's (2008) inlet channel too.
 Problems, spatial discretizations and time schemes are separate modules behind a small interface,
 so a new discretization plugs into the existing time schemes and verification, as the DGSEM did
 ([Architecture](#architecture)). [ROADMAP.md](ROADMAP.md) sets out what comes next, step by step:
-more turbulence models, multiphase flow, each with its validation cases.
+turbulent natural convection, multiphase flow, each with its validation cases.
 
 The scheme is a **projection (fractional-step) method** on a **staggered MAC grid**:
 
@@ -58,7 +60,7 @@ The scheme is a **projection (fractional-step) method** on a **staggered MAC gri
 - **Boussinesq buoyancy** (MAC2 and the DGSEM): a scalar with a `Buoyancy` pushes the flow with the body force −β(c − c₀)g, taken on MAC2 at each velocity face from the two cells either side and on the DGSEM at its nodes; `DifferentiallyHeatedCavity` and `RayleighBenard` set up natural convection in free-fall units
 - **variable viscosity** (MAC2): the stress ∇·[2ν S(u)] with ν from a model of the position, the time and the rate of strain (`PowerLaw`, `Bingham`, `Carreau`, `PrescribedViscosity`, or one's own), normal stresses at the cell centres and shear stresses at the nodes; RK3-CN keeps its fast implicit solves, taking a constant viscosity implicitly and the rest explicitly in a predictor–corrector
 - **variable density** (MAC2): ρ prescribed, or a function of the transported scalars so that the flow carries it; the pressure equation keeps its constant coefficient and its fast solves, the pressure term split as Dodd & Ferrante (2014) split it, and AB2, RK3 and RK3-CN are second order in time
-- **k-ε turbulence** (MAC2): the standard model, its eddy viscosity ν_t = Cμk²/ε entering the momentum through the variable viscosity's stress; k and ε at the cell centres, convected by a TVD limiter (van Leer's by default), diffused and produced explicitly in substeps and destroyed point-implicitly; wall functions put the cells next to a no-slip wall in the log layer, with the log law's shear stress, production and dissipation; or the low-Reynolds-number models of Launder & Sharma and Chien resolve the viscous sublayer, k and ε̃ vanishing on the walls, with ghosts exact for the y² of k there and their diffusion across y implicit; `TurbulentChannel` sets up fully developed channel flow in wall units, and `TurbulentBackwardStep` Driver & Seegmiller's backward-facing step
+- **RANS turbulence** (MAC2): the standard k-ε model, its eddy viscosity ν_t = Cμk²/ε entering the momentum through the variable viscosity's stress; k and ε at the cell centres, convected by a TVD limiter (van Leer's by default), diffused and produced explicitly in substeps and destroyed point-implicitly; wall functions put the cells next to a no-slip wall in the log layer, with the log law's shear stress, production and dissipation; or the low-Reynolds-number models of Launder & Sharma and Chien resolve the viscous sublayer, k and ε̃ vanishing on the walls, with ghosts exact for the y² of k there and their diffusion across y implicit; so do Wilcox's k-ω, Menter's SST and Spalart–Allmaras, the k-ω models holding ω at its sublayer value in the cells next to the walls, SST and Spalart–Allmaras reading the distance to the nearest wall; `TurbulentChannel` sets up fully developed channel flow in wall units, and `TurbulentBackwardStep` Driver & Seegmiller's backward-facing step
 - **solid blocks** (MAC2): rectangles of no-slip wall inside the domain or against its sides, between grid lines; the faces of their cells carry no velocity but for ghosts that make their sides walls, and the pressure keeps the rectangle's fast transforms, corrected by the capacitance-matrix method
 - a **fourth-order** discretization of the same grid (`MAC4`): fourth-order differences and interpolations inside, one-sided closures at the walls that need no pressure boundary condition, and the resulting non-symmetric pressure and viscous systems inverted exactly by **fast diagonalization** (both are separable, with nearly normal 1D factors)
 - **discontinuous Galerkin spectral elements** (`DGSEM(Kx, Ky, p)`) of any degree p on Kx × Ky rectangular elements, the velocity at Legendre–Gauss–Lobatto nodes and the pressure one degree lower at Gauss nodes: skew-symmetric convection with a local Lax–Friedrichs flux, an interior-penalty viscous term, every boundary condition imposed weakly, and an exact projection that leaves the velocity divergence-free to rounding; the pressure and viscous systems are sums of 1D operators, inverted directly by fast diagonalization (any rectangle, every boundary condition)
@@ -179,9 +181,10 @@ sides are walls. The pressure keeps the rectangle's fast transforms, corrected b
 capacitance-matrix method: a dense system with an unknown per face on the blocks' sides and one per
 block, factorized once at the start. The rectangle's own pressure problem must then be regular, so
 the domain needs an outflow. MAC2 takes blocks with the explicit schemes, Euler, AB2 and RK3, with
-`psolver = :fft`, without scalars or a variable density, and with a constant viscosity or the k-ε
-model with wall functions. `wall_shear_stress(state, pb, n, side)` gives the shear stress along a
-side of the n-th block, at the grid lines inside its extent. MAC4 and the DGSEM refuse blocks.
+`psolver = :fft`, without scalars or a variable density, and with a constant viscosity, the k-ε
+model with wall functions, the k-ω models or Spalart–Allmaras. `wall_shear_stress(state, pb, n,
+side)` gives the shear stress along a side of the n-th block, at the grid lines inside its extent.
+MAC4 and the DGSEM refuse blocks.
 
 A problem can also carry **transported scalars**, each obeying ∂c/∂t + ∇·(u c) = κ∇²c + s with
 its own diffusivity κ, source s and boundary conditions. `WithScalars` adds them to any problem,
@@ -366,14 +369,38 @@ default k = ε̃ = 0 on the no-slip walls. In the channel, Launder and Sharma's 
 cells than Chien's: with the first centres at y⁺ ≈ 0.15 its bulk velocity is within 0.6% of its
 grid-converged value, Chien's within 0.1%.
 
+`KOmega()` (Wilcox 2006), `KOmegaSST()` (Menter 1994) and `SpalartAllmaras()` (Spalart & Allmaras
+1992), as NASA's Turbulence Modeling Resource specifies them, resolve the sublayer too. The k-ω
+models carry k and ω, the turbulence's specific rate of dissipation, with ν_t = k/ω̂ (Wilcox's
+stress limiter ω̂) or SST's a1k/max(a1ω, ΩF2). k vanishes on a no-slip wall, and ω, which grows
+toward one as 6ν/(βy²), takes that value at the centres of the cells next to it
+(`wall_treatment = true`, the default, as OpenFOAM's ω condition does in the sublayer).
+Spalart–Allmaras carries ν̃, zero on a no-slip wall, with ν_t = ν̃ f_v1. SST's blending functions
+and Spalart–Allmaras's terms read the distance from each cell's centre to the nearest no-slip side
+or block side. MAC2 takes them as it takes the low-Reynolds-number k-ε models, on the same grids:
+
+```julia
+pb = TurbulentChannel(Re_τ = 395, L = 4, model = SpalartAllmaras())
+s = simulate(pb, MAC2(4, 128; y = ClusteredSpacing(2.5)), RK3CN(); dt = 0.05, tol = 1e-8)
+```
+
+The constants are keywords (`KOmega(βstar = 0.09, β0 = 0.0708, γ = 13/25, σk = 0.6, σω = 0.5,
+σd0 = 0.125, Clim = 7/8)`, SST's two sets `σk1`, `σω1`, `β1` and `σk2`, `σω2`, `β2`, and
+Spalart–Allmaras's `cb1`, `σ`, `cb2`, `cw2`, `cw3`, `cv1`, `ct3` and `ct4`), and `bcs`, `initial`,
+`sources` and `exact` name their fields, `(k = ..., ω = ...)` or `(ν̃ = ...,)`. In the channel the
+k-ω models converge only at first order with the grid, since ω's sublayer profile is singular at
+the wall, and Spalart–Allmaras at second, as Chien's model does.
+
 `TurbulentBackwardStep` is Driver & Seegmiller's (1985) backward-facing step, a validation case of
-NASA's Turbulence Modeling Resource, for the standard model with wall functions. Lengths are in the
-step's height H: the channel is 8 high over the step and 9 behind it, and the fluid enters it 100
-ahead of the step at the uniform velocity 1, with turbulence of intensity `Tu = 0.01` and viscosity
-ratio `ratio = 10`. The step is a solid block, and the channel's boundary layers grow along it to
-the experiment's Re_θ ≈ 5000 at x/H = −4, where Re_H = 34,300 on the inflow's velocity becomes the
-experiment's 36,000 on the centreline velocity U_ref. The example's helpers build the stretched
-grids and score a run:
+NASA's Turbulence Modeling Resource, for the standard model with wall functions; `model` takes the
+k-ω models or Spalart–Allmaras instead, though the cells they need at the walls would make a run on
+MAC2 take millions of steps ([examples/turbulent_backward_step/](examples/turbulent_backward_step/)).
+Lengths are in the step's height H: the channel is 8 high over the step and 9 behind it, and the
+fluid enters it 100 ahead of the step at the uniform velocity 1, with turbulence of intensity
+`Tu = 0.01` and viscosity ratio `ratio = 10`. The step is a solid block, and the channel's boundary
+layers grow along it to the experiment's Re_θ ≈ 5000 at x/H = −4, where Re_H = 34,300 on the
+inflow's velocity becomes the experiment's 36,000 on the centreline velocity U_ref. The example's
+helpers build the stretched grids and score a run:
 
 ```julia
 include("examples/turbulent_backward_step/helpers.jl")
@@ -402,8 +429,9 @@ of its own under [examples/](examples/):
 | [Rayleigh–Bénard convection](examples/rayleigh_benard/) | the onset of convection between rigid plates; the steady roll in a square box heated from below at Ra = 10⁴, 10⁵ and 10⁶; MAC2 and the DGSEM | linear theory (Chandrasekhar 1961); Ouertatani et al. (2008) | MAC2: the critical Ra converges at second order and extrapolates to 1707.760, against 1707.762; in the box, extrapolated from N = 64 to 256, the Nusselt numbers within 0.07% of Ouertatani et al.'s and the velocity maxima within 0.33%. The DGSEM: the critical Ra within 0.001 on 2 × 1 elements of degree 7 and 8, and in the box on 8 × 8 elements of degree 8 the mean Nusselt numbers and velocity maxima within 0.01% of MAC2's extrapolations |
 | [Mixed convection](examples/mixed_convection/) | the lid-driven cavity with a hot lid over a cold floor at Re = 100, 400 and 1000 and Gr = 10², 10⁴ and 10⁶: the lid's mean Nusselt number, MAC2 and the DGSEM | Iwatsu, Hyun & Kuwahara (1993); Sharif (2007); Abu-Nada & Chamkha (2010) | MAC2, extrapolated from N = 32 to 128: within 1.2% of Sharif's in five of his six cases (1.7% below in the sixth) and within 2.4% of Abu-Nada & Chamkha's; at Gr ≤ 10⁴ Iwatsu et al.'s lie 3% to 8% below the other two studies and this code. The DGSEM on 8 × 8 elements of degree 8: within 0.07% of MAC2's extrapolations, 0.15% where they are least certain |
 | [Tall cavity](examples/tall_cavity/) | the 8:1 cavity heated from the side at Ra = 3.4 × 10⁵, which oscillates: the means, amplitudes and period of the workshop's time histories, MAC2 and the DGSEM | Christon, Gresho & Sutton (2002); Xin & Le Quéré (2002) | MAC2: steady on 32 × 256 cells and damped on 64 × 512; on 128 × 1024 periodic, with a period of 3.4180 against 3.4115, the means of θ₁ and Nu within 0.14% of Xin & Le Quéré's and the amplitudes 14% to 16% smaller, in their proportions to 1.4%. The DGSEM on 4 × 32 elements of degree 8: a period of 3.4120, the means within 0.18% of Xin & Le Quéré's and the amplitudes within 1.5% |
-| [Turbulent channel](examples/turbulent_channel/) | fully developed channel flow with the k-ε model and wall functions at Re_τ ≈ 1000, 2000 and 5200, the first cells at y⁺ ≈ 30 to 100; with the low-Reynolds-number models of Launder & Sharma and Chien at Re_τ ≈ 180 to 590, the first cells at y⁺ = 0.05 to 0.67: the bulk velocity (the skin friction), the mean velocity profile and k, MAC2 | Lee & Moser (2015); Moser, Kim & Mansour (1999); the log law; Dean (1978) | wall functions: the bulk velocity within 2.0% to 2.9% of the DNS's (C_f 4% to 6% low), changing by at most 0.27% from y⁺ = 100 to 30, and within 4.8% of Dean's correlation, which itself lies 1.7% below to 3.1% above the DNS; the profile within 3.7% of the DNS from the first cell to the centreline. The low-Reynolds-number models on 256 cells: the profile within 0.11% of the DNS below y⁺ = 1; the bulk velocity 3.1% to 4.3% above the DNS's with Chien's model (C_f 6% to 8% low), converging at second order with the grid, and 5.2% to 7.4% with Launder and Sharma's (C_f 10% to 13% low), which needs finer cells; Chien's peak of k⁺ 3.9% to 4.8% below the DNS's, Launder and Sharma's 31% to 33% |
+| [Turbulent channel](examples/turbulent_channel/) | fully developed channel flow with the k-ε model and wall functions at Re_τ ≈ 1000, 2000 and 5200, the first cells at y⁺ ≈ 30 to 100; with the low-Reynolds-number models of Launder & Sharma and Chien, Wilcox's k-ω, Menter's SST and Spalart–Allmaras at Re_τ ≈ 180 to 590, the first cells at y⁺ = 0.05 to 0.67: the bulk velocity (the skin friction), the mean velocity profile and k, MAC2 | Lee & Moser (2015); Moser, Kim & Mansour (1999); the log law; Dean (1978) | wall functions: the bulk velocity within 2.0% to 2.9% of the DNS's (C_f 4% to 6% low), changing by at most 0.27% from y⁺ = 100 to 30, and within 4.8% of Dean's correlation, which itself lies 1.7% below to 3.1% above the DNS; the profile within 3.7% of the DNS from the first cell to the centreline. The models that resolve the sublayer, on 256 cells: the profile within 0.11% of the DNS below y⁺ = 1; the bulk velocity 3.1% to 4.3% above the DNS's with Chien's model (C_f 6% to 8% low), converging at second order with the grid, 5.2% to 7.4% with Launder and Sharma's (C_f 10% to 13% low), which needs finer cells, within 1.1% with Spalart–Allmaras, and with k-ω and SST 3.4% and 3.3% below at Re_τ = 178 and within 0.6% and 1.2% at the higher Re_τ, converging at first order; Chien's peak of k⁺ 3.9% to 4.8% below the DNS's, Launder and Sharma's 31% to 33%, the k-ω models' 41% to 44% |
 | [Turbulent backward-facing step](examples/turbulent_backward_step/) | Driver & Seegmiller's (1985) step at Re_H = 36,000 with the k-ε model and wall functions, the step a solid block: the boundary layer ahead of the step, the reattachment, the profiles of u and −u'v' at x/H = −4 to 10 and the skin friction, MAC2 | Driver & Seegmiller (1985), as NASA's Turbulence Modeling Resource gives them | on three grids to 528 × 120 cells: the boundary layer at x/H = −4 the experiment's (Re_θ within 1.4% of 5000, C_f within 5%, u within 0.042); the reattachment 13.5% to 22% short of the measured 6.26, as the model's is known to be, moving with the height of the cells along the step's top; from x/H = 4 on, the shear layer's peak shear stress 7% to 31% above the measured |
+| [Free shear flows](examples/free_shear_flows/) | the self-similar plane mixing layer and plane jet with the k-ε model, Wilcox's k-ω, Menter's SST and Spalart–Allmaras, their similarity equations solved directly: the spreading rates, their dependence on the free streams' turbulence, and the velocity profiles | the measured rates NASA TM 110446 recommends (Liepmann & Laufer 1947; Bradbury 1965) and its own similarity solutions | the k-ε model's and Spalart–Allmaras's rates within 0.4% of the TM's, SST's 1.1% and 1.5% below; every model spreads the mixing layer too slowly (Spalart–Allmaras by 5.6%, the k-ε model and SST by 14%, k-ω by 42%), the k-ε model and SST the jet within 0.3% of the measured range and Spalart–Allmaras 31% too fast; k-ω's rates rise with the free streams' eddy viscosity, by 45% and 9% from 10⁻¹⁰ to 10⁻³ |
 | [Non-Newtonian cavity](examples/non_newtonian_cavity/) | Bingham plastics in creeping flow (Bn = 2) and at Re = 1000 (Bn = 10): centreline profiles; power-law fluids at Re = 100 and 500 (n = 0.5 to 1.5): the primary vortex | Syrakos, Georgiou & Alexandrou (2013, 2014); Neofytou (2005); Li et al. (2014) | at Re = 1000 on 256², the centreline within 6.4e-4 of Syrakos et al.'s 2048² solution, closer than their own 512² one; in creeping flow within 9.7e-4 of theirs on 256²; the power-law vortex centres within 0.0065 of Neofytou's and 0.0039 of Li et al.'s, about as far as those two lie apart |
 
 The full studies run from the `examples` environment:
@@ -422,8 +450,9 @@ julia --project=examples examples/mixed_convection/iwatsu.jl                  # 
 julia --project=examples examples/tall_cavity/christon.jl                     # 64 × 512 cells (about an hour)
 julia --project=examples examples/non_newtonian_cavity/syrakos_re1000.jl      # a Bingham plastic at Re = 1000 (about 4 minutes)
 julia --project=examples examples/turbulent_channel/channel.jl                # wall functions at Re_τ ≈ 1000 to 5200 (about 2 minutes)
-julia --project=examples examples/turbulent_channel/low_re.jl                 # the low-Reynolds-number models at Re_τ ≈ 180 to 590 (about 4 minutes)
+julia --project=examples examples/turbulent_channel/low_re.jl                 # the models that resolve the sublayer at Re_τ ≈ 180 to 590 (about 10 minutes)
 julia --project=examples examples/turbulent_backward_step/driver_seegmiller.jl   # k-ε with wall functions on three grids (about 25 minutes)
+julia --project=examples examples/free_shear_flows/spreading.jl               # the mixing layer and the plane jet with four models (about 3 minutes)
 ```
 
 [ROADMAP.md](ROADMAP.md) lists the examples to come. A new example is a folder with a `README.md`
@@ -837,6 +866,33 @@ default conditions, the ghosts at a wall, the implicit diffusion across y agains
 differences, Chien's y⁺ in a laminar channel, the models laminarizing in a cavity at Re = 100, and
 steps that allocate nothing.
 
+With the k-ω models or Spalart–Allmaras, `manufactured_turbulence(; model = KOmegaSST())` takes the
+generic manufactured flow at Re = 100, with smooth positive fields that take their exact values on
+the walls (the k-ω models without the wall treatment) and a manufactured wall distance, 0.05 to 0.45
+of the side, which SST's blending functions and Spalart–Allmaras's terms read. The k-ω models'
+ν_t is about ν (k₀ = 3.06, ω₀ = 306), and Spalart–Allmaras's ν̃₀ = 3ν is TMR's free-stream value,
+where its near-wall functions have not vanished. MAC2 converges at second order from the exact
+state to t = 0.5 ([studies/komega_sa_mms.jl](studies/komega_sa_mms.jl)):
+
+| Model | N | velocity | order | pressure | order | k or ν̃ | order | ω | order |
+|---|---|---|---|---|---|---|---|---|---|
+| k-ω | 16 | 1.286e-1 | | 1.524 | | 5.641e-2 | | 5.345 | |
+| | 32 | 2.932e-2 | 2.13 | 3.658e-1 | 2.06 | 1.180e-2 | 2.26 | 1.604 | 1.74 |
+| | 64 | 7.481e-3 | 1.97 | 9.081e-2 | 2.01 | 2.875e-3 | 2.04 | 3.874e-1 | 2.05 |
+| | 128 | 1.873e-3 | 2.00 | 2.272e-2 | 2.00 | 6.507e-4 | 2.14 | 8.075e-2 | 2.26 |
+| SST | 16 | 1.283e-1 | | 1.529 | | 4.948e-2 | | 4.879 | |
+| | 32 | 2.931e-2 | 2.13 | 3.676e-1 | 2.06 | 1.165e-2 | 2.09 | 1.473 | 1.73 |
+| | 64 | 7.474e-3 | 1.97 | 9.133e-2 | 2.01 | 2.719e-3 | 2.10 | 3.497e-1 | 2.07 |
+| | 128 | 1.870e-3 | 2.00 | 2.285e-2 | 2.00 | 5.894e-4 | 2.21 | 7.367e-2 | 2.25 |
+| Spalart–Allmaras | 16 | 2.757e-1 | | 7.473e-1 | | 4.229e-2 | | | |
+| | 32 | 9.163e-2 | 1.59 | 4.020e-1 | 0.89 | 8.349e-3 | 2.34 | | |
+| | 64 | 2.358e-2 | 1.96 | 1.138e-1 | 1.82 | 1.921e-3 | 2.12 | | |
+| | 128 | 5.883e-3 | 2.00 | 2.862e-2 | 1.99 | 4.638e-4 | 2.05 | | |
+
+The tests also check the models' constants, eddy viscosities and blending functions, the fields'
+default conditions, the wall distances to the sides and to solid blocks, ω's sublayer value in the
+cells next to the walls, and steps that allocate nothing.
+
 **Stretched grids (MAC2).** The exact and manufactured flows above run again on three kinds of
 stretched cells, and on uniform ones for comparison: clustered toward both ends of each direction
 (β = 1.5, from 0.31 to 1.66 times the uniform width on 64 cells), toward the west and the north
@@ -919,6 +975,7 @@ julia --project=studies studies/buoyancy_mms.jl       # buoyancy: orders of coup
 julia --project=studies studies/viscosity_mms.jl      # variable viscosity: orders in space through every kind of side (pressure too) and in time
 julia --project=studies studies/density_mms.jl        # variable density: orders in space through every kind of side (pressure too), carried by the flow, and in time
 julia --project=studies studies/kepsilon_mms.jl       # the k-ε models: orders in space (velocity, pressure, k and ε; the low-Reynolds-number models uniform and clustered) and in time
+julia --project=studies studies/komega_sa_mms.jl      # the k-ω models and Spalart–Allmaras: orders in space (velocity, pressure and the fields; about 5 minutes)
 julia --project=studies studies/stretched_mms.jl      # stretched grids: orders in space through every kind of side (pressure, a scalar, TVD limiters, variable viscosity and density too) and in time, a thin layer, the cavity at Re = 1000
 ```
 
