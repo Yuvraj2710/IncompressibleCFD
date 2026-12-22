@@ -1,5 +1,5 @@
 # The solver layer (src/mac/solvers.jl): each line solver diagonalizes its 1D operator, and the 2D solves
-# invert L = A_x ⊗ I + I ⊗ A_y and I - cL for every pair of lines, fast or dense.
+# invert L = A_x ⊗ I + I ⊗ A_y, I - cL and I - aL + bL² for every pair of lines, fast or dense.
 using Random
 const LA = IncompressibleCFD.LinearAlgebra
 
@@ -65,7 +65,7 @@ end
     rng = MersenneTwister(2)
     hx, hy = 0.3, 0.7
     @testset "$cx × $cy" for cx in LINE_CASES, cy in LINE_CASES
-        eh = ep = 0.0
+        eh = ep = eb = 0.0
         nulls = true
         for (nx, ny) in ((6, 5), (4, 8))
             Ax, Ay = line_operator(nx, hx, cx...), line_operator(ny, hy, cy...)
@@ -75,6 +75,7 @@ end
             Y, R = randn(rng, mx, my), randn(rng, mx, my)
             Ynull = isempty(v) ? vec(Y) : vec(Y) .- v * (LA.dot(w, vec(Y)) / LA.dot(w, v))
             c = 0.37 * min(hx, hy)^2
+            a, b = -0.3 * min(hx, hy)^2, 0.04 * min(hx, hy)^4         # a < 0 with a² < 4b, as a phase field's
             fx, fy = IncompressibleCFD.FFTLine(nx, hx, cx...), IncompressibleCFD.FFTLine(ny, hy, cy...)
             dx = IncompressibleCFD.DenseLine(Ax; singular = singular_line(cx...))
             dy = IncompressibleCFD.DenseLine(Ay; singular = singular_line(cy...))
@@ -82,12 +83,15 @@ end
                 fd = IncompressibleCFD.FastDiag(x, y)
                 X = IncompressibleCFD.solve_helmholtz!(zeros(mx, my), R, fd, c)
                 eh = max(eh, maximum(abs, vec(X) .- c .* (L * vec(X)) .- vec(R)))
+                B = IncompressibleCFD.solve_biharmonic!(zeros(mx, my), R, fd, a, b)
+                eb = max(eb, maximum(abs, vec(B) .- a .* (L * vec(B)) .+ b .* (L * (L * vec(B))) .- vec(R)))
                 P = IncompressibleCFD.solve_poisson!(zeros(mx, my), reshape(L * vec(Y), mx, my), fd)
                 ep = max(ep, maximum(abs, vec(P) .- Ynull))
                 nulls &= (fd.null > 0) == !isempty(v)
             end
         end
         @test eh < 1e-12
+        @test eb < 1e-12
         @test ep < 1e-11
         @test nulls
     end
@@ -103,6 +107,7 @@ end
         fd = IncompressibleCFD.FastDiag(x, y)
         @test allocs(IncompressibleCFD.solve_poisson!, zero(R), R, fd) == 0
         @test allocs(IncompressibleCFD.solve_helmholtz!, zero(R), R, fd, 0.1) == 0
+        @test allocs(IncompressibleCFD.solve_biharmonic!, zero(R), R, fd, -0.1, 0.01) == 0
     end
 end
 
