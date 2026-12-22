@@ -116,8 +116,8 @@ function stress_divergence!(S::Tuple, d::MAC2, ws::MACWorkspace, st::Fields, pb:
     return νmax
 end
 model_viscosity!(ws::MACWorkspace, st::Fields, pb, model::ViscosityModel, t) = viscosity!(ws.visc, st.U, st.V, st.grid, model, t)
-model_viscosity!(ws::MACWorkspace, st::Fields, pb, model::KEpsilon, t) =
-    eddy_viscosity!(ws.visc, ws.turb, st, model, viscosity(pb), ws.bcs)
+model_viscosity!(ws::MACWorkspace, st::Fields, pb, model::AbstractKEpsilon, t) =
+    eddy_viscosity!(ws.visc, ws.turb, st, model, viscosity(pb), ws.bcs, t)
 
 # MAC2 takes the run's grid from its workspace: building a stretched grid allocates.
 add_forcing!(F::Tuple, d::AbstractMAC, ws, pb::Problem, t) = add_forcing!(F, grid(d, pb), pb, t)
