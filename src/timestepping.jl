@@ -59,6 +59,7 @@ struct TimeWorkspace{T<:Tuple, A<:AbstractArray, S, Q, R}
     old::A                      # first velocity component before the step, for the residual
     Cs::S                       # the same for the scalars
     Ls::S
+    Ss::S                       # diffusion with a variable diffusivity (variable_diffusion)
     Fs::S
     Fsprev::S
     olds::S                     # every scalar before the step, for the residual
@@ -67,7 +68,7 @@ struct TimeWorkspace{T<:Tuple, A<:AbstractArray, S, Q, R}
 end
 TimeWorkspace(u::Tuple, c = (), p = nothing) =
     TimeWorkspace(map(zero, u), map(zero, u), map(zero, u), map(zero, u), map(zero, u), similar(first(u)),
-                  map(zero, c), map(zero, c), map(zero, c), map(zero, c), map(zero, c),
+                  map(zero, c), map(zero, c), map(zero, c), map(zero, c), map(zero, c), map(zero, c),
                   p === nothing ? nothing : zero(p), p === nothing ? nothing : ntuple(_ -> zero(p), 3))
 
 # f(x, y, ...) for each scalar, with x, y, ... its entries of the NamedTuples (or tuples) xs, all
@@ -77,17 +78,27 @@ TimeWorkspace(u::Tuple, c = (), p = nothing) =
 # them (with two scalars, the DGSEM's convection allocated 3 kB per call).
 @inline each_scalar(f::F, xs::Vararg{Any, N}) where {F, N} = (map(f, map(values, xs)...); nothing)
 
-# The explicit terms of the scalars at the (sub)step's start: convection, and the Laplacian.
-function scalar_terms!(tw, d, ws, st, pb, t)
+# The explicit terms of the scalars at the (sub)step's start: convection, and the Laplacian; with a
+# variable diffusivity the diffusion in Ss, and the Laplacian too for RK3CN's implicit part if
+# `laplacian`. Returns the largest diffusivity of each scalar.
+function scalar_terms!(tw, d, ws, st, pb, t, laplacian = true)
     scalar_convection!(tw.Cs, d, ws, st, pb, t)
+    if variable_diffusion(pb)
+        κs = scalar_diffusion!(tw.Ss, d, ws, st, pb, t)
+        laplacian && scalar_laplacian!(tw.Ls, d, ws, st, pb, t)
+        return κs
+    end
     scalar_laplacian!(tw.Ls, d, ws, st, pb, t)
-    return nothing
+    return diffusivities(pb)
 end
 
-# Fs = -C + κ L + sources for each scalar; with implicit diffusion, κ L is left out.
+# Fs = -C + κ L (or -C + S with a variable diffusivity) + sources for each scalar; with implicit
+# diffusion, the diffusion is left out.
 function scalar_rhs!(tw, d, ws, pb, t, implicit)
     if implicit
         each_scalar((F, C) -> (@. F = -C; nothing), tw.Fs, tw.Cs)
+    elseif variable_diffusion(pb)
+        each_scalar((F, C, S) -> (@. F = -C + S; nothing), tw.Fs, tw.Cs, tw.Ss)
     else
         each_scalar((F, C, L, κ) -> (@. F = -C + κ * L; nothing), tw.Fs, tw.Cs, tw.Ls, diffusivities(pb))
     end
@@ -95,16 +106,37 @@ function scalar_rhs!(tw, d, ws, pb, t, implicit)
     return nothing
 end
 
-# One step or substep of the scalars, X += dt (a F + b Fprev) (+ dt c κ L, the explicit half of an
-# implicit diffusion), then Fprev = F.
+# One step or substep of the scalars, X += dt (a F + b Fprev) (+ dt c κ L, or dt c S with a variable
+# diffusivity, the explicit half of an implicit diffusion), then Fprev = F.
 function advance_scalars!(cs, tw, dt, a, b)
     each_scalar((X, F, Fp) -> (@. X += dt * (a * F + b * Fp); nothing), cs, tw.Fs, tw.Fsprev)
     each_scalar((Fp, F) -> (Fp .= F; nothing), tw.Fsprev, tw.Fs)
     return nothing
 end
-function advance_scalars!(cs, tw, dt, a, b, c, κs)
-    each_scalar((X, F, Fp, L, κ) -> (@. X += dt * (a * F + b * Fp + c * κ * L); nothing), cs, tw.Fs, tw.Fsprev, tw.Ls, κs)
+function advance_scalars!(cs, tw, dt, a, b, c, κs, variable)
+    if variable
+        each_scalar((X, F, Fp, S) -> (@. X += dt * (a * F + b * Fp + c * S); nothing), cs, tw.Fs, tw.Fsprev, tw.Ss)
+    else
+        each_scalar((X, F, Fp, L, κ) -> (@. X += dt * (a * F + b * Fp + c * κ * L); nothing), cs, tw.Fs, tw.Fsprev,
+                    tw.Ls, κs)
+    end
     each_scalar((Fp, F) -> (Fp .= F; nothing), tw.Fsprev, tw.Fs)
+    return nothing
+end
+
+# RK3CN's predictor with a variable diffusivity, as predict_viscous! for the velocity: from the
+# scalars holding R = c_{k-1} + the substep's explicit terms + h S(c_{k-1}), h = α_k dt, and Ss and
+# Ls holding S(c_{k-1}) and ∇²c_{k-1}: solves c* - h κ₀ ∇²c* = R + h E(c_{k-1}), E = S - κ₀ ∇², then
+# leaves c = R + h E(c*) for the corrector's solve, the boundary data at t. R waits in Cs, whose
+# convection is spent.
+function predict_scalars!(st, tw, ws, d, pb, t, h, κ0s)
+    cs = scalar_fields(st)
+    each_scalar((R, X, S, L, κ) -> (R .= X; @. X += h * (S - κ * L); nothing), tw.Cs, cs, tw.Ss, tw.Ls, κ0s)
+    implicit_scalar_diffusion!(d, ws, st, map(κ -> h * κ, κ0s), pb, t)
+    apply_scalar_bc!(d, ws, st, pb, t)
+    scalar_diffusion!(tw.Ss, d, ws, st, pb, t)
+    scalar_laplacian!(tw.Ls, d, ws, st, pb, t)
+    each_scalar((X, R, S, L, κ) -> (@. X = R + h * (S - κ * L); nothing), cs, tw.Cs, tw.Ss, tw.Ls, κ0s)
     return nothing
 end
 
@@ -161,7 +193,7 @@ function advance!(st, tw::TimeWorkspace, ws, d::Discretization, pb::Problem, ts:
     convection!(tw.C, d, ws, st, pb, t)
     has_variable_density(pb) && update_density!(d, ws, st, pb, t)
     viscous_terms!(tw, d, ws, st, pb, t)
-    isempty(cs) || scalar_terms!(tw, d, ws, st, pb, t)
+    isempty(cs) || scalar_terms!(tw, d, ws, st, pb, t, false)
     a, b = ab_coeffs(ts, it)
     explicit_rhs!(tw, nu, pb)
     has_forcing(pb) && add_forcing!(tw.F, d, ws, pb, t)
@@ -219,7 +251,10 @@ end
 # The explicit terms use the substep's starting state and time (boundary data and forcing at that
 # time); RK3CN takes half the viscous term there and half implicitly at the substep's end time,
 # and corrects the pressure update for it (Brown, Cortez & Minion 2001). The scalars advance
-# alongside, their diffusion treated as the viscosity is.
+# alongside, their diffusion treated as the viscosity is: a variable diffusivity D (in a turbulent
+# flow) is split as a variable viscosity is below, κ₀ ∇²c + (∇·(D∇c) - κ₀ ∇²c), with κ₀ =
+# IMPLICIT_FRACTION × the largest D at the substep's start, by predict_scalars!; there μ ≤ D/κ₀ < 1,
+# ∇·(D∇c) having no factor 2 on any field.
 #
 # With a variable viscosity, RK3CN's Crank–Nicolson half at the substep's end, V(u_k) with
 # V(u) = ∇·[2ν S(u)], is split as ν₀∇²u_k + E(ũ), E = V - ν₀∇², and solved for u_k by the fast
@@ -260,7 +295,7 @@ function advance!(st, tw::TimeWorkspace, ws, d::Discretization, pb::Problem, ts:
         else
             laplacian!(tw.L, d, ws, st, pb, t)
         end
-        isempty(cs) || scalar_terms!(tw, d, ws, st, pb, t)
+        κs = isempty(cs) ? diffusivities(pb) : scalar_terms!(tw, d, ws, st, pb, t, implicit)
         if implicit                               # F holds the explicit terms only
             for (F, C) in zip(tw.F, tw.C)
                 @. F = -C
@@ -289,10 +324,14 @@ function advance!(st, tw::TimeWorkspace, ws, d::Discretization, pb::Problem, ts:
         end
         if !isempty(cs)
             scalar_rhs!(tw, d, ws, pb, t, implicit)
-            implicit ? advance_scalars!(cs, tw, dt, γ, ρ, α, diffusivities(pb)) : advance_scalars!(cs, tw, dt, γ, ρ)
+            implicit ? advance_scalars!(cs, tw, dt, γ, ρ, α, κs, variable_diffusion(pb)) : advance_scalars!(cs, tw, dt, γ, ρ)
         end
         t += 2α * dt
-        implicit && !isempty(cs) && implicit_scalar_diffusion!(d, ws, st, map(κ -> α * dt * κ, diffusivities(pb)), pb, t)
+        if implicit && !isempty(cs)
+            κ0s = variable_diffusion(pb) ? map(κ -> IMPLICIT_FRACTION * κ, κs) : κs
+            variable_diffusion(pb) && predict_scalars!(st, tw, ws, d, pb, t, α * dt, κ0s)
+            implicit_scalar_diffusion!(d, ws, st, map(κ -> α * dt * κ, κ0s), pb, t)
+        end
         isempty(cs) || apply_scalar_bc!(d, ws, st, pb, t)
         pressure_predictor!(tw, d, ws, st, pb, -2α * dt, t, k)
         implicit && variable && predict_viscous!(st, tw, ws, d, pb, t, α * dt, ν0)

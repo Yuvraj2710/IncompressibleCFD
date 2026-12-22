@@ -102,6 +102,11 @@ update_pressure_variable!(d::Discretization, ws, st, pb) = missing_method(:updat
 # steady run brings below tol as it does the velocity's.
 supports_turbulence(d::Discretization, pb) = !has_turbulence(pb)
 advance_turbulence!(d::Discretization, ws, st, pb, t, dt) = missing_method(:advance_turbulence!, d)
+# With scalars in a turbulent flow, in place of scalar_laplacian! times κ: S (like scalar_fields(st))
+# = discrete ∇·[(κ + ν_t/σ_t) ∇c] of each scalar, ν_t as the last stress_divergence! took it and the
+# boundary data at time t; returns the largest diffusivity of each scalar, of which RK3CN then takes a
+# constant part implicitly (implicit_scalar_diffusion!).
+scalar_diffusion!(S, d::Discretization, ws, st, pb, t) = missing_method(:scalar_diffusion!, d)
 # Max errors of the model's fields against their exact solutions, (k = ..., ε = ...) for k-ε.
 turbulence_error(d::Discretization, st, pb, t) = missing_method(:turbulence_error, d)
 # Optional: a variable density (density.jl), called only for a problem with a density model. The

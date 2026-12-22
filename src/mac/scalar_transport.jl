@@ -112,6 +112,26 @@ function scalar_laplacian!(L, C, g::Grid)
     return nothing
 end
 
+# In a turbulent flow, ∇·(D∇c) on the cells, D = κ + ν_t/σ_t with ν_t at the cells, ghosts included
+# as the turbulence model leaves them, and at a face the mean of the two cells either side. The
+# models that resolve the viscous sublayer mirror ν_t through a no-slip wall, where it vanishes, so
+# the flux through the wall is the molecular one; the k-ε model's wall functions have no thermal
+# counterpart, and with them the eddy viscosity of the cell next to the wall carries it. Returns
+# the largest D at a face.
+function turbulent_diffusion!(S, C, νt, κ, σ, g::Grid)
+    Nx, Ny, ax, ay = g.Nx, g.Ny, g.xaxis, g.yaxis
+    Dmax = κ
+    @inbounds for j in 2:Ny+1, i in 2:Nx+1
+        De, Dw = κ + (νt[i, j] + νt[i+1, j]) / (2σ), κ + (νt[i-1, j] + νt[i, j]) / (2σ)
+        Dn, Ds = κ + (νt[i, j] + νt[i, j+1]) / (2σ), κ + (νt[i, j-1] + νt[i, j]) / (2σ)
+        sx = (De * (C[i+1, j] - C[i, j]) / gap(ax, i) - Dw * (C[i, j] - C[i-1, j]) / gap(ax, i - 1)) / width(ax, i)
+        sy = (Dn * (C[i, j+1] - C[i, j]) / gap(ay, j) - Ds * (C[i, j] - C[i, j-1]) / gap(ay, j - 1)) / width(ay, j)
+        S[i, j] = sx + sy
+        Dmax = max(Dmax, De, Dw, Dn, Ds)
+    end
+    return Dmax
+end
+
 function add_scalar_source!(F, g::Grid, s::Scalar, t)
     s.source === nothing && return nothing
     @inbounds for j in 2:g.Ny+1, i in 2:g.Nx+1
@@ -172,6 +192,9 @@ scalar_convection!(K, d::MAC2, ws::MACWorkspace, st::Fields, pb::Problem, t) =
     (map((Kc, C, s) -> scalar_convection!(Kc, C, st.U, st.V, st.grid, s.bcs, d.scalar_scheme, t), K, st.C, ws.scalars); nothing)
 scalar_laplacian!(L, d::MAC2, ws::MACWorkspace, st::Fields, pb::Problem, t) =
     (map((Lc, C) -> scalar_laplacian!(Lc, C, st.grid), L, st.C); nothing)
+scalar_diffusion!(S, d::MAC2, ws::MACWorkspace, st::Fields, pb::Problem, t) =
+    map((Sc, C, s) -> turbulent_diffusion!(Sc, C, ws.turb.νt, s.diffusivity, s.turbulent_prandtl, st.grid), S, st.C,
+        ws.scalars)
 add_scalar_sources!(F, d::MAC2, ws::MACWorkspace, pb::Problem, t) =
     (map((Fc, s) -> add_scalar_source!(Fc, ws.grid, s, t), F, ws.scalars); nothing)
 implicit_scalar_diffusion!(d::MAC2, ws::MACWorkspace, st::Fields, c, pb::Problem, t) =
