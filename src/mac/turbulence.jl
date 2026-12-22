@@ -34,6 +34,9 @@
 # for the convection's limiters, solid_ghosts!), the nodes along them take the wall's viscosity and
 # the cells next to them the log law's production and ε. The solid cells take no step.
 
+# The state's k and ε, each at the cells with their ghosts.
+turbulence_arrays(g::Grid, ::AbstractKEpsilon) = (k = zeros(g.Nx + 2, g.Ny + 2), ε = zeros(g.Nx + 2, g.Ny + 2))
+
 struct TurbulenceFields{BK, BE, L}
     bk::BK                      # the conditions of k on each side
     bε::BE                      # and of ε
@@ -52,6 +55,8 @@ struct TurbulenceFields{BK, BE, L}
     Sε::Matrix{Float64}
     extra::L                    # a low-Reynolds-number model's own arrays (model_fields), or nothing
 end
+
+turbulence_fields(g::Grid, m::AbstractKEpsilon, pb) = TurbulenceFields(g, m, boundary_conditions(pb))
 
 function TurbulenceFields(g::Grid, m::AbstractKEpsilon, flow)
     bcs = turbulence_bcs(m, flow)
@@ -746,8 +751,11 @@ end
 # The interface (interface.jl).
 supports_turbulence(::MAC2, pb) = true
 
-function advance_turbulence!(d::MAC2, ws::MACWorkspace, st::Fields, pb::Problem, t, dt)
-    m, tf, g = viscosity_model(pb), ws.turb, st.grid
+advance_turbulence!(d::MAC2, ws::MACWorkspace, st::Fields, pb::Problem, t, dt) =
+    advance_model!(viscosity_model(pb), ws, st, pb, t, dt)
+
+function advance_model!(m::AbstractKEpsilon, ws::MACWorkspace, st::Fields, pb::Problem, t, dt)
+    tf, g = ws.turb, st.grid
     k, ε = st.T.k, st.T.ε
     ν = viscosity(pb)
     tf.kold .= k
@@ -773,8 +781,9 @@ function advance_turbulence!(d::MAC2, ws::MACWorkspace, st::Fields, pb::Problem,
     return velocity_scale(pb) * max(rk, rε) / dt
 end
 
-function initial_turbulence!(st::Fields, pb::Problem)
-    m = viscosity_model(pb)
+initial_turbulence!(st::Fields, pb::Problem) = initial_model!(viscosity_model(pb), st, pb)
+
+function initial_model!(m::AbstractKEpsilon, st::Fields, pb::Problem)
     fk, fε = initial_turbulence(m, pb)
     bcs = turbulence_bcs(m, boundary_conditions(pb))
     g = st.grid
@@ -789,15 +798,18 @@ function initial_turbulence!(st::Fields, pb::Problem)
     return nothing
 end
 
-# Max errors of k and ε at the cells against the model's exact solutions.
+# Max errors of the model's fields at the cells against its exact solutions, named as the fields.
 function turbulence_error(d::MAC2, st::Fields, pb::Problem, t)
     check_state_domain(st, pb)
     m = viscosity_model(pb)
-    m isa AbstractKEpsilon && m.exact !== nothing || error("$(nameof(typeof(pb))) has no exact k and ε")
+    names = field_names(m)
+    m.exact !== nothing || error("$(nameof(typeof(pb))) has no exact $(join(names, " and "))")
     g = st.grid
-    ek = maximum(abs(st.T.k[i, j] - m.exact.k(centre(g, i, j)..., t)) for j in 2:g.Ny+1, i in 2:g.Nx+1)
-    eε = maximum(abs(st.T.ε[i, j] - m.exact.ε(centre(g, i, j)..., t)) for j in 2:g.Ny+1, i in 2:g.Nx+1)
-    return (k = ek, ε = eε)
+    errors = map(names) do f
+        C, exact = st.T[f], m.exact[f]
+        maximum(abs(C[i, j] - exact(centre(g, i, j)..., t)) for j in 2:g.Ny+1, i in 2:g.Nx+1)
+    end
+    return NamedTuple{names}(errors)
 end
 
 # ν_t at the cell centres, Nx × Ny.
@@ -816,22 +828,24 @@ end
 # functions, the viscous one without, in the direction of the flow next to the wall.
 function wall_shear_stress(st::Fields, pb::Problem, side::Symbol)
     m, ν, g = viscosity_model(pb), viscosity(pb), st.grid
-    k, U, V = st.T.k, st.U, st.V
+    U, V = st.U, st.V
     Nx, Ny, ax, ay = g.Nx, g.Ny, g.xaxis, g.yaxis
     wf = m isa KEpsilon && m.wall_functions
-    νw(kn, yp) = wf ? wall_viscosity(m, ν, kn, yp) : ν
+    k = wf ? st.T.k : nothing
+    νw(c1, c2, yp) = wf ? wall_viscosity(m, ν, (k[c1] + k[c2]) / 2, yp) : ν
+    C(i, j) = CartesianIndex(i, j)
     if side === :south
         yp = width(ay, 2) / 2
-        return [νw((k[i, 2] + k[i+1, 2]) / 2, yp) * (U[i, 2] - U[i, 1]) / gap(ay, 1) for i in 2:Nx]
+        return [νw(C(i, 2), C(i + 1, 2), yp) * (U[i, 2] - U[i, 1]) / gap(ay, 1) for i in 2:Nx]
     elseif side === :north
         yp = width(ay, Ny + 1) / 2
-        return [νw((k[i, Ny+1] + k[i+1, Ny+1]) / 2, yp) * (U[i, Ny+1] - U[i, Ny+2]) / gap(ay, Ny + 1) for i in 2:Nx]
+        return [νw(C(i, Ny + 1), C(i + 1, Ny + 1), yp) * (U[i, Ny+1] - U[i, Ny+2]) / gap(ay, Ny + 1) for i in 2:Nx]
     elseif side === :west
         yp = width(ax, 2) / 2
-        return [νw((k[2, j] + k[2, j+1]) / 2, yp) * (V[2, j] - V[1, j]) / gap(ax, 1) for j in 2:Ny]
+        return [νw(C(2, j), C(2, j + 1), yp) * (V[2, j] - V[1, j]) / gap(ax, 1) for j in 2:Ny]
     elseif side === :east
         yp = width(ax, Nx + 1) / 2
-        return [νw((k[Nx+1, j] + k[Nx+1, j+1]) / 2, yp) * (V[Nx+1, j] - V[Nx+2, j]) / gap(ax, Nx + 1) for j in 2:Ny]
+        return [νw(C(Nx + 1, j), C(Nx + 1, j + 1), yp) * (V[Nx+1, j] - V[Nx+2, j]) / gap(ax, Nx + 1) for j in 2:Ny]
     end
     throw(ArgumentError("side must be :south, :east, :north or :west; got :$side"))
 end

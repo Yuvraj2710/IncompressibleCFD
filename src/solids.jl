@@ -31,7 +31,8 @@ function WithSolids(pb::Problem, blocks::SolidBlock...)
 end
 solids(w::WithSolids) = w.solids
 for f in (:domain, :viscosity, :velocity_scale, :boundary_conditions, :has_forcing, :has_initial_velocity,
-          :has_exact_solution, :ramp_time, :has_cavity_walls, :scalars, :viscosity_model, :density_model)
+          :has_exact_solution, :ramp_time, :has_cavity_walls, :scalars, :viscosity_model, :density_model,
+          :wall_distance)
     @eval $f(w::WithSolids) = $f(w.pb)
 end
 lid_speed(w::WithSolids, t) = lid_speed(w.pb, t)

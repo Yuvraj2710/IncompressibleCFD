@@ -75,7 +75,7 @@ function workspace(d::MAC2, pb::Problem, ts::TimeScheme)
     shz = implicit ? map(s -> scalar_fastdiag(g, s.bcs), sc) : nothing
     visc = has_variable_viscosity(pb) ? ViscosityFields(g) : nothing
     dens = has_variable_density(pb) ? DensityFields(g) : nothing
-    turb = has_turbulence(pb) ? TurbulenceFields(g, viscosity_model(pb), bcs) : nothing
+    turb = has_turbulence(pb) ? turbulence_fields(g, viscosity_model(pb), pb) : nothing
     return MACWorkspace(g, solver, hz, zeros(g.Nx, g.Ny), bcs, sc, shz, implicit ? zeros(g.Nx, g.Ny) : zeros(0, 0), visc,
                         dens, turb)
 end
@@ -91,7 +91,7 @@ centre(g::Grid, i, j) = (cell_at(g.xaxis, i), cell_at(g.yaxis, j))    # position
 function initial_state(d::AbstractMAC, pb::Problem)
     g = grid(d, pb)
     sc = scalars(pb)
-    f = Fields(g, sc, has_turbulence(pb))
+    f = Fields(g, sc, has_turbulence(pb) ? turbulence_arrays(g, viscosity_model(pb)) : nothing)
     if has_initial_velocity(pb)
         for j in 2:g.Ny+1, i in u_unknowns(g)
             f.U[i, j] = initial_velocity(pb, uface(g, i, j)...)[1]
@@ -120,7 +120,7 @@ function stress_divergence!(S::Tuple, d::MAC2, ws::MACWorkspace, st::Fields, pb:
     return νmax
 end
 model_viscosity!(ws::MACWorkspace, st::Fields, pb, model::ViscosityModel, t) = viscosity!(ws.visc, st.U, st.V, st.grid, model, t)
-model_viscosity!(ws::MACWorkspace, st::Fields, pb, model::AbstractKEpsilon, t) =
+model_viscosity!(ws::MACWorkspace, st::Fields, pb, model::TurbulenceModel, t) =
     eddy_viscosity!(ws.visc, ws.turb, st, model, viscosity(pb), ws.bcs, t)
 
 # MAC2 takes the run's grid from its workspace: building a stretched grid allocates.
