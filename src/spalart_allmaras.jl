@@ -56,6 +56,11 @@ function SpalartAllmaras(; cb1::Real = 0.1355, σ::Real = 2 / 3, cb2::Real = 0.6
 end
 field_names(::SpalartAllmaras) = (:ν̃,)
 
+# The model with other conditions, initial fields, sources or exact field.
+rebuild(m::SpalartAllmaras; bcs = m.bcs, initial = m.initial, sources = m.sources, exact = m.exact) =
+    SpalartAllmaras(m.cb1, m.σ, m.cb2, m.κ, m.cw1, m.cw2, m.cw3, m.cv1, m.ct3, m.ct4, m.c2, m.c3, m.scheme, bcs, initial,
+                    sources, exact)
+
 # The model's functions of χ = ν̃/ν.
 sa_fv1(m::SpalartAllmaras, χ) = χ^3 / (χ^3 + m.cv1^3)
 sa_fv2(m::SpalartAllmaras, χ) = 1 - χ / (1 + χ * sa_fv1(m, χ))
@@ -63,6 +68,16 @@ sa_ft2(m::SpalartAllmaras, χ) = m.ct3 * exp(-m.ct4 * χ^2)
 
 # ν_t from ν̃, zero where ν̃ is not positive.
 eddy_viscosity(m::SpalartAllmaras, ν̃, ν) = ν̃ > 0 ? ν̃ * sa_fv1(m, ν̃ / ν) : 0.0
+
+# The ν̃ whose ν_t is νt > 0, by bisection: χ fv1(χ) rises from 0, and exceeds χ - cv1.
+function sa_working_viscosity(m::SpalartAllmaras, νt, ν)
+    lo, hi = 0.0, νt / ν + m.cv1
+    for _ in 1:100
+        χ = (lo + hi) / 2
+        χ * sa_fv1(m, χ) < νt / ν ? (lo = χ) : (hi = χ)
+    end
+    return (lo + hi) / 2 * ν
+end
 
 # S̃ from Ω and S̄, limited as above.
 function sa_S̃(m::SpalartAllmaras, Ω, S̄)
@@ -141,4 +156,13 @@ function initial_turbulence(m::SpalartAllmaras, pb)
         return ((x, y) -> ν̃0,)
     end
     return (initial_function(m.initial.ν̃),)
+end
+
+# The turbulent backward-facing step's Spalart–Allmaras (turbulence.jl).
+function step_model(model::SpalartAllmaras, k, νt, ν)
+    ν̃ = sa_working_viscosity(model, νt, ν)
+    N, Z = Neumann(), Dirichlet(0.0)
+    bcs = model.bcs === nothing ? (ν̃ = (south = Z, east = N, north = Z, west = Dirichlet(ν̃)),) : model.bcs
+    initial = model.initial === nothing ? (ν̃ = ν̃,) : model.initial
+    return rebuild(model; bcs, initial)
 end

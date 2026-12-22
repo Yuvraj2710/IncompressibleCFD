@@ -120,15 +120,9 @@ end
 
 # The model with the manufactured solution's conditions, initial fields, sources and exact fields,
 # and for the k-ω models without the wall treatment.
-with_fields(m::KOmega, bcs, initial, sources, exact) =
-    KOmega(m.βstar, m.β0, m.γ, m.σk, m.σω, m.σd0, m.Clim, m.production_limiter, false, m.scheme, bcs, initial, sources,
-           exact)
-with_fields(m::KOmegaSST, bcs, initial, sources, exact) =
-    KOmegaSST(m.βstar, m.κ, m.a1, m.σk1, m.σω1, m.β1, m.γ1, m.σk2, m.σω2, m.β2, m.γ2, m.production_limiter, false,
-              m.scheme, bcs, initial, sources, exact)
-with_fields(m::SpalartAllmaras, bcs, initial, sources, exact) =
-    SpalartAllmaras(m.cb1, m.σ, m.cb2, m.κ, m.cw1, m.cw2, m.cw3, m.cv1, m.ct3, m.ct4, m.c2, m.c3, m.scheme, bcs, initial,
-                    sources, exact)
+with_fields(m::AbstractKOmega, bcs, initial, sources, exact) =
+    rebuild(m; bcs, initial, sources, exact, wall_treatment = false)
+with_fields(m::SpalartAllmaras, bcs, initial, sources, exact) = rebuild(m; bcs, initial, sources, exact)
 
 # The manufactured wall distance on [0, Lx] x [0, Ly].
 struct ManufacturedDistance
