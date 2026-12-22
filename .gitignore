@@ -6,3 +6,4 @@ results/*.png
 !results/temporal_order.png
 /Manifest.toml
 /test/Manifest.toml
+examples/turbulent_tall_cavity/data/
