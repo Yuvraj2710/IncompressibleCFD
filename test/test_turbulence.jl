@@ -1,8 +1,10 @@
-# The k-ε model (src/turbulence.jl, src/mac/turbulence.jl): its constants and wall functions, the
-# conditions of k and ε, the problems that carry it, MAC2's viscosity and wall stress with it, the
-# decay of homogeneous turbulence (the time integration of k and ε), a manufactured solution
-# (second order in space), and steps that allocate nothing. The channel against Lee & Moser's DNS
-# is the example examples/turbulent_channel.
+# The k-ε models (src/turbulence.jl, src/mac/turbulence.jl). The standard model: its constants and
+# wall functions, the conditions of k and ε, the problems that carry it, MAC2's viscosity and wall
+# stress with it, the decay of homogeneous turbulence (the time integration of k and ε) and a
+# manufactured solution (second order in space). The low-Reynolds-number models: their constants and
+# damping functions, conditions, ghosts at a wall, implicit diffusion across y, Chien's y⁺, a laminar
+# cavity, and manufactured solutions on uniform and stretched grids. And steps that allocate nothing. The
+# channel against the DNS is the example examples/turbulent_channel.
 
 @testset "the k-ε model" begin
     m = KEpsilon()
@@ -48,7 +50,7 @@ end
     bad = (south = NoSlip(), east = Periodic(), north = Neumann(), west = Periodic())
     @test occursin("must be Dirichlet, Neumann or Periodic", run1(TurbulentChannel(model = KEpsilon(bcs = (k = bad, ε = bad)))))
 
-    # The ghosts: each side's, and at the corners the bilinear extrapolation, so that from Dirichlet
+    # The ghosts: each side's, and at the corners the linear extrapolation, so that from Dirichlet
     # sides of a linear field every ghost is exact; across a periodic side, a period away.
     f(x, y) = 1 + 2x - 3y
     g = ICFD.grid(MAC2(6, 4), LidDrivenCavity())
@@ -185,7 +187,166 @@ end
     @test_throws ArgumentError manufactured_turbulence(; k0 = -1.0)
 end
 
-@testset "a MAC2 step with the k-ε model allocates nothing" begin
+@testset "the low-Reynolds-number k-ε models" begin
+    ls, ch = LaunderSharmaKEpsilon(), ChienKEpsilon()
+    @test ls isa ICFD.AbstractKEpsilon && ch isa ICFD.AbstractKEpsilon && !(ls isa KEpsilon)
+    @test (ls.Cμ, ls.C1, ls.C2, ls.σk, ls.σε) == (0.09, 1.44, 1.92, 1.0, 1.3) && ls.scheme isa VanLeer
+    @test (ch.Cμ, ch.C1, ch.C2, ch.σk, ch.σε) == (0.09, 1.35, 1.8, 1.0, 1.3) && ch.scheme isa VanLeer
+    @test ChienKEpsilon(C2 = 1.9).C2 == 1.9 && LaunderSharmaKEpsilon(scheme = Central()).scheme isa Central
+    for M in (LaunderSharmaKEpsilon, ChienKEpsilon)
+        for kw in ((Cμ = 0.0,), (C1 = -1.0,), (σε = Inf,), (σk = NaN,))
+            @test_throws ArgumentError M(; kw...)
+        end
+        @test_throws ArgumentError M(scheme = :upwind)
+        @test_throws ArgumentError M(initial = (ε = 1.0, k = 1.0))
+    end
+    # ν_t = Cμ fμ k²/ε̃, Launder and Sharma's fμ from Re_t = k²/(ν ε̃) and Chien's from y⁺; zero where k is
+    ν, k, ε = 1e-3, 0.02, 0.5                                          # Re_t = 0.8
+    @test ICFD.eddy_viscosity(ls, k, ε, ν, 0.0) ≈ 0.09 * exp(-3.4 / 1.016^2) * k^2 / ε rtol = 1e-14
+    @test ICFD.eddy_viscosity(ch, k, ε, ν, 10.0) ≈ 0.09 * (1 - exp(-0.115)) * k^2 / ε rtol = 1e-14
+    @test ICFD.eddy_viscosity(ls, 0.0, ε, ν, 0.0) == 0 && ICFD.eddy_viscosity(ch, -1e-9, ε, ν, 10.0) == 0
+    # far from the walls, where Re_t and y⁺ are large, both take the standard model's ν_t
+    @test ICFD.eddy_viscosity(ls, 1.0, 1.0, 1e-6, 0.0) ≈ 0.09 rtol = 1e-7      # Re_t = 10⁶
+    @test ICFD.eddy_viscosity(ch, 1.0, 1.0, 1e-6, 1e4) == 0.09
+    @test ICFD.damping_2(ls.damping, 0.0) ≈ 0.7 && ICFD.damping_2(ls.damping, 10.0) == 1
+    @test ch.C2 * ICFD.damping_2(ch.damping, 0.0) ≈ 1.4 && ICFD.damping_2(ch.damping, 60.0) == 1
+    @test ICFD.uses_wall_distance(ch) && !ICFD.uses_wall_distance(ls) && !ICFD.uses_wall_distance(KEpsilon())
+end
+
+@testset "the conditions of a low-Reynolds-number model" begin
+    run1(pb, d) = errmsg(() -> simulate(pb, d, RK3CN(); maxit = 1))
+    for m in (LaunderSharmaKEpsilon(), ChienKEpsilon())
+        # k and ε̃ vanish on a no-slip wall, moving or not, and have no flux through the other sides
+        bcs = ICFD.turbulence_bcs(m, (south = NoSlip(), east = Outflow(), north = FreeSlip(), west = NoSlip(1.0)))
+        @test bcs.k === bcs.ε
+        @test bcs.k.south isa Dirichlet && bcs.k.west isa Dirichlet
+        @test bcs.k.south.value(0.3, 1.0) == 0 && bcs.k.west.value(0.3, 1.0) == 0
+        @test bcs.k.east isa Neumann && bcs.k.north isa Neumann
+        @test ICFD.turbulence_bcs(m, ICFD.boundary_conditions(TurbulentChannel())).k.east isa Periodic
+        @test occursin("an inflow needs the values of k and ε", run1(WithViscosity(PoiseuilleFlow(periodic = false), m), MAC2(8, 4)))
+    end
+    # Chien's u_τ takes the three cells nearest a wall
+    @test occursin("at least 4 cells across the walls", run1(TurbulentChannel(model = ChienKEpsilon()), MAC2(4, 2)))
+    @test simulate(TurbulentChannel(model = ChienKEpsilon()), MAC2(2, 4), RK3CN(); maxit = 1).iters == 1   # no walls along x
+end
+
+# Beyond a no-slip wall where k or ε̃ vanishes, a low-Reynolds-number model's ghost is the value of
+# the parabola through the wall's value and the two cells nearest: exact for a field that varies as
+# y² there, on a stretched grid too.
+@testset "a low-Reynolds-number model's ghosts at a wall" begin
+    pb = TurbulentChannel(model = LaunderSharmaKEpsilon())
+    flow = ICFD.boundary_conditions(pb)
+    bcs = ICFD.turbulence_bcs(pb.model, flow).k
+    f(x, y) = (1 + 0.3cospi(2x)) * y * (2 - y)
+    for d in (MAC2(4, 8), MAC2(4, 8; y = ClusteredSpacing(2.0)))
+        g = ICFD.grid(d, pb)
+        exact = [f(ICFD.cell_at(g.xaxis, i), ICFD.cell_at(g.yaxis, j)) for i in 1:g.Nx+2, j in 1:g.Ny+2]
+        C = copy(exact)
+        C[:, 1] .= NaN; C[:, end] .= NaN; C[1, :] .= NaN; C[end, :] .= NaN
+        ICFD.model_bc!(C, g, bcs, flow, 0.0, pb.model)
+        @test C[2:end-1, :] ≈ exact[2:end-1, :] rtol = 1e-12
+        @test C[1, 2:end-1] == C[end-1, 2:end-1]                         # periodic along x
+        @test allocs(ICFD.model_bc!, C, g, bcs, flow, 0.0, pb.model) == 0
+    end
+end
+
+# A low-Reynolds-number model diffuses k and ε̃ across y implicitly: implicit_y! solves
+# a c - h ∂/∂y((ν + ν_t/σ) ∂c/∂y) = b column by column, so that c satisfies it with face_diffusion's
+# differences and the ghosts that model_bc! gives: on a wall where the field is given (the parabola's
+# ghost), on another side where it is given (the mirror image), where its derivative is given, and
+# across periodic sides.
+@testset "a low-Reynolds-number model's implicit diffusion across y" begin
+    m, ν, σ, h, t = ChienKEpsilon(), 1e-3, 1.3, 0.05, 0.7
+    chan = ICFD.boundary_conditions(TurbulentChannel())
+    open = (south = FreeSlip(), east = Periodic(), north = Outflow(), west = Periodic())
+    given = (south = Dirichlet((s, t) -> 0.2 + s * t), east = Periodic(), north = Neumann((s, t) -> 0.7 - s), west = Periodic())
+    periodic = (south = Periodic(), east = Periodic(), north = Periodic(), west = Periodic())
+    clustered = MAC2(6, 10; y = ClusteredSpacing(2.0))
+    for (flow, bcs, pb, d) in ((chan, ICFD.turbulence_bcs(m, chan).k, TurbulentChannel(), clustered),
+                               (chan, given, TurbulentChannel(), clustered), (open, given, TurbulentChannel(), clustered),
+                               (periodic, periodic, WithViscosity(TaylorGreenVortex(periodic = true), m), MAC2(6, 10)))
+        g = ICFD.grid(d, pb)
+        Nx, Ny = g.Nx, g.Ny
+        ex = ICFD.model_fields(g, m, flow)
+        νt = [0.01 * (1 + sin(i + 2j)^2) for i in 1:Nx+2, j in 1:Ny+2]
+        a = [1 + 0.5cos(3i + j)^2 for i in 1:Nx+2, j in 1:Ny+2]
+        b = [1 + sin(i * j) for i in 1:Nx+2, j in 1:Ny+2]
+        c = copy(b)
+        ICFD.implicit_y!(c, a, νt, ν, σ, g, bcs, flow, h, t, ex)
+        ICFD.model_bc!(c, g, bcs, flow, t, m)
+        ly(i, j) = ICFD.face_diffusion(c, νt, ν, σ, g, i, j) - ICFD.x_diffusion(c, νt, ν, σ, g, i, j)
+        @test maximum(abs(a[i, j] * c[i, j] - h * ly(i, j) - b[i, j]) for i in 2:Nx+1, j in 2:Ny+1) < 1e-12
+        bcs === given || @test all(>(0), c[2:Nx+1, 2:Ny+1])               # from b ≥ 0 and zero or no sides
+        @test allocs(ICFD.implicit_y!, copy(b), a, νt, ν, σ, g, bcs, flow, h, t, ex) == 0
+    end
+end
+
+# Chien's y⁺ = u_τ d/ν: u_τ comes from the parabola through the velocity at the three cells nearest
+# the wall, exact for the laminar channel's u = y(2 - y)/(2ν), whose u_τ is 1, and d is the distance
+# to the nearest no-slip wall.
+@testset "Chien's y⁺" begin
+    pb = TurbulentChannel(Re_τ = 400, model = ChienKEpsilon())
+    flow = ICFD.boundary_conditions(pb)
+    for d in (MAC2(4, 10), MAC2(4, 10; y = ClusteredSpacing(2.0)))
+        st = ICFD.initial_state(d, pb)
+        g = st.grid
+        for j in axes(st.U, 2), i in axes(st.U, 1)
+            y = ICFD.cell_at(g.yaxis, j)
+            st.U[i, j] = 400 * y * (2 - y) / 2
+        end
+        ex = ICFD.model_fields(g, pb.model, flow)
+        ICFD.yplus!(ex, st.U, st.V, g, 1 / 400, flow)
+        @test ex.uτ[1, 2:g.Nx+1] ≈ ones(g.Nx) rtol = 1e-12
+        @test ex.uτ[2, 2:g.Nx+1] ≈ ones(g.Nx) rtol = 1e-12
+        y = [ICFD.cell_at(g.yaxis, j) for j in 2:g.Ny+1]
+        @test ex.d[2:g.Nx+1, 2:g.Ny+1] ≈ repeat(min.(y, 2 .- y)', g.Nx) rtol = 1e-14
+        @test ex.yp[2:g.Nx+1, 2:g.Ny+1] ≈ 400 .* ex.d[2:g.Nx+1, 2:g.Ny+1] rtol = 1e-12
+        @test ICFD.eddy_viscosity(st, pb) ≈ [ICFD.eddy_viscosity(pb.model, st.T.k[i, j], st.T.ε[i, j], 1 / 400, ex.yp[i, j])
+                                              for i in 2:g.Nx+1, j in 2:g.Ny+1]
+    end
+    # in a cavity, the distance to the nearest of its four walls
+    g = ICFD.grid(MAC2(6, 8), LidDrivenCavity())
+    ex = ICFD.model_fields(g, ChienKEpsilon(), ICFD.boundary_conditions(LidDrivenCavity()))
+    @test all(ex.d[i, j] ≈ minimum((x, 1 - x, y, 1 - y)) for i in 2:7, j in 2:9 for (x, y) in (ICFD.centre(g, i, j),))
+end
+
+# A cavity at Re = 100 has walls on all four sides, along x as well, where the diffusion stays
+# explicit, and a moving lid. Its flow is laminar, and the low-Reynolds-number models' turbulence dies
+# away: after 200 steps (t = 16) k is down by eight orders of magnitude, ν_t is negligible and the
+# velocity is the laminar flow's.
+@testset "the low-Reynolds-number models laminarize in a cavity at Re = 100" begin
+    laminar = simulate(LidDrivenCavity(Re = 100), MAC2(16), RK3CN(); tol = 0.0, maxit = 200)
+    for m in (LaunderSharmaKEpsilon(), ChienKEpsilon())
+        pb = WithViscosity(LidDrivenCavity(Re = 100), m)
+        s = simulate(pb, MAC2(16), RK3CN(); tol = 0.0, maxit = 200)
+        k, ε = s.state.T.k[2:end-1, 2:end-1], s.state.T.ε[2:end-1, 2:end-1]
+        k0 = ICFD.initial_turbulence(m, pb)[1](0.5, 0.5)
+        @test all(>(0), k) && all(>(0), ε) && maximum(k) < 1e-7 * k0                # 8.4e-9 and 4.4e-9 k0 observed
+        @test maximum(ICFD.eddy_viscosity(s.state, pb)) < 1e-9 * ICFD.viscosity(pb)
+        @test maximum(abs, s.state.U .- laminar.state.U) < 1e-7                         # 6.0e-9 and 2.1e-8
+    end
+end
+
+# manufactured_turbulence with a low-Reynolds-number model on the channel, from the exact state to
+# t = 0.5 on grids uniform and clustered at the walls: MAC2 is second order for the velocity, the
+# pressure, k and ε̃, which vanish on the walls.
+@testset "MAC2 is second order with the low-Reynolds-number models" begin
+    for model in (LaunderSharmaKEpsilon(), ChienKEpsilon())
+        pb = manufactured_turbulence(; model)
+        m = ICFD.viscosity_model(pb)
+        @test m.damping === model.damping && m.bcs === nothing && ICFD.has_exact_solution(pb)
+        @test m.exact.k(0.3, 0.0, 0.0) == 0 && abs(m.exact.ε(0.3, 1.0, 0.0)) < 1e-12 && m.exact.k(0.3, 0.5, 0.0) > 0
+        for grid in (n -> MAC2(n), n -> MAC2(n; y = ClusteredSpacing(1.5)))
+            r = mms_convergence(grid, (16, 32, 64); pb, tend = 0.5)
+            # the lowest observed: 1.77 for u, 1.70 for p, 1.83 for k and 1.89 for ε̃
+            @test all(>(1.75), r.order_u) && all(>(1.65), r.order_p)
+            @test all(>(1.8), r.order_t.k) && all(>(1.85), r.order_t.ε)
+        end
+    end
+    @test_throws ArgumentError manufactured_turbulence(ManufacturedSolution(); model = ChienKEpsilon())   # not a channel
+end
+
+@testset "a MAC2 step with a k-ε model allocates nothing" begin
     function step_allocs(pb, d, ts)
         st, ws = ICFD.initial_state(d, pb), ICFD.workspace(d, pb, ts)
         tw = ICFD.TimeWorkspace(ICFD.velocity(st), ICFD.scalar_fields(st))
@@ -195,7 +356,11 @@ end
                (@allocated ICFD.advance_turbulence!(d, ws, st, pb, 2e-3, 1e-3))
     end
     for (pb, d) in ((TurbulentChannel(), MAC2(4, 8)), (manufactured_turbulence(), MAC2(8)),
-                    (WithViscosity(LidDrivenCavity(Re = 1e4), KEpsilon()), MAC2(8)))
+                    (WithViscosity(LidDrivenCavity(Re = 1e4), KEpsilon()), MAC2(8)),
+                    (TurbulentChannel(model = LaunderSharmaKEpsilon()), MAC2(4, 16; y = ClusteredSpacing(2.0))),
+                    (TurbulentChannel(model = ChienKEpsilon()), MAC2(4, 16)),
+                    (manufactured_turbulence(model = ChienKEpsilon()), MAC2(8)),
+                    (WithViscosity(LidDrivenCavity(Re = 1e4), LaunderSharmaKEpsilon()), MAC2(8)))
         for ts in (RK3CN(), AB2())
             @test step_allocs(pb, d, ts) == 0
         end
