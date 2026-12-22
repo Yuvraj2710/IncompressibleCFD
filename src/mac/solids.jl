@@ -8,8 +8,10 @@
 #     (close_solids!), which the shear rate at the node between them reads;
 #   - the pressure solves the rectangle's problem with no flux through the blocks' sides, by the
 #     capacitance-matrix method (Capacitance);
-#   - k and ε have no flux through them, and the cells next to them take the wall functions (the
-#     ghosts of solid_ghosts!, open_face, and mac/turbulence.jl).
+#   - with the k-ε model k and ε have no flux through them, and the cells next to them take the wall
+#     functions (the ghosts of solid_ghosts!, open_face, and mac/turbulence.jl); with the models that
+#     resolve the viscous sublayer each side is a wall to them as a no-slip side of the domain is
+#     (mac/wall_resolved.jl).
 # A block is at least two cells across each way, so that no face inside it has fluid on both sides,
 # and blocks neither overlap nor touch, not even at a corner.
 struct NoSolids end
@@ -122,7 +124,8 @@ function solid_cells(blocks, xa, ya, Nx, Ny, Lx, Ly, ends)
 end
 
 # What MAC2 takes along with solid blocks: the direct pressure solver, explicit viscosity, a constant
-# viscosity or the k-ε model with wall functions, and neither scalars nor a variable density.
+# viscosity, the k-ε model with wall functions, the k-ω models or Spalart–Allmaras, and neither
+# scalars nor a variable density.
 function check_solid_options(d, pb, ts)
     name = nameof(typeof(pb))
     d.psolver === :fft ||
@@ -134,18 +137,18 @@ function check_solid_options(d, pb, ts)
     has_variable_density(pb) && throw(ArgumentError("MAC2 does not yet take a variable density with solid blocks ($name has both)"))
     if has_variable_viscosity(pb)
         m = viscosity_model(pb)
-        m isa KEpsilon && m.wall_functions ||
-            throw(ArgumentError("MAC2 takes solid blocks with a constant viscosity or the k-ε model with wall functions " *
-                                "(KEpsilon()) only; $name has a $(nameof(typeof(m)))" *
+        m isa KEpsilon && m.wall_functions || m isa Union{AbstractKOmega, SpalartAllmaras} ||
+            throw(ArgumentError("MAC2 takes solid blocks with a constant viscosity, the k-ε model with wall functions " *
+                                "(KEpsilon()), the k-ω models or Spalart–Allmaras only; $name has a $(nameof(typeof(m)))" *
                                 (m isa KEpsilon ? " without wall functions" : "")))
-        # The wall functions see a block's sides inside the domain only.
+        # The wall functions and the wall distances see a block's sides inside the domain only.
         (Lx, Ly), flow = domain(pb), boundary_conditions(pb)
         for b in solids(pb)
             on = (south = b.y[1] <= 1e-9 * Ly, east = b.x[2] >= Lx - 1e-9 * Lx, north = b.y[2] >= Ly - 1e-9 * Ly,
                   west = b.x[1] <= 1e-9 * Lx)
             any(side -> on[side] && flow[side] isa Periodic, SIDES) &&
-                throw(ArgumentError("MAC2 does not yet take the k-ε model with a solid block on a periodic side; the block " *
-                                    "over x = $(b.x), y = $(b.y) is on one"))
+                throw(ArgumentError("MAC2 does not yet take a turbulence model with a solid block on a periodic side; the " *
+                                    "block over x = $(b.x), y = $(b.y) is on one"))
         end
     end
     return nothing
