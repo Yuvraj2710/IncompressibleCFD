@@ -353,6 +353,16 @@ initial_velocity(::TurbulentBackwardStep, x, y) = step_channel_inflow(y, 0.0)
 # (det of their Jacobian, 1.44r² - 4.32r + 1.92 < 0: the growth of k-ε turbulence in homogeneous
 # shear), which grows at 0.42 ε/k at r = 1, and the discrete solution would leave the exact one;
 # below r = 0.54 it is stable. Far above ε, P's discretization error would swamp k.
+#
+# With a buoyancy, the solution carries a buoyant scalar c = Φ(0.5, 0.3), the manufactured scalars'
+# shape, of diffusivity κ (diffusivity, 0.01 by default) and turbulent Prandtl number σ_t
+# (turbulent_prandtl, 0.9): its source balances its transport with κ + ν_t/σ_t along the exact
+# solution, pb's force less c's buoyancy drives the flow (as manufactured_buoyancy's does), and the
+# fields' sources take the buoyancy's terms too (mac/turbulence.jl, mac/komega.jl). The default pb
+# is then the channel for every model, PoiseuilleFlow at Re = 100 on the unit square: on the generic
+# manufactured flow the buoyancy's production of k is under 1% of the shear's, on the channel about
+# half of it (more than twice it for the low-Reynolds-number models). manufactured_turbulence for
+# the k-ω models and Spalart–Allmaras (resolved_manufactured.jl) takes the same keywords.
 struct TurbulentManufactured{P<:Problem, M<:TurbulenceModel, D} <: Problem
     vm::P                               # the ViscousManufactured whose force balances ν_t's stress
     model::M
@@ -377,8 +387,76 @@ function (f::ChannelField)(x, y, t)
     return (s * X, 0.0, s * Xx, sy * X, s * Xxx + syy * X)
 end
 
+# A buoyant scalar of a turbulent manufactured solution (manufactured_turbulence with a buoyancy):
+# c = Φ(x, y), the manufactured scalars' shape (scalars.jl), which pushes the flow with `buoyancy` and
+# diffuses with κ + ν_t/σ_t.
+struct ManufacturedScalar
+    field::ManufacturedField
+    κ::Float64
+    σt::Float64
+    buoyancy::Buoyancy
+end
+
+# k's buoyant production per unit of ν_t along the exact solution at (x, y, t), B = -b·∇c/σ_t, and C3 B
+# with C3 = tanh(|u_b|/|u_⊥|) from the exact velocity, as mac/turbulence.jl's buoyancy_production!
+# takes them; zero without a buoyant scalar.
+exact_buoyancy_rates(::Nothing, pb, x, y, t) = (0.0, 0.0)
+function exact_buoyancy_rates(ms::ManufacturedScalar, pb, x, y, t)
+    _, _, cx, cy, _ = ms.field(x, y, t)
+    bx, by = buoyancy_vector(ms.buoyancy)
+    B = -(bx * cx + by * cy) / ms.σt
+    nb = hypot(bx, by)
+    u, v = exact_solution(pb, x, y, t)
+    along, across = abs(u * bx + v * by) / nb, abs(u * by - v * bx) / nb
+    return B, tanh(along / max(across, floatmin())) * B
+end
+
+# The scalar's source along the exact solution of mt (a ManufacturedTurbulence or a
+# ResolvedManufactured): c_t + u·∇c - ∇·[(κ + ν_t/σ_t)∇c], ∇ν_t by fourth-order central differences.
+struct TurbulentScalarSource{T}
+    mt::T
+    ms::ManufacturedScalar
+end
+function (s::TurbulentScalarSource)(x, y, t)
+    mt, ms, e = s.mt, s.ms, s.mt.e
+    _, ct, cx, cy, cl = ms.field(x, y, t)
+    νt(x, y) = exact_eddy_viscosity(mt, x, y, t)
+    νx = (νt(x - 2e, y) - 8 * νt(x - e, y) + 8 * νt(x + e, y) - νt(x + 2e, y)) / (12e)
+    νy = (νt(x, y - 2e) - 8 * νt(x, y - e) + 8 * νt(x, y + e) - νt(x, y + 2e)) / (12e)
+    u, v = exact_solution(mt.pb, x, y, t)
+    return ct + u * cx + v * cy - (ms.κ + νt(x, y) / ms.σt) * cl - (νx * cx + νy * cy) / ms.σt
+end
+
+# The problem tm (a TurbulentManufactured) with the buoyant scalar of ms along mt's exact solution,
+# whose buoyancy tm's force balances (manufactured_buoyancy's BuoyantManufactured), or tm itself.
+with_scalar(tm, mt, ::Nothing) = tm
+function with_scalar(tm, mt, ms::ManufacturedScalar)
+    flow = boundary_conditions(tm)
+    Lx, Ly = domain(tm)
+    f = ms.field
+    exact = (x, y, t) -> f(x, y, t)[1]
+    side_bc(side) = flow[side] isa Periodic ? Periodic() :
+        Dirichlet(let side = side
+            (s, t) -> exact(side_xy(side, s, Lx, Ly)..., t)
+        end)
+    bcs = (south = side_bc(:south), east = side_bc(:east), north = side_bc(:north), west = side_bc(:west))
+    c = Scalar(; diffusivity = ms.κ, bcs, source = TurbulentScalarSource(mt, ms), initial = (x, y) -> exact(x, y, 0.0),
+               exact, buoyancy = ms.buoyancy, turbulent_prandtl = ms.σt)
+    return BuoyantManufactured(tm, (; c))
+end
+
+# The buoyant scalar of manufactured_turbulence's keywords on the domain Lx × Ly, or nothing.
+function manufactured_scalar_part(Lx, Ly, buoyancy, diffusivity, turbulent_prandtl)
+    buoyancy === nothing && return nothing
+    isfinite(diffusivity) && diffusivity >= 0 && isfinite(turbulent_prandtl) && turbulent_prandtl > 0 ||
+        throw(ArgumentError("the scalar's diffusivity must be nonnegative and its turbulent Prandtl number positive, both " *
+                            "finite; got $diffusivity and $turbulent_prandtl"))
+    return ManufacturedScalar(ManufacturedField(Lx, Ly, 0.5, 0.3, false), Float64(diffusivity), Float64(turbulent_prandtl),
+                              buoyancy)
+end
+
 # The exact fields along pb's exact velocity.
-struct ManufacturedTurbulence{M<:AbstractKEpsilon, P<:Problem, F}
+struct ManufacturedTurbulence{M<:AbstractKEpsilon, P<:Problem, F, S<:Union{Nothing, ManufacturedScalar}}
     model::M                            # for its constants and damping functions
     pb::P
     ν::Float64
@@ -387,6 +465,7 @@ struct ManufacturedTurbulence{M<:AbstractKEpsilon, P<:Problem, F}
     k0::Float64
     ε0::Float64
     e::Float64                          # the step of the differences
+    scalar::S                           # the buoyant scalar, or nothing
 end
 
 # y⁺ along the exact solution, for Chien's model: the distance to the nearer wall of the channel,
@@ -455,12 +534,13 @@ function (s::ManufacturedTurbulenceSource)(x, y, t)
     ux, uy, vx, vy = velocity_gradient(mt.pb, x, y, t, e)
     P = νt * (2ux^2 + 2vy^2 + (uy + vx)^2)
     D, E, f2 = near_wall_source(m, mt, k, kx, ky, ε, νt, exact_yplus(mt, x, y, t), x, y, t)
+    B, B3 = exact_buoyancy_rates(mt.scalar, mt.pb, x, y, t)
     if s.field == 1
         diffusion = (ν + νt / m.σk) * kl + (νtx * kx + νty * ky) / m.σk
-        return kt + u * kx + v * ky - diffusion - P + ε + D
+        return kt + u * kx + v * ky - diffusion - P - νt * B + ε + D
     else
         diffusion = (ν + νt / m.σε) * εl + (νtx * εx + νty * εy) / m.σε
-        return εt + u * εx + v * εy - diffusion - m.C1 * (ε / k) * P + m.C2 * f2 * ε^2 / k - E
+        return εt + u * εx + v * εy - diffusion - m.C1 * (ε / k) * (P + νt * B3) + m.C2 * f2 * ε^2 / k - E
     end
 end
 
@@ -473,9 +553,12 @@ with_fields(m::LowReKEpsilon, bcs, initial, sources, exact) =
 manufactured_turbulence(pb::Union{Nothing, Problem} = nothing; model::TurbulenceModel = KEpsilon(), kw...) =
     manufactured_turbulence(pb, model; kw...)
 
-function manufactured_turbulence(pb::Union{Nothing, Problem}, model::AbstractKEpsilon; k0 = nothing, ε0 = nothing)
+function manufactured_turbulence(pb::Union{Nothing, Problem}, model::AbstractKEpsilon; k0 = nothing, ε0 = nothing,
+                                 buoyancy::Union{Nothing, Buoyancy} = nothing, diffusivity::Real = 0.01,
+                                 turbulent_prandtl::Real = 0.9)
     low_re = model isa LowReKEpsilon
-    pb = something(pb, low_re ? PoiseuilleFlow(Re = 100.0, L = 1.0) : ManufacturedSolution(Re = 100.0, generic = true))
+    pb = something(pb, low_re || buoyancy !== nothing ? PoiseuilleFlow(Re = 100.0, L = 1.0) :
+                                                       ManufacturedSolution(Re = 100.0, generic = true))
     check_exact(pb)
     (has_variable_viscosity(pb) || has_variable_density(pb)) &&
         throw(ArgumentError("manufactured_turbulence takes a problem of constant viscosity and density"))
@@ -499,7 +582,8 @@ function manufactured_turbulence(pb::Union{Nothing, Problem}, model::AbstractKEp
     isfinite(k0) && k0 > 0 && isfinite(ε0) && ε0 > 0 || throw(ArgumentError("k0 and ε0 must be positive and finite; got $k0 and $ε0"))
     fk, fε = low_re ? (ChannelField(Lx, Ly, 2, 0.3, 0.4), ChannelField(Lx, Ly, 2, 0.2, 2.0)) :
                       (ManufacturedField(Lx, Ly, 0.3, 0.2, false), ManufacturedField(Lx, Ly, -0.2, 0.3, false))
-    mt = ManufacturedTurbulence(model, pb, ν, fk, fε, Float64(k0), Float64(ε0), e)
+    ms = manufactured_scalar_part(Lx, Ly, buoyancy, diffusivity, turbulent_prandtl)
+    mt = ManufacturedTurbulence(model, pb, ν, fk, fε, Float64(k0), Float64(ε0), e, ms)
     νm = ManufacturedEddyViscosity(mt)
     lo, hi = extrema(νm(x, y, 0.0) for x in range(0, Lx, 65), y in range(0, Ly, 65))
     vm = manufactured_viscosity(pb; viscosity = PrescribedViscosity(νm; bounds = (lo, hi)))
@@ -514,7 +598,7 @@ function manufactured_turbulence(pb::Union{Nothing, Problem}, model::AbstractKEp
     m = with_fields(model, bcs, (k = (x, y) -> exact_k(x, y, 0.0), ε = (x, y) -> exact_ε(x, y, 0.0)),
                     (k = ManufacturedTurbulenceSource(mt, 1), ε = ManufacturedTurbulenceSource(mt, 2)),
                     (k = exact_k, ε = exact_ε))
-    return TurbulentManufactured(vm, m)
+    return with_scalar(TurbulentManufactured(vm, m), mt, ms)
 end
 side_xy(side, s, Lx, Ly) = side === :south ? (s, 0.0) : side === :north ? (s, Ly) : side === :west ? (0.0, s) : (Lx, s)
 

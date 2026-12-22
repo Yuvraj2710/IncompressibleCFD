@@ -1,7 +1,9 @@
 # Scalars and buoyancy in turbulent flows (src/scalars.jl, src/timestepping.jl,
 # src/mac/scalar_transport.jl, src/mac/turbulence.jl, src/mac/komega.jl): a scalar's turbulent
-# diffusivity κ + ν_t/σ_t, the buoyancy's production of k and its terms in ε and ω, and steps that
-# allocate nothing.
+# diffusivity κ + ν_t/σ_t, the buoyancy's production of k and its terms in ε and ω, steps that
+# allocate nothing, and manufactured solutions with a buoyant scalar for every model (second order
+# in space). The tall cavity against Betts & Bokhari's measurements is the example
+# examples/turbulent_tall_cavity.
 
 @testset "a scalar's turbulent Prandtl number" begin
     sides = (south = Neumann(), east = Neumann(), north = Neumann(), west = Neumann())
@@ -85,4 +87,23 @@ end
             @test step_allocs(WithViscosity(cavity, model), d, ts) == 0
         end
     end
+end
+
+@testset "MAC2 is second order with a buoyant scalar in every turbulence model" begin
+    # The channel at Re = 100, where the buoyancy's production of k is about half the shear's (more
+    # than twice it for the low-Reynolds-number models). Observed orders on 16, 32 and 64 cells:
+    # u 1.98 to 2.03, p 1.90 to 1.98, the scalar 1.97 to 2.01; k 1.91 to 2.03, ε 1.90 to 2.23, ω 1.88
+    # to 2.10, ν̃ 2.06 and 2.33.
+    b = Buoyancy(expansion = 2.0, gravity = (0.6, -0.8), reference = 0.3)
+    for model in (KEpsilon(), LaunderSharmaKEpsilon(), ChienKEpsilon(), KOmega(), KOmegaSST(), SpalartAllmaras())
+        pb = manufactured_turbulence(; model, buoyancy = b)
+        c = ICFD.scalars(pb).c
+        @test c.buoyancy === b && c.turbulent_prandtl == 0.9 && c.diffusivity == 0.01 && ICFD.has_buoyancy(pb)
+        @test ICFD.boundary_conditions(pb).west isa Periodic && ICFD.wall_distance(pb) == ICFD.wall_distance(pb.pb)
+        r = mms_convergence(n -> MAC2(n), (16, 32, 64); pb, tend = 0.5)
+        @test all(>(1.95), r.order_u) && all(>(1.85), r.order_p) && all(>(1.95), r.order_c.c)
+        @test all(o -> all(>(1.85), o), r.order_t)
+    end
+    @test_throws ArgumentError manufactured_turbulence(; model = KOmega(), buoyancy = Buoyancy(), turbulent_prandtl = 0.0)
+    @test_throws ArgumentError manufactured_turbulence(; model = KEpsilon(), buoyancy = Buoyancy(), diffusivity = -1.0)
 end
