@@ -13,6 +13,7 @@ include("density.jl")            # variable density: PrescribedDensity, ScalarDe
 include("turbulence.jl")         # turbulence models: the k-ε models, TurbulentChannel, TurbulentBackwardStep
 include("komega.jl")             # the k-ω models: Wilcox's and Menter's SST
 include("spalart_allmaras.jl")   # the Spalart–Allmaras model
+include("resolved_manufactured.jl") # manufactured solutions for the k-ω models and Spalart–Allmaras
 include("timestepping.jl")       # Euler, AB2, RK3, RK3CN, written against the interface
 
 include("mac/grid.jl")           # MAC2: second-order staggered finite volumes
