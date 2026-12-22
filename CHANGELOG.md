@@ -113,6 +113,29 @@ the release notes.
   measurement's 10%, the k-ε model and SST by 14%, k-ω by 42%). The k-ε model and SST spread the
   jet within 0.3% of the measured range, k-ω 1.9% below it and Spalart–Allmaras 31% too fast.
   Wilcox's k-ω still depends on the free streams' ω.
+- Turbulent natural convection (roadmap step 15). In a turbulent flow a scalar diffuses with
+  κ + ν_t/σ_t, σ_t being its turbulent Prandtl number (`Scalar(...; turbulent_prandtl)`, 0.9 by
+  default), and a buoyant scalar's stratification produces k at the rate G = ν_t B,
+  B = −b·∇c/σ_t, or destroys it where the fluid is stably stratified. The k-ε models add
+  C1 C3 (ε/k) G to ε's equation, with C3 = tanh(|u_b|/|u_⊥|), and the k-ω models the term this
+  becomes in ω's; Spalart–Allmaras has no buoyancy term. MAC2 takes the variable diffusivity as it
+  takes a variable viscosity, RK3-CN taking a constant part of it implicitly in a
+  predictor–corrector (`scalar_diffusion!` in the interface). Turbulent runs without scalars and
+  laminar runs with them are unchanged, bit for bit.
+- `DifferentiallyHeatedCavity(; ends = :conducting)`: the floor and the ceiling held at
+  θ = 1/2 − x, falling linearly from the hot wall to the cold one.
+- `manufactured_turbulence(; model, buoyancy, diffusivity, turbulent_prandtl)`: with a buoyancy, a
+  buoyant manufactured scalar for every turbulence model, on the channel at Re = 100. MAC2
+  converges at second order in velocity, pressure, the fields and the scalar (orders 1.92 to 2.37
+  from N = 64 to 128).
+- The turbulent tall cavity example: Betts & Bokhari's (2000) experiment, ERCOFTAC case 79, at
+  Ra = 0.86 × 10⁶ and 1.43 × 10⁶ with Launder & Sharma's and Chien's models, k-ω, SST and
+  Spalart–Allmaras, against the measured profiles of v and θ, which the script downloads (the
+  database is licensed CC BY-NC-SA 4.0). On 32 × 256 cells every model settles; at mid-height
+  Launder & Sharma's model puts the peaks of v a third below the measured and Chien's 16% and 22%
+  below, k-ω 12% above, SST 22% and 20% and Spalart–Allmaras 47% and 42%, all but Chien's within
+  10.4% of the larger peaks near the ends; SST and Spalart–Allmaras follow the stratification near
+  the ends within 0.023 in θ but stratify the isothermal core.
 
 ### Changed
 

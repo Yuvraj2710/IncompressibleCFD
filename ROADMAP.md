@@ -522,6 +522,45 @@ merge, and each phase is released as a new minor version once all its steps have
     would be 9e-5 to 2.3e-4, against the k-ε runs' 0.02: over two million steps. Taking the viscous
     terms implicitly beside the blocks would lift the limit.
 
+- Step 15, turbulent natural convection: in a turbulent flow the scalars diffuse with κ + ν_t/σ_t,
+  and a buoyant one produces k, with its share of ε or ω, in the k-ε and k-ω models;
+  `DifferentiallyHeatedCavity(; ends = :conducting)`; and `manufactured_turbulence(; buoyancy)`.
+  - **How MAC2 applies them.** [src/mac/scalar_transport.jl](src/mac/scalar_transport.jl),
+    [src/timestepping.jl](src/timestepping.jl), [src/mac/turbulence.jl](src/mac/turbulence.jl) and
+    [src/mac/komega.jl](src/mac/komega.jl). At a face the diffusivity is the mean of the two cells'
+    κ + ν_t/σ_t, ghosts included. The models that resolve the sublayer mirror ν_t through a no-slip
+    wall, so the wall's flux is molecular; the k-ε model's wall functions have no thermal
+    counterpart, and with them the wall cell's eddy diffusivity reaches the wall. RK3-CN takes 1.2
+    times the largest diffusivity implicitly by the fast solves and the rest explicitly in a
+    predictor–corrector, as it does a variable viscosity, and the other schemes take it explicitly.
+    The buoyancy's production comes from central differences of the scalars at the cells and C3
+    from the velocity there, once a step with the strain rate. Each term's positive part is a
+    source and its negative part a point-implicit destruction, so the fields stay positive.
+    Turbulent runs without scalars and laminar runs with them repeat step 14's bit for bit.
+  - **Verification.** [test/test_buoyant_turbulence.jl](test/test_buoyant_turbulence.jl). The
+    manufactured solutions add a buoyant scalar to every model's, on the channel at Re = 100, where
+    the buoyancy produces about half as much k as the shear does (on the generic manufactured flow,
+    under 1%). MAC2 converges at second order: from N = 64 to 128 at 2.00 and 2.01 in velocity,
+    1.99 in pressure, 2.00 in the scalar and 1.92 to 2.37 in the fields. The turbulent diffusion is
+    (κ + ν_t/σ_t)∇² for a uniform ν_t and a cell computed by hand for a varying one, the production
+    and C3 are those of a linear scalar along, across and at 45° to gravity, and a step allocates
+    nothing.
+  - **Validation.** [examples/turbulent_tall_cavity/](examples/turbulent_tall_cavity/). Betts &
+    Bokhari's cavity, 28.6 times as tall as it is wide, at Ra = 0.86 × 10⁶ and 1.43 × 10⁶, the
+    floor and the ceiling conducting, on 32 × 256 cells clustered at the four sides: every model
+    settles, and errs alike at both Rayleigh numbers. At mid-height Launder & Sharma's model puts
+    the peaks of v a third below the measured, Chien's 16% and 22% below, k-ω 12% above, SST 22%
+    and 20% and Spalart–Allmaras 47% and 42%; near the ends, where the peaks are largest, all but
+    Chien's lie within 10.4% of them. SST and Spalart–Allmaras follow the measured stratification
+    at mid-width near the ends within 0.023 in θ but stratify the isothermal core, Launder &
+    Sharma's and Chien's models keep the core isothermal but fall short near the ends, by up to
+    0.052 and 0.116. The hot plate's mean Nusselt number ranges from 4.22 (Spalart–Allmaras) to
+    6.61 (Launder & Sharma) at the lower Rayleigh number and from 4.91 to 7.87 at the higher.
+    On 64 × 512 cells Launder & Sharma's model at the lower Rayleigh number gives Nu = 6.38, 3.4%
+    below its value on 32 × 256, and its peaks of v and θ move by at most 0.013.
+  - **Other discretizations.** MAC4 and the DGSEM refuse turbulence models, so nothing changes for
+    them; `scalar_diffusion!` is optional in the interface.
+
 ## DGSEM phase (before Phase 4)
 
 In this phase the DGSEM caught up with MAC2 one step at a time, each step verified and validated
@@ -534,11 +573,9 @@ and Phase 4 then as v0.7.0.
 
 ## Phase 4: turbulence (RANS)
 
-Steps 11 to 14, the standard k-ε model with wall functions, the low-Reynolds-number k-ε models,
-the turbulent backward-facing step and the k-ω models and Spalart–Allmaras, are [done](#done).
-
-15. **Turbulent natural convection** in a tall cavity (Betts & Bokhari 2000, ERCOFTAC case 79),
-    combining phases 2 and 4.
+Steps 11 to 15, the standard k-ε model with wall functions, the low-Reynolds-number k-ε models,
+the turbulent backward-facing step, the k-ω models and Spalart–Allmaras, and turbulent natural
+convection in a tall cavity, are [done](#done). The phase is released as v0.7.0.
 
 ## Phase 5: multiphase
 
