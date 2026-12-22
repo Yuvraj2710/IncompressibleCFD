@@ -46,6 +46,12 @@ end
     @test ICFD.velocity_scale(pb) ≈ 1.4 && ICFD.velocity_scale(DifferentiallyHeatedCavity()) == 0.35
     @test_throws ArgumentError DifferentiallyHeatedCavity(Ra = -1.0)
     @test_throws ArgumentError DifferentiallyHeatedCavity(H = Inf)
+    # conducting ends: the floor and the ceiling fall linearly from the hot wall to the cold one
+    T = ICFD.scalars(DifferentiallyHeatedCavity(H = 4.0, ends = :conducting)).T
+    @test T.bcs.south isa Dirichlet && T.bcs.north isa Dirichlet && T.bcs.west.value(0.3, 1.0) == 0.5
+    @test T.bcs.south.value(0.0, 0.0) == 0.5 && T.bcs.north.value(1.0, 2.0) == -0.5 && T.bcs.south.value(0.25, 0.0) == 0.25
+    @test ICFD.scalars(DifferentiallyHeatedCavity(ends = :insulated)).T.bcs.north isa Neumann
+    @test_throws ArgumentError DifferentiallyHeatedCavity(ends = :adiabatic)
 
     rb = RayleighBenard(Ra = 2000, L = 2.0, periodic = true, perturbation = 0.1)
     T = ICFD.scalars(rb).T
