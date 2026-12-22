@@ -95,3 +95,39 @@ end
         @test all(>(0), st.T.k[2:end-1, 2:end-1]) && all(>(0), st.T.ε[2:end-1, 2:end-1])
     end
 end
+
+# The same with the k-ω models and Spalart–Allmaras (a few seconds each).
+@testset "Re_τ = 178, 4 × 64 cells: k-ω, SST and Spalart–Allmaras against Moser, Kim & Mansour's DNS" begin
+    case = LOW_RE_DNS[1]
+    ν = 1 / case.Re_τ
+    # observed: U_b⁺ 15.383, 15.318 and 15.820 (−1.89%, −2.30% and +0.90%), the peak of k⁺ 2.298 and 2.290
+    for (model, Ub_range) in ((KOmega(), (0.975, 0.99)), (KOmegaSST(), (0.97, 0.985)), (SpalartAllmaras(), (1.0, 1.02)))
+        s = low_re_run(model, case.Re_τ, 64)
+        st, pb = s.state, TurbulentChannel(Re_τ = case.Re_τ, L = 4.0, model = model)
+        @test s.residual <= 1e-8
+        @test s.divmax < 1e-12
+        for side in (:south, :north)                                    # u_τ² = 1 on both walls
+            @test all(τ -> isapprox(τ, 1, atol = 1e-6), wall_shear_stress(st, pb, side))
+        end
+        y, u, k = profile(st)
+        @test u ≈ reverse(u) rtol = 1e-10                               # symmetric about the centreline
+        @test u[1] ≈ case.Re_τ * y[1] rtol = 1e-6                       # in the viscous sublayer, u⁺ = y⁺ (to 9e-9)
+        @test Ub_range[1] < bulk(st) / case.Ub < Ub_range[2]
+        if model isa SpalartAllmaras
+            ν̃ = [sum(@view st.T.ν̃[2:end-1, j]) / 4 for j in 2:65]
+            @test ν̃ ≈ reverse(ν̃) rtol = 1e-8
+            @test ν̃[2] / ν̃[1] ≈ y[2] / y[1] rtol = 0.01                 # ν̃ vanishes at the wall as y: 3.156 for 3.166
+            @test all(>(0), st.T.ν̃[2:end-1, 2:end-1])
+        else
+            β = model isa KOmega ? 0.0708 : 0.075
+            @test k ≈ reverse(k) rtol = 1e-8
+            @test 2.25 < maximum(k) < 2.35
+            # k vanishes at the wall faster than y² (as y^3.3 for these models): 28.3 and 26.9 for 10.0
+            @test k[2] / k[1] > (y[2] / y[1])^2
+            # ω takes its wall value, 6ν/(β y²), in the cells next to the walls
+            @test st.T.ω[2:end-1, 2] ≈ fill(6ν / (β * y[1]^2), 4) rtol = 1e-12
+            @test st.T.ω[2:end-1, end-1] ≈ st.T.ω[2:end-1, 2] rtol = 1e-12
+            @test all(>(0), st.T.k[2:end-1, 2:end-1]) && all(>(0), st.T.ω[2:end-1, 2:end-1])
+        end
+    end
+end

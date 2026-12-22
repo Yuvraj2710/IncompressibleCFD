@@ -1,5 +1,5 @@
 # Helpers for the turbulent channel, shared by the studies (channel.jl with wall functions, low_re.jl
-# with the low-Reynolds-number models) and the CI check (test.jl): the DNS profiles, Dean's
+# with the models that resolve the viscous sublayer) and the CI check (test.jl): the DNS profiles, Dean's
 # correlation, the log law, and a run's profiles and bulk velocity.
 using IncompressibleCFD
 include(joinpath(@__DIR__, "..", "common.jl"))
@@ -42,12 +42,12 @@ dean_bulk(Re_τ) = (2 / 0.073 * (2Re_τ)^0.25)^(4 / 7)
 log_law(yp; κ = 0.41, E = 9.8) = log(E * yp) / κ
 
 # u and k at the cell centres, averaged along the channel (they are uniform along it), with their
-# heights.
+# heights; k is nothing for a model without it (Spalart–Allmaras).
 function profile(st)
     g = st.grid
     y = [ICFD.cell_at(g.yaxis, j) for j in 2:g.Ny+1]
     u = [sum(@view st.U[2:end, j]) / g.Nx for j in 2:g.Ny+1]
-    k = [sum(@view st.T.k[2:end-1, j]) / g.Nx for j in 2:g.Ny+1]
+    k = haskey(st.T, :k) ? [sum(@view st.T.k[2:end-1, j]) / g.Nx for j in 2:g.Ny+1] : nothing
     return (; y, u, k)
 end
 
@@ -73,7 +73,7 @@ end
 # the walls lie at y⁺ = Re_τ/Ny.
 channel_run(Re_τ, Ny; tol = 1e-8) = simulate(TurbulentChannel(Re_τ = Re_τ), MAC2(4, Ny), RK3CN(); tol, maxit = 4_000_000)
 
-# A run with a low-Reynolds-number model on 4 × Ny cells clustered at the walls, ClusteredSpacing(2.5),
+# A run with a model that resolves the viscous sublayer on 4 × Ny cells clustered at the walls, ClusteredSpacing(2.5),
 # whose first centres lie at y⁺ = 0.0674 Re_τ/Ny, to a steady state. The flow is uniform along the
 # channel, so its length, 4, only sets the time step that convection along it allows: dt = 0.05 (the
 # default step would follow the smallest cells).
