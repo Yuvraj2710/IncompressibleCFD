@@ -99,6 +99,21 @@ Refining along x moves x_r by 0.005 at most, doubling the cells between those at
 y = 1 by 0.038 and 0.022, and the cells at the floor and the ceiling by 0.035, the other way. The
 cells at y = 1 alone move it as far as the whole of the next level's refinement does.
 
+## The other models
+
+`TurbulentBackwardStep(model = ...)` also takes the k-ω models with their wall treatment and
+Spalart–Allmaras, with k and ν̃ zero on the floor and the ceiling, but they are not run here: on
+MAC2 they would take millions of steps. They resolve the viscous sublayer, so the cells at the
+walls must be about 1.4e-3 high, which puts their centres at y⁺ ≈ 1 on the floor ahead of the
+step. The cells either side of y = 1 run the channel's length, and behind the step they hold the
+shear layer, where the k-ε model's ν_t/ν is 181 to 462 (level 0, 0.9 < y < 1.1, x/H = 0 to 30).
+With blocks MAC2 takes the viscous terms explicitly (it refuses RK3CN), and RK3 is stable for
+steps up to 2.51Δy²/(4(ν + ν_t)): 9e-5 to 2.3e-4 in those cells. The k-ε runs average steps of
+0.02 (10,961 to reach t = 219 at level 0), so a run would take over two million. SST on 134 × 180
+cells diverged with steps of 2e-3. With steps of 5e-4 it took 18 ms a step for the first 5,000
+(t = 2.5), then slowed and had not reached 10,000 after 15 minutes. Taking the viscous terms
+implicitly beside the blocks would lift the limit.
+
 ## Running it
 
 ```bash
