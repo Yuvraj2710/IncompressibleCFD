@@ -38,17 +38,30 @@ ramp_time(pb::LidDrivenCavity) = pb.tramp
 # the upper half of the side x = 0 with the parabola u = 24 (y - 1/2)(1 - y), of mean 1 and maximum
 # 3/2; the lower half is the step's face, a wall. It leaves through an outflow at x = L, and the
 # channel's walls are at rest. Re = ū H / ν, with ū = 1 the mean inflow velocity and H = 1 the
-# channel's height. The benchmark is Re = 800 and L = 30. It starts at rest.
-struct BackwardFacingStep <: Problem
+# channel's height. The benchmark is Re = 800 and L = 30. It starts at rest. With inlet > 0 the
+# parabola enters an inlet channel of that length ahead of the step instead, Erturk's (2008)
+# configuration: the domain is [0, inlet + L] x [0, 1] with the step at x = inlet, the solid block
+# [0, inlet] x [0, 1/2] below the inlet channel. The blocks are a field, () or that one block, so
+# that the problem's type says which: solids(pb) is then type-stable, and so are the state and the
+# workspace built from it.
+struct BackwardFacingStep{B <: Tuple} <: Problem
     Re::Float64
     L::Float64
+    inlet::Float64
+    blocks::B
 end
-BackwardFacingStep(; Re = 800.0, L = 30.0) = BackwardFacingStep(Re, L)
-domain(pb::BackwardFacingStep) = (pb.L, 1.0)
+function BackwardFacingStep(; Re = 800.0, L = 30.0, inlet = 0.0)
+    inlet >= 0 && isfinite(inlet) || throw(ArgumentError("the inlet channel's length must be zero or positive; got $inlet"))
+    blocks = inlet > 0 ? (SolidBlock((0.0, Float64(inlet)), (0.0, 0.5)),) : ()
+    return BackwardFacingStep(Float64(Re), Float64(L), Float64(inlet), blocks)
+end
+BackwardFacingStep(Re, L) = BackwardFacingStep(; Re, L)
+domain(pb::BackwardFacingStep) = (pb.inlet + pb.L, 1.0)
 viscosity(pb::BackwardFacingStep) = 1 / pb.Re
 velocity_scale(::BackwardFacingStep) = 1.5                          # the inflow's maximum
 step_inflow(y, t) = (y > 0.5 ? 24 * (y - 0.5) * (1 - y) : 0.0, 0.0)
 boundary_conditions(::BackwardFacingStep) = (south = NoSlip(), east = Outflow(), north = NoSlip(), west = Inflow(step_inflow))
+solids(pb::BackwardFacingStep) = pb.blocks
 
 # Taylor–Green vortex on [0, L]² (L = π by default) with free-slip walls: the decaying cellular flow
 #   u = a sin(kx) cos(ky),  v = -a cos(kx) sin(ky),  p = (a²/4)(cos 2kx + cos 2ky),
