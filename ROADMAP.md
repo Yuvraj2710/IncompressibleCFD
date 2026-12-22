@@ -419,6 +419,56 @@ merge, and each phase is released as a new minor version once all its steps have
     finer cells (0.8% to 1.8%), and it also has the laminar solution, k = 0, to which a run with a
     step four times as long fell at Re_τ = 587.
 
+- Step 13, turbulent backward-facing step (Driver & Seegmiller 1985, a NASA Turbulence Modeling
+  Resource validation case), with solid blocks: `SolidBlock((x0, x1), (y0, y1))`, a rectangle of
+  no-slip wall inside the domain or against its sides, which `WithSolids(pb, blocks...)` adds to
+  any problem and a problem lists by extending `solids(pb)`. `TurbulentBackwardStep()` sets up the
+  step, a block, with the channel's boundary layers grown from a uniform inflow 100 step heights
+  ahead of it; `BackwardFacingStep(inlet = ...)` puts Erturk's (2008) inlet channel ahead of the
+  laminar step.
+  - **How MAC2 applies them.** [src/mac/solids.jl](src/mac/solids.jl). A block covers the cells
+    between the grid lines at its edges. The faces of its cells carry no velocity, but for those
+    next to a fluid face across its sides: ghosts whose velocity is the image of that face's,
+    scaled by the two cells' widths so that it vanishes on the side, the mirror image of a ghost
+    beyond a no-slip side of the domain. Where a block meets a wall or an inflow, the ghosts on that
+    side next to the fluid's faces take the image too, which the shear rate at the node between
+    them reads; beyond an outflow or a periodic side the block continues. The pressure solves the
+    rectangle's problem by its fast transforms and corrects it for no flux through the blocks'
+    sides by the capacitance-matrix method: a dense system with an unknown per face on the sides
+    and one per block, which fixes the pressure inside it, factorized once, so that a projection
+    takes two fast solves. The rectangle's problem must be regular, so the domain needs an outflow.
+    The k-ε model's fields have no flux through the blocks: the ghosts inside them take the mean of
+    their fluid neighbours, the diffusion through their sides is closed, the cells beside a block
+    take the wall functions and the nodes on its sides the wall's viscosity. Its eddy viscosity is
+    now zero at a ghost whose ε is not positive, as where the inflow meets a wall with wall
+    functions. Runs without blocks repeat the earlier arithmetic bit for bit.
+  - **Verification.** [test/test_solids.jl](test/test_solids.jl). A channel beside a block, along x
+    or y, the block against one end of the channel or both, is the channel without it to rounding:
+    after a projection and after steps, laminar (the velocity within 1e-13, the pressure 1e-12) and
+    with the k-ε model (k and ε within 1e-14, the wall's shear stress within 1e-11 of its value). A
+    block's cells, faces and ghosts are those expected on uniform and clustered grids, MAC2 refuses
+    what it cannot take with blocks, and a step with blocks allocates nothing.
+  - **Validation.** [examples/turbulent_backward_step/](examples/turbulent_backward_step/).
+    Driver & Seegmiller's step with the standard k-ε model and wall functions on three grids, each
+    halving the cells of the one before, to 528 × 120: the boundary layer 4H ahead of the step is
+    the experiment's (Re_θ within 1.4% of 5000, C_f within 5%, inside its uncertainty of 7%, and
+    the velocity within 0.042 of the measured), and the reattachment falls 22%, 16% and 13.5%
+    short of the measured 6.26, as the model's is known to. It moves with the height of the cells
+    either side of the step's top, as far for those alone as for the whole of a level's
+    refinement, and far less with the cells along x or the others along y. From x/H = 4 on, the
+    shear layer's peak shear stress is 7% to 31% above the measured, and past the reattachment the
+    skin friction recovers faster than the measured. In
+    [examples/backward_facing_step/](examples/backward_facing_step/), Erturk's laminar
+    configuration at Re = 800 on N = 16 to 64 cells across: extrapolated, the lower eddy's
+    reattachment is his 5.917, and the upper eddy's separation and reattachment are 2.4% short and
+    0.3% long; the inlet channel moves the points 0.17 to 0.20 upstream, as his lie 0.11 to 0.20
+    upstream of Gartling's.
+  - **Other discretizations.** MAC4 and the DGSEM refuse blocks (`supports_solids`). MAC2 refuses
+    them with RK3CN (its viscous solves would need the blocks' sides too), with the
+    conjugate-gradient pressure solver, scalars or a variable density, with a viscosity other than a
+    constant or the k-ε model with wall functions, and the k-ε model with a block on a periodic
+    side.
+
 ## DGSEM phase (before Phase 4)
 
 In this phase the DGSEM caught up with MAC2 one step at a time, each step verified and validated
@@ -431,13 +481,9 @@ and Phase 4 then as v0.7.0.
 
 ## Phase 4: turbulence (RANS)
 
-Steps 11 and 12, the standard k-ε model with wall functions and the low-Reynolds-number k-ε
-models, are [done](#done).
+Steps 11 to 13, the standard k-ε model with wall functions, the low-Reynolds-number k-ε models and
+the turbulent backward-facing step, are [done](#done).
 
-13. **Turbulent backward-facing step** (Driver & Seegmiller 1985, a NASA Turbulence Modeling
-    Resource validation case). *Validate:* reattachment at x/H = 6.26 ± 0.10 and velocity profiles
-    at x/H = −4, 1, 4, 6, 10. The example should show k-ε's known under-prediction of the
-    reattachment length.
 14. **More models on the same cases:** k-ω (Wilcox 2006), k-ω SST (Menter 1994), Spalart–Allmaras
     (1992); free shear flows (plane jet, mixing layer) against measured spreading rates, as
     compiled in NASA TM 110446.
