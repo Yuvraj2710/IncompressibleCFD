@@ -53,17 +53,21 @@ struct TurbulenceFields{BK, BE, L}
     εold::Matrix{Float64}
     Sk::Matrix{Float64}         # the model's sources of k and ε at the step's start, if it has any
     Sε::Matrix{Float64}
+    B::Matrix{Float64}          # with a buoyant scalar, k's buoyant production per unit of ν_t and
+    B3::Matrix{Float64}         # its part that ε takes (buoyancy_production!) at the cells, else empty
     extra::L                    # a low-Reynolds-number model's own arrays (model_fields), or nothing
 end
 
-turbulence_fields(g::Grid, m::AbstractKEpsilon, pb) = TurbulenceFields(g, m, boundary_conditions(pb))
+turbulence_fields(g::Grid, m::AbstractKEpsilon, pb) = TurbulenceFields(g, m, boundary_conditions(pb), has_buoyancy(pb))
 
-function TurbulenceFields(g::Grid, m::AbstractKEpsilon, flow)
+function TurbulenceFields(g::Grid, m::AbstractKEpsilon, flow, buoyant = false)
     bcs = turbulence_bcs(m, flow)
     z() = zeros(g.Nx + 2, g.Ny + 2)
     n = m.sources === nothing ? 0 : 1
+    b = buoyant ? 1 : 0
     return TurbulenceFields(bcs.k, bcs.ε, z(), z(), zeros(g.Nx + 1, g.Ny + 1), z(), z(), z(), z(), z(), z(), z(), z(),
                             zeros(n * (g.Nx + 2), n * (g.Ny + 2)), zeros(n * (g.Nx + 2), n * (g.Ny + 2)),
+                            zeros(b * (g.Nx + 2), b * (g.Ny + 2)), zeros(b * (g.Nx + 2), b * (g.Ny + 2)),
                             model_fields(g, m, flow))
 end
 
@@ -560,6 +564,48 @@ velocity_terms!(tf::TurbulenceFields, st::Fields, ::LaunderSharmaKEpsilon, ν, f
     velocity_hessian!(tf.extra, st.U, st.V, st.grid)
 velocity_terms!(tf::TurbulenceFields, st::Fields, ::ChienKEpsilon, ν, flow) = yplus!(tf.extra, st.U, st.V, st.grid, ν, flow)
 
+# The buoyancy's production of k per unit of ν_t at the cells, B = -Σ b·∇c/σ_t over the scalars c that
+# have a buoyancy, b being a scalar's force per unit of c (buoyancy_vector) and σ_t its turbulent
+# Prandtl number, so that the production is G = ν_t B: the work of the buoyancy against the
+# turbulent flux of c, -(ν_t/σ_t)∇c. It destroys k where the fluid is stably stratified. B3 holds
+# the same sum with each scalar's term times C3 = tanh(|u_b|/|u_⊥|), u_b the velocity along b and u_⊥
+# across it: near 1 in a layer rising or falling along a wall, near 0 in one flowing across b. ∇c and
+# the velocity at the cell centres come from central differences and means of the faces either side.
+function buoyancy_production!(B, B3, Cs, scalars, U, V, g::Grid)
+    fill!(B, 0.0)
+    fill!(B3, 0.0)
+    map((C, s) -> add_buoyancy_production!(B, B3, C, s, U, V, g), Cs, scalars)
+    return nothing
+end
+function add_buoyancy_production!(B, B3, C, s::Scalar, U, V, g::Grid)
+    s.buoyancy === nothing && return nothing
+    bx, by = buoyancy_vector(s.buoyancy)
+    nb = hypot(bx, by)
+    nb > 0 || return nothing
+    ex, ey, σ = bx / nb, by / nb, s.turbulent_prandtl
+    ax, ay = g.xaxis, g.yaxis
+    @inbounds for j in 2:g.Ny+1, i in 2:g.Nx+1
+        cx = (C[i+1, j] - C[i-1, j]) / (gap(ax, i) + gap(ax, i - 1))
+        cy = (C[i, j+1] - C[i, j-1]) / (gap(ay, j) + gap(ay, j - 1))
+        b = -(bx * cx + by * cy) / σ
+        u, v = (U[i-1, j] + U[i, j]) / 2, (V[i, j-1] + V[i, j]) / 2
+        along, across = abs(u * ex + v * ey), abs(u * ey - v * ex)
+        B[i, j] += b
+        B3[i, j] += tanh(along / max(across, floatmin())) * b
+    end
+    return nothing
+end
+
+# The buoyancy's terms at a cell, k's production G = ν_t B and the second field's (ε or ω, of value f
+# there) c f (ν_t/k) X, each split by sign so that the fields stay positive: a positive term joins the
+# field's explicit rate (rk, rf), and a negative one becomes a rate of destruction, the term over the
+# field. The k-ε models' C1 (ε/k) C3 G has c = C1 and X = B3. Returns rk, k's rate of destruction, rf
+# and the second field's.
+@inline function add_buoyancy(rk, rf, νt, B, X, k, f, c)
+    r = νt / max(k, floatmin())
+    return rk + νt * max(B, 0.0), r * max(-B, 0.0), rf + c * f * r * max(X, 0.0), c * r * max(-X, 0.0)
+end
+
 # One substep of length h of k and ε at time t, the velocity's γ̇² in G and the sources in Sk and Sε.
 function turbulence_substep!(k, ε, tf::TurbulenceFields, U, V, g::Grid, m::KEpsilon, ν, flow, h, t)
     Nx, Ny = g.Nx, g.Ny
@@ -572,7 +618,7 @@ function turbulence_substep!(k, ε, tf::TurbulenceFields, U, V, g::Grid, m::KEps
     (any(walls) || has_blocks(g.solids)) && wall_cells!(tf, k, m, ν, g, walls)
     scalar_convection!(tf.Kk, k, U, V, g, tf.bk, m.scheme, t)
     scalar_convection!(tf.Kε, ε, U, V, g, tf.bε, m.scheme, t)
-    src = m.sources !== nothing
+    src, buoyant = m.sources !== nothing, !isempty(tf.B)
     @inbounds for j in 2:Ny+1, i in 2:Nx+1
         is_solid(g.solids, i, j) && continue
         kc, εc = k[i, j], max(ε[i, j], floatmin())
@@ -583,8 +629,10 @@ function turbulence_substep!(k, ε, tf::TurbulenceFields, U, V, g::Grid, m::KEps
             rk += tf.Sk[i, j]
             rε += tf.Sε[i, j]
         end
-        tf.knew[i, j] = max(kc + h * rk, 0.0) / (1 + h * rate)
-        tf.εnew[i, j] = max(εc + h * rε, 0.0) / (1 + h * m.C2 * rate)
+        bk, bε = 0.0, 0.0
+        buoyant && ((rk, bk, rε, bε) = add_buoyancy(rk, rε, νt[i, j], tf.B[i, j], tf.B3[i, j], kc, εc, m.C1))
+        tf.knew[i, j] = max(kc + h * rk, 0.0) / (1 + h * rate + h * bk)
+        tf.εnew[i, j] = max(εc + h * rε, 0.0) / (1 + h * m.C2 * rate + h * bε)
     end
     @inbounds for j in 2:Ny+1, i in 2:Nx+1
         is_solid(g.solids, i, j) && continue
@@ -604,7 +652,7 @@ function turbulence_substep!(k, ε, tf::TurbulenceFields, U, V, g::Grid, m::LowR
     m isa LaunderSharmaKEpsilon && root_k!(ex.rk, k, g, tf.bk, t)
     scalar_convection!(tf.Kk, k, U, V, g, tf.bk, m.scheme, t)
     scalar_convection!(tf.Kε, ε, U, V, g, tf.bε, m.scheme, t)
-    src = m.sources !== nothing
+    src, buoyant = m.sources !== nothing, !isempty(tf.B)
     @inbounds for j in 2:Ny+1, i in 2:Nx+1
         kc, εc = k[i, j], max(ε[i, j], floatmin())
         rate = εc / max(kc, floatmin())
@@ -616,11 +664,13 @@ function turbulence_substep!(k, ε, tf::TurbulenceFields, U, V, g::Grid, m::LowR
             rk += tf.Sk[i, j]
             rε += tf.Sε[i, j]
         end
+        bk, bε = 0.0, 0.0
+        buoyant && ((rk, bk, rε, bε) = add_buoyancy(rk, rε, νt[i, j], tf.B[i, j], tf.B3[i, j], kc, εc, m.C1))
         f2 = damping_2(m.damping, kc^2 / (ν * εc))
         tf.knew[i, j] = max(kc + h * rk, 0.0)
         tf.εnew[i, j] = max(εc + h * rε, 0.0)
-        ex.ak[i, j] = 1 + h * (rate + sk)
-        ex.aε[i, j] = 1 + h * (m.C2 * f2 * rate + sε)
+        ex.ak[i, j] = 1 + h * (rate + sk) + h * bk
+        ex.aε[i, j] = 1 + h * (m.C2 * f2 * rate + sε) + h * bε
     end
     implicit_y!(tf.knew, ex.ak, νt, ν, m.σk, g, tf.bk, flow, h, t + h, ex)
     implicit_y!(tf.εnew, ex.aε, νt, ν, m.σε, g, tf.bε, flow, h, t + h, ex)
@@ -762,6 +812,7 @@ function advance_model!(m::AbstractKEpsilon, ws::MACWorkspace, st::Fields, pb::P
     tf.εold .= ε
     strain_rate!(tf, st.U, st.V, g)
     velocity_terms!(tf, st, m, ν, ws.bcs)
+    isempty(tf.B) || buoyancy_production!(tf.B, tf.B3, st.C, ws.scalars, st.U, st.V, g)
     t0 = t - dt
     if m.sources !== nothing                        # once a step: its substeps are first order in time anyway
         @inbounds for j in 2:g.Ny+1, i in 2:g.Nx+1
