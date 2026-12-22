@@ -130,7 +130,7 @@ cell_size(::StretchedAxis) = NaN
 @inline flux_mean(::UniformAxis, i, p, q) = 0.5 * (p + q)
 Base.@propagate_inbounds flux_mean(a::StretchedAxis, i, p, q) = (a.w[i] * p + a.w[i+1] * q) / (a.w[i] + a.w[i+1])
 
-struct Grid{E, X<:Axis, Y<:Axis}
+struct Grid{E, X<:Axis, Y<:Axis, S}
     Nx::Int
     Ny::Int
     Lx::Float64
@@ -140,12 +140,13 @@ struct Grid{E, X<:Axis, Y<:Axis}
     ends::E                     # GridEnd of each side: (; west, east, south, north)
     xaxis::X
     yaxis::Y
+    solids::S                   # NoSolids(), or the cells of solid blocks (solids.jl)
 end
 
 const UniformGrid = Grid{<:Any, UniformAxis, UniformAxis}
 
 function Grid(Nx::Int, Ny::Int, Lx::Real = 1.0, Ly::Real = 1.0, ends = CLOSED;
-              x::Spacing = UniformSpacing(), y::Spacing = UniformSpacing())
+              x::Spacing = UniformSpacing(), y::Spacing = UniformSpacing(), solids = ())
     Nx >= 2 && Ny >= 2 && iseven(Nx) && iseven(Ny) ||
         throw(ArgumentError("the cell counts must be positive and even, so the centrelines lie on grid lines; got $Nx × $Ny"))
     isfinite(Lx) && isfinite(Ly) && Lx > 0 && Ly > 0 ||
@@ -156,7 +157,8 @@ function Grid(Nx::Int, Ny::Int, Lx::Real = 1.0, Ly::Real = 1.0, ends = CLOSED;
         throw(ArgumentError("a grid wraps around on two opposite sides or on neither; got $ends"))
     xa = axis(x, Nx, Lx, ends.west, ends.east, (:west, :east))
     ya = axis(y, Ny, Ly, ends.south, ends.north, (:south, :north))
-    return Grid(Nx, Ny, Float64(Lx), Float64(Ly), cell_size(xa), cell_size(ya), ends, xa, ya)
+    return Grid(Nx, Ny, Float64(Lx), Float64(Ly), cell_size(xa), cell_size(ya), ends, xa, ya,
+                solid_cells(solids, xa, ya, Nx, Ny, Lx, Ly, ends))
 end
 Grid(N::Int) = Grid(N, N)
 

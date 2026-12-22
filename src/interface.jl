@@ -60,6 +60,8 @@ supports_boundary_conditions(d::Discretization, pb) = has_cavity_walls(pb)
 # scalar fields are scalar_fields(st), its own arrays in the order and with the names of scalars(pb)
 # (none by default); the methods below parallel the velocity's, one array or coefficient per scalar.
 supports_scalars(d::Discretization, pb) = !has_scalars(pb)
+# Optional: solid blocks (solids.jl), called only for a problem that has them.
+supports_solids(d::Discretization, pb) = !has_solids(pb)
 scalar_fields(st) = ()
 # Impose each scalar's boundary conditions at time t.
 apply_scalar_bc!(d::Discretization, ws, st, pb, t) = missing_method(:apply_scalar_bc!, d)
@@ -150,6 +152,13 @@ function check_scalars(d::Discretization, pb)
     supports_buoyancy(d, pb) ||
         error("$(nameof(typeof(d))) does not let scalars push the flow, but a scalar of $(nameof(typeof(pb))) has a ",
               "buoyancy: a discretization applies it only if it extends IncompressibleCFD.supports_buoyancy (MAC2 and the DGSEM do)")
+    return nothing
+end
+
+function check_solids(d::Discretization, pb)
+    supports_solids(d, pb) ||
+        error("$(nameof(typeof(d))) does not support solid blocks, but $(nameof(typeof(pb))) has some: a discretization ",
+              "supports them only if it extends IncompressibleCFD.supports_solids (MAC2 does)")
     return nothing
 end
 

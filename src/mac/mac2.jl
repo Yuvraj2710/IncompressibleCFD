@@ -32,7 +32,8 @@ function MAC2(Nx::Int, Ny::Int; scheme::ConvectionScheme = Central(), scalar_sch
 end
 MAC2(N::Int; kw...) = MAC2(N, N; kw...)
 
-grid(d::MAC2, pb::Problem) = Grid(d.Nx, d.Ny, domain(pb)..., grid_ends(boundary_conditions(pb)); x = d.x, y = d.y)
+grid(d::MAC2, pb::Problem) =
+    Grid(d.Nx, d.Ny, domain(pb)..., grid_ends(boundary_conditions(pb)); x = d.x, y = d.y, solids = solids(pb))
 supports_domain(::MAC2, Lx, Ly) = true
 # Every condition, but the conjugate-gradient solver's operator (neglap!) has a Neumann end on every
 # side, so with it walls and inflow only.
@@ -41,6 +42,7 @@ supports_scalars(::MAC2, pb) = true
 supports_buoyancy(::MAC2, pb) = true
 supports_variable_viscosity(::MAC2, pb) = true
 supports_variable_density(::MAC2, pb) = true
+supports_solids(::MAC2, pb) = true
 
 struct MACWorkspace{G, S, H, BC, SC, SH, VF, DF, TF}
     grid::G                     # the run's grid, for the methods that take no state
@@ -62,6 +64,8 @@ function workspace(d::MAC2, pb::Problem, ts::TimeScheme)
     check_turbulence(d, pb)                         # before the viscosity's: a turbulence model is one
     check_viscosity(d, pb)
     check_density(d, pb)
+    check_solids(d, pb)
+    has_solids(pb) && check_solid_options(d, pb, ts)
     g = grid(d, pb)
     bcs = boundary_conditions(pb)
     solver = d.psolver === :fft ? FFTSolver(g) : PressureWS(g)
@@ -249,9 +253,10 @@ end
 centerlines(d::AbstractMAC, st::Fields) = centerlines(st.U, st.V, st.grid)
 
 function max_divergence(d::MAC2, ws, st::Fields)
-    D = zeros(st.grid.Nx, st.grid.Ny)
-    divergence!(D, st.U, st.V, st.grid)
-    return maximum(abs, D)
+    g = st.grid
+    D = zeros(g.Nx, g.Ny)
+    divergence!(D, st.U, st.V, g)
+    return maximum(abs(D[i, j]) for j in 1:g.Ny, i in 1:g.Nx if !is_solid(g.solids, i + 1, j + 1))
 end
 
 # The state's grid must cover the problem's domain for the errors to mean anything.
