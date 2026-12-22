@@ -28,6 +28,11 @@
 # along with the destruction, a tridiagonal system for each column (implicit_y!), and the substeps
 # follow the rest. The turbulence lags the flow by a step and is first order in time: the models are
 # for steady flows, for which simulate waits until k and ε are steady too.
+#
+# The sides of solid blocks (mac/solids.jl) are no-slip walls with wall functions, as the domain's
+# are: k and ε have no flux through them (open_face; the solid cells next to the fluid hold ghosts
+# for the convection's limiters, solid_ghosts!), the nodes along them take the wall's viscosity and
+# the cells next to them the log law's production and ε. The solid cells take no step.
 
 struct TurbulenceFields{BK, BE, L}
     bk::BK                      # the conditions of k on each side
@@ -90,7 +95,8 @@ line_arrays(g::Grid) = (ak = zeros(g.Nx + 2, g.Ny + 2), aε = zeros(g.Nx + 2, g.
                         z = zeros(g.Ny + 2))
 
 # The ghosts of k (or ε): each side's condition (scalar_bc!), then the corners: a period away along a
-# periodic side, otherwise extrapolated linearly from the three cells next to the corner.
+# periodic side, otherwise extrapolated linearly from the three cells next to the corner; then those
+# in the solid blocks.
 function turbulence_bc!(C, g::Grid, bcs, t)
     scalar_bc!(C, g, bcs, t)
     Nx, Ny = g.Nx, g.Ny
@@ -105,6 +111,7 @@ function turbulence_bc!(C, g::Grid, bcs, t)
             C[i, j] = C[i, jin] + C[iin, j] - C[iin, jin]
         end
     end
+    solid_ghosts!(C, g.solids)
     return nothing
 end
 
@@ -185,7 +192,36 @@ function eddy_viscosity!(vf::ViscosityFields, tf::TurbulenceFields, st::Fields, 
             walls.east && (νn[Nx+1, j] = wall_viscosity(m, ν, (k[Nx+1, j] + k[Nx+1, j+1]) / 2, width(ax, Nx + 1) / 2))
         end
     end
+    block_wall_viscosity!(νn, k, m, ν, g, walls)
     return max(maximum(νc), maximum(νn))
+end
+
+# The nodes along the sides of the solid blocks that face the fluid take the wall's viscosity too,
+# from k at the two fluid cells either side of each along the side; a node at a block's corner, or
+# where a block meets a wall of the domain, takes the larger of its two walls'.
+function block_wall_viscosity!(νn, k, m::KEpsilon, ν, g::Grid, walls)
+    Nx, Ny, ax, ay = g.Nx, g.Ny, g.xaxis, g.yaxis
+    set!(i, j, v, shared) = @inbounds (νn[i, j] = shared ? max(νn[i, j], v) : v)
+    @inbounds for (ia, ib, ja, jb) in solid_blocks(g.solids)
+        top, bottom, east, west = jb <= Ny, ja >= 3, ib <= Nx, ia >= 3   # its sides inside the domain
+        for (on, j, jf) in ((top, jb, jb + 1), (bottom, ja - 1, ja - 1))
+            on || continue
+            yp = width(ay, jf) / 2
+            for i in ia-1:ib
+                set!(i, j, wall_viscosity(m, ν, (k[i, jf] + k[i+1, jf]) / 2, yp),
+                     i == ia - 1 ? !west && walls.west : i == ib && !east && walls.east)
+            end
+        end
+        for (on, i, iff) in ((east, ib, ib + 1), (west, ia - 1, ia - 1))
+            on || continue
+            yp = width(ax, iff) / 2
+            for j in ja-1:jb
+                set!(i, j, wall_viscosity(m, ν, (k[iff, j] + k[iff, j+1]) / 2, yp),
+                     j == ja - 1 ? bottom || walls.south : j == jb && (top || walls.north))
+            end
+        end
+    end
+    return nothing
 end
 
 function eddy_viscosity!(vf::ViscosityFields, tf::TurbulenceFields, st::Fields, m::LowReKEpsilon, ν, bcs, t)
@@ -387,21 +423,23 @@ function strain_rate!(tf::TurbulenceFields, U, V, g::Grid)
     return nothing
 end
 
-# ∇·(D ∇c) at cell (i, j), D = ν + ν_t/σ at each cell and the mean of two cells at a face: its part
-# along x, and the whole.
+# ∇·(D ∇c) at cell (i, j), D = ν + ν_t/σ at each cell and the mean of two cells at a face, none
+# through the side of a solid block: its part along x, and the whole.
 @inline function x_diffusion(c, νt, ν, σ, g::Grid, i, j)
-    ax = g.xaxis
+    ax, sd = g.xaxis, g.solids
     @inbounds begin
         D = ν + νt[i, j] / σ
-        De, Dw = (D + ν + νt[i+1, j] / σ) / 2, (D + ν + νt[i-1, j] / σ) / 2
+        De = (D + ν + νt[i+1, j] / σ) / 2 * open_face(sd, i + 1, j)
+        Dw = (D + ν + νt[i-1, j] / σ) / 2 * open_face(sd, i - 1, j)
         return (De * (c[i+1, j] - c[i, j]) / gap(ax, i) - Dw * (c[i, j] - c[i-1, j]) / gap(ax, i - 1)) / width(ax, i)
     end
 end
 @inline function face_diffusion(c, νt, ν, σ, g::Grid, i, j)
-    ay = g.yaxis
+    ay, sd = g.yaxis, g.solids
     @inbounds begin
         D = ν + νt[i, j] / σ
-        Dn, Ds = (D + ν + νt[i, j+1] / σ) / 2, (D + ν + νt[i, j-1] / σ) / 2
+        Dn = (D + ν + νt[i, j+1] / σ) / 2 * open_face(sd, i, j + 1)
+        Ds = (D + ν + νt[i, j-1] / σ) / 2 * open_face(sd, i, j - 1)
         ly = (Dn * (c[i, j+1] - c[i, j]) / gap(ay, j) - Ds * (c[i, j] - c[i, j-1]) / gap(ay, j - 1)) / width(ay, j)
     end
     return x_diffusion(c, νt, ν, σ, g, i, j) + ly
@@ -440,6 +478,24 @@ function wall_cells!(tf::TurbulenceFields, k, m::KEpsilon, ν, g::Grid, walls)
             side!(Nx + 1, j, (k[Nx+1, j-1] + k[Nx+1, j]) / 2, (k[Nx+1, j] + k[Nx+1, j+1]) / 2, s[Nx+1, j-1], s[Nx+1, j], yp)
         end
     end
+    # The fluid cells along the sides of the solid blocks: row jf above or below a block, whose wall
+    # nodes are in row j of s, and column iff beside one, its wall nodes in column i.
+    @inbounds for (ia, ib, ja, jb) in solid_blocks(g.solids)
+        for (on, j, jf) in ((jb <= Ny, jb, jb + 1), (ja >= 3, ja - 1, ja - 1))
+            on || continue
+            yp = width(ay, jf) / 2
+            for i in ia:ib
+                side!(i, jf, (k[i-1, jf] + k[i, jf]) / 2, (k[i, jf] + k[i+1, jf]) / 2, s[i-1, j], s[i, j], yp)
+            end
+        end
+        for (on, i, iff) in ((ib <= Nx, ib, ib + 1), (ia >= 3, ia - 1, ia - 1))
+            on || continue
+            yp = width(ax, iff) / 2
+            for j in ja:jb
+                side!(iff, j, (k[iff, j-1] + k[iff, j]) / 2, (k[iff, j] + k[iff, j+1]) / 2, s[i, j-1], s[i, j], yp)
+            end
+        end
+    end
     return nothing
 end
 
@@ -450,6 +506,7 @@ function turbulence_rate(tf::TurbulenceFields, U, V, m::AbstractKEpsilon, ν, g:
     σ = min(m.σk, m.σε)
     λ = 0.0
     @inbounds for j in 2:Ny+1, i in 2:Nx+1
+        is_solid(g.solids, i, j) && continue
         dx, dy = width(ax, i), width(ay, j)
         u = max(abs(U[i-1, j]), abs(U[i, j]))
         v = max(abs(V[i, j-1]), abs(V[i, j]))
@@ -507,11 +564,12 @@ function turbulence_substep!(k, ε, tf::TurbulenceFields, U, V, g::Grid, m::KEps
     @inbounds for j in 2:Ny+1, i in 2:Nx+1
         P[i, j] = νt[i, j] * G[i, j]
     end
-    any(walls) && wall_cells!(tf, k, m, ν, g, walls)
+    (any(walls) || has_blocks(g.solids)) && wall_cells!(tf, k, m, ν, g, walls)
     scalar_convection!(tf.Kk, k, U, V, g, tf.bk, m.scheme, t)
     scalar_convection!(tf.Kε, ε, U, V, g, tf.bε, m.scheme, t)
     src = m.sources !== nothing
     @inbounds for j in 2:Ny+1, i in 2:Nx+1
+        is_solid(g.solids, i, j) && continue
         kc, εc = k[i, j], max(ε[i, j], floatmin())
         rate = εc / max(kc, floatmin())
         rk = -tf.Kk[i, j] + face_diffusion(k, νt, ν, m.σk, g, i, j) + P[i, j]
@@ -524,6 +582,7 @@ function turbulence_substep!(k, ε, tf::TurbulenceFields, U, V, g::Grid, m::KEps
         tf.εnew[i, j] = max(εc + h * rε, 0.0) / (1 + h * m.C2 * rate)
     end
     @inbounds for j in 2:Ny+1, i in 2:Nx+1
+        is_solid(g.solids, i, j) && continue
         k[i, j] = max(tf.knew[i, j], floatmin())
         f = tf.εwall[i, j]
         ε[i, j] = f > 0 ? max(f * k[i, j]^1.5, floatmin()) : max(tf.εnew[i, j], floatmin())
@@ -775,4 +834,33 @@ function wall_shear_stress(st::Fields, pb::Problem, side::Symbol)
         return [νw((k[Nx+1, j] + k[Nx+1, j+1]) / 2, yp) * (V[Nx+1, j] - V[Nx+2, j]) / gap(ax, Nx + 1) for j in 2:Ny]
     end
     throw(ArgumentError("side must be :south, :east, :north or :west; got :$side"))
+end
+
+# The shear stress on side side of the n-th solid block of solids(pb), likewise at the nodes along
+# the side between its cells (the grid lines strictly inside the block's extent along it).
+function wall_shear_stress(st::Fields, pb::Problem, n::Integer, side::Symbol)
+    m, ν, g = viscosity_model(pb), viscosity(pb), st.grid
+    blocks = solid_blocks(g.solids)
+    1 <= n <= length(blocks) || throw(ArgumentError("there is no solid block $n: the problem has $(length(blocks))"))
+    side in SIDES || throw(ArgumentError("side must be :south, :east, :north or :west; got :$side"))
+    ia, ib, ja, jb = blocks[n]
+    U, V, Nx, Ny, ax, ay = st.U, st.V, g.Nx, g.Ny, g.xaxis, g.yaxis
+    inside = side === :north ? jb <= Ny : side === :south ? ja >= 3 : side === :east ? ib <= Nx : ia >= 3
+    inside || throw(ArgumentError("the $side side of solid block $n lies on the domain's boundary"))
+    wf = m isa KEpsilon && m.wall_functions
+    k = wf ? st.T.k : nothing
+    νw(c1, c2, yp) = wf ? wall_viscosity(m, ν, (k[c1] + k[c2]) / 2, yp) : ν
+    C(i, j) = CartesianIndex(i, j)
+    if side === :north
+        yp = width(ay, jb + 1) / 2
+        return [νw(C(i, jb + 1), C(i + 1, jb + 1), yp) * (U[i, jb+1] - U[i, jb]) / gap(ay, jb) for i in ia:ib-1]
+    elseif side === :south
+        yp = width(ay, ja - 1) / 2
+        return [νw(C(i, ja - 1), C(i + 1, ja - 1), yp) * (U[i, ja-1] - U[i, ja]) / gap(ay, ja - 1) for i in ia:ib-1]
+    elseif side === :east
+        yp = width(ax, ib + 1) / 2
+        return [νw(C(ib + 1, j), C(ib + 1, j + 1), yp) * (V[ib+1, j] - V[ib, j]) / gap(ax, ib) for j in ja:jb-1]
+    end
+    yp = width(ax, ia - 1) / 2
+    return [νw(C(ia - 1, j), C(ia - 1, j + 1), yp) * (V[ia-1, j] - V[ia, j]) / gap(ax, ia - 1) for j in ja:jb-1]
 end
