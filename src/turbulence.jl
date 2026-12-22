@@ -13,9 +13,18 @@ has_turbulence(pb) = viscosity_model(pb) isa TurbulenceModel
 (m::TurbulenceModel)(x, y, t, γ̇) =
     error("the viscosity of $(nameof(typeof(m))) comes from the fields the flow carries, not from (x, y, t, γ̇)")
 
+# The distance from (x, y) to the nearest wall, for the models that read it: nothing for the
+# discretization's own distance to the no-slip sides and the solid blocks' sides, or a function of
+# (x, y) that a problem prescribes instead, as a manufactured solution does.
+wall_distance(pb) = nothing
+
 # The k-ε models: the turbulent kinetic energy k and its rate of dissipation ε are carried by the
 # mean flow and diffused, and the state holds them as (k = ..., ε = ...).
 abstract type AbstractKEpsilon <: TurbulenceModel end
+
+# The names of a model's fields, as the state holds them and its bcs, initial, sources and exact
+# name them.
+field_names(::AbstractKEpsilon) = (:k, :ε)
 
 # The standard k-ε model (Launder & Spalding 1974):
 #   ∂k/∂t + ∇·(u k) = ∇·[(ν + ν_t/σk) ∇k] + P - ε,
@@ -69,11 +78,16 @@ function KEpsilon(; Cμ::Real = 0.09, C1::Real = 1.44, C2::Real = 1.92, σk::Rea
                     wall_functions, scheme, bcs, initial, sources, exact)
 end
 
-function check_kepsilon_options(scheme, bcs, initial, sources, exact)
+check_kepsilon_options(scheme, bcs, initial, sources, exact) = check_model_options((:k, :ε), scheme, bcs, initial, sources, exact)
+
+# A model's scheme, and its bcs, initial, sources and exact, each nothing or a NamedTuple naming the
+# model's fields.
+function check_model_options(names, scheme, bcs, initial, sources, exact)
     scheme isa ConvectionScheme || throw(ArgumentError("scheme must be a ConvectionScheme; got $(typeof(scheme))"))
+    fields = join(("$f = ..." for f in names), ", ")
     for (name, x) in (("bcs", bcs), ("initial", initial), ("sources", sources), ("exact", exact))
-        x === nothing || x isa NamedTuple && keys(x) == (:k, :ε) ||
-            throw(ArgumentError("$name must be nothing or a NamedTuple (k = ..., ε = ...); got $x"))
+        x === nothing || x isa NamedTuple && keys(x) == names ||
+            throw(ArgumentError("$name must be nothing or a NamedTuple ($fields); got $x"))
     end
     return nothing
 end
@@ -197,7 +211,7 @@ function validate_turbulence(pb)
     m = viscosity_model(pb)
     flow = boundary_conditions(pb)
     bcs = turbulence_bcs(m, flow)
-    for f in (:k, :ε), side in SIDES
+    for f in field_names(m), side in SIDES
         b = bcs[f]
         b isa NamedTuple && haskey(b, side) && b[side] isa ScalarSide ||
             error("the condition of $f on the $side side must be Dirichlet, Neumann or Periodic; got ",
@@ -326,10 +340,12 @@ initial_velocity(::TurbulentBackwardStep, x, y) = step_channel_inflow(y, 0.0)
 # (det of their Jacobian, 1.44r² - 4.32r + 1.92 < 0: the growth of k-ε turbulence in homogeneous
 # shear), which grows at 0.42 ε/k at r = 1, and the discrete solution would leave the exact one;
 # below r = 0.54 it is stable. Far above ε, P's discretization error would swamp k.
-struct TurbulentManufactured{P<:Problem, M<:AbstractKEpsilon} <: Problem
+struct TurbulentManufactured{P<:Problem, M<:TurbulenceModel, D} <: Problem
     vm::P                               # the ViscousManufactured whose force balances ν_t's stress
     model::M
+    d::D                                # the wall distance the model reads, a function of (x, y), or nothing
 end
+TurbulentManufactured(vm, model) = TurbulentManufactured(vm, model, nothing)
 
 # The low-Reynolds-number models' shape on the channel [0, L] x [0, H]: sin(πy/H)^n (1 + a cos(2πx/L + φ)),
 # with its time derivative, gradient and Laplacian, as ManufacturedField gives them.
@@ -381,7 +397,7 @@ function exact_eddy_viscosity(mt::ManufacturedTurbulence, x, y, t)
 end
 
 # The exact ν + ν_t, a function of (x, y, t) for PrescribedViscosity.
-struct ManufacturedEddyViscosity{T<:ManufacturedTurbulence}
+struct ManufacturedEddyViscosity{T}
     mt::T
 end
 (f::ManufacturedEddyViscosity)(x, y, t) = f.mt.ν + exact_eddy_viscosity(f.mt, x, y, t)
@@ -441,8 +457,10 @@ with_fields(m::KEpsilon, bcs, initial, sources, exact) =
 with_fields(m::LowReKEpsilon, bcs, initial, sources, exact) =
     LowReKEpsilon(m.damping, m.Cμ, m.C1, m.C2, m.σk, m.σε, m.scheme, bcs, initial, sources, exact)
 
-function manufactured_turbulence(pb::Union{Nothing, Problem} = nothing; model::AbstractKEpsilon = KEpsilon(), k0 = nothing,
-                                 ε0 = nothing)
+manufactured_turbulence(pb::Union{Nothing, Problem} = nothing; model::TurbulenceModel = KEpsilon(), kw...) =
+    manufactured_turbulence(pb, model; kw...)
+
+function manufactured_turbulence(pb::Union{Nothing, Problem}, model::AbstractKEpsilon; k0 = nothing, ε0 = nothing)
     low_re = model isa LowReKEpsilon
     pb = something(pb, low_re ? PoiseuilleFlow(Re = 100.0, L = 1.0) : ManufacturedSolution(Re = 100.0, generic = true))
     check_exact(pb)
@@ -488,6 +506,7 @@ end
 side_xy(side, s, Lx, Ly) = side === :south ? (s, 0.0) : side === :north ? (s, Ly) : side === :west ? (0.0, s) : (Lx, s)
 
 viscosity_model(m::TurbulentManufactured) = m.model
+wall_distance(m::TurbulentManufactured) = m.d
 for f in (:domain, :viscosity, :velocity_scale, :boundary_conditions, :has_initial_velocity, :has_exact_solution,
           :ramp_time, :has_cavity_walls, :scalars, :density_model, :has_forcing, :solids)
     @eval $f(m::TurbulentManufactured) = $f(m.vm)

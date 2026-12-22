@@ -112,7 +112,7 @@ struct WithViscosity{P<:Problem, M<:ViscosityModel} <: Problem
 end
 viscosity_model(w::WithViscosity) = w.model
 for f in (:domain, :viscosity, :velocity_scale, :boundary_conditions, :has_forcing, :has_initial_velocity,
-          :has_exact_solution, :ramp_time, :has_cavity_walls, :scalars, :density_model, :solids)
+          :has_exact_solution, :ramp_time, :has_cavity_walls, :scalars, :density_model, :solids, :wall_distance)
     @eval $f(w::WithViscosity) = $f(w.pb)
 end
 lid_speed(w::WithViscosity, t) = lid_speed(w.pb, t)

@@ -183,12 +183,12 @@ struct Fields{G<:Grid, S<:NamedTuple, T}
     P::Matrix{Float64}
     C::S
     grid::G
-    T::T                        # a turbulence model's fields, (k = ..., ε = ...) like a scalar's, or nothing
+    T::T                        # a turbulence model's fields, each like a scalar's, or nothing
 end
 
 # One scalar array for each entry of sc, named alike: mapping over sc keeps its names in the type,
-# where NamedTuple{keys(sc)} hides them from inference on Julia 1.10. With turbulent, k and ε too.
-Fields(g::Grid, sc::NamedTuple = (;), turbulent::Bool = false) =
+# where NamedTuple{keys(sc)} hides them from inference on Julia 1.10. T holds a turbulence model's
+# fields (turbulence_arrays, mac/turbulence.jl), or nothing.
+Fields(g::Grid, sc::NamedTuple = (;), T = nothing) =
     Fields(zeros(g.Nx + 1, g.Ny + 2), zeros(g.Nx + 2, g.Ny + 1), zeros(g.Nx, g.Ny),
-           map(_ -> zeros(g.Nx + 2, g.Ny + 2), sc), g,
-           turbulent ? (k = zeros(g.Nx + 2, g.Ny + 2), ε = zeros(g.Nx + 2, g.Ny + 2)) : nothing)
+           map(_ -> zeros(g.Nx + 2, g.Ny + 2), sc), g, T)
