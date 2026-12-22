@@ -24,16 +24,21 @@ temperature(Ra, Pr, bcs; initial = nothing) =
 # The box [0, 1] × [0, H] heated from the side: the west wall at θ = +1/2, the east one at −1/2, the
 # south and north walls insulated, every wall no-slip and at rest. Its width is the unit of length,
 # so Ra is based on the width. H = 1 is de Vahl Davis's (1983) square cavity, H = 8 the tall cavity
-# of Christon, Gresho & Sutton (2002). It starts at rest at θ = 0, as they prescribe.
+# of Christon, Gresho & Sutton (2002). It starts at rest at θ = 0, as they prescribe. With
+# ends = :conducting the floor and ceiling conduct heat perfectly instead, at θ = 1/2 - x, linear
+# between the side walls, as nearly as Betts & Bokhari's (2000) partially conducting ones are.
 struct DifferentiallyHeatedCavity{S<:NamedTuple} <: Problem
     Ra::Float64
     Pr::Float64
     H::Float64
     scalars::S
 end
-function DifferentiallyHeatedCavity(; Ra::Real = 1e5, Pr::Real = 0.71, H::Real = 1.0)
+conducting_end(s, t) = 0.5 - s
+function DifferentiallyHeatedCavity(; Ra::Real = 1e5, Pr::Real = 0.71, H::Real = 1.0, ends::Symbol = :insulated)
     check_buoyant(Ra, Pr, H)
-    T = temperature(Ra, Pr, (south = Neumann(), east = Dirichlet(-0.5), north = Neumann(), west = Dirichlet(0.5)))
+    ends in (:insulated, :conducting) || throw(ArgumentError("ends must be :insulated or :conducting; got :$ends"))
+    e = ends === :insulated ? Neumann() : Dirichlet(conducting_end)
+    T = temperature(Ra, Pr, (south = e, east = Dirichlet(-0.5), north = e, west = Dirichlet(0.5)))
     return DifferentiallyHeatedCavity(Float64(Ra), Float64(Pr), Float64(H), (; T))
 end
 domain(pb::DifferentiallyHeatedCavity) = (1.0, pb.H)
