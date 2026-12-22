@@ -1,6 +1,7 @@
 # CI check of the turbulent channel, run by test/runtests.jl. To run it alone, set the test
 # environment up as in the README's Tests section, then
-# julia --project=test examples/turbulent_channel/test.jl. The full study is channel.jl.
+# julia --project=test examples/turbulent_channel/test.jl. The full studies are channel.jl and
+# low_re.jl.
 using Test
 include(joinpath(@__DIR__, "helpers.jl"))
 
@@ -21,6 +22,26 @@ include(joinpath(@__DIR__, "helpers.jl"))
         U = dean_bulk(Re_τ)
         @test 2 / U^2 ≈ 0.073 * (2U * Re_τ)^(-0.25) rtol = 1e-12
     end
+end
+
+@testset "the low-Re_τ reference data and helpers" begin
+    for case in LOW_RE_DNS
+        r = reference(case.file)
+        @test length(r.yd) == length(r.yp) == length(r.U) == length(r.k) >= 20
+        @test issorted(r.yp) && r.yp[1] < 1 && r.yd[end] > 0.99            # from the viscous sublayer to the centreline
+        @test r.U[1] ≈ r.yp[1] rtol = 0.01                                  # u⁺ = y⁺ in the viscous sublayer,
+        @test r.k[1] < 0.05                                                 # and k⁺ ~ y⁺² is small
+        @test r.yp[end] ≈ case.Re_τ * r.yd[end] rtol = 1e-4
+        kmax, j = findmax(r.k)
+        @test 4 < kmax < 5 && 12 < r.yp[j] < 20                            # the peak of k⁺ in the buffer layer
+        # their own points give the bulk velocity to within their spacing near the centreline
+        Ub = sum((r.yd[i+1] - r.yd[i]) * (r.U[i+1] + r.U[i]) / 2 for i in 1:length(r.yd)-1) / r.yd[end]
+        @test Ub ≈ case.Ub rtol = 0.01
+    end
+    # at_height: linear between the wall's zero and the cells; centreline: exact for an even parabola
+    @test at_height([0.1, 0.3], [2.0, 4.0], 0.05) ≈ 1.0 && at_height([0.1, 0.3], [2.0, 4.0], 0.2) ≈ 3.0
+    y = collect(range(0.05, 1.95, 20))
+    @test centreline(y, 3 .- 2 .* (1 .- y) .^ 2) ≈ 3 rtol = 1e-14
 end
 
 # Re_τ = 1000 on 4 × 20 cells, the centres next to the walls at y⁺ = 50 (a few seconds).
@@ -46,4 +67,31 @@ end
     k1 = sum(st.T.k[2:end-1, 2]) / 4
     @test k1 ≈ 1 / sqrt(0.09) rtol = 0.02                           # equilibrium in the log layer; observed 3.287
     @test all(>(0), st.T.k) && all(>(0), st.T.ε)
+end
+
+# Re_τ = 178 with each low-Reynolds-number model on 4 × 64 cells clustered at the walls, whose first
+# centres lie at y⁺ = 0.20 (a few seconds each).
+@testset "Re_τ = 178, 4 × 64 cells: the low-Reynolds-number models against Moser, Kim & Mansour's DNS" begin
+    case = LOW_RE_DNS[1]
+    ref = reference(case.file)
+    # observed: U_b⁺ 16.236 and 16.208 (+3.55% and +3.37%), the peak of k⁺ 3.950 and 2.879
+    for (model, Ub_range, k_range) in ((ChienKEpsilon(), (1.03, 1.04), (3.85, 4.05)),
+                                       (LaunderSharmaKEpsilon(), (1.025, 1.04), (2.8, 2.95)))
+        s = low_re_run(model, case.Re_τ, 64)
+        st, pb = s.state, TurbulentChannel(Re_τ = case.Re_τ, L = 4.0, model = model)
+        @test s.residual <= 1e-8
+        @test s.divmax < 1e-12
+        for side in (:south, :north)                                    # u_τ² = 1 on both walls
+            @test all(τ -> isapprox(τ, 1, atol = 1e-6), wall_shear_stress(st, pb, side))
+        end
+        y, u, k = profile(st)
+        @test u ≈ reverse(u) rtol = 1e-10                               # symmetric about the centreline
+        @test k ≈ reverse(k) rtol = 1e-8
+        @test case.Re_τ * y[1] < 0.25
+        @test u[1] ≈ case.Re_τ * y[1] rtol = 1e-6                       # in the viscous sublayer, u⁺ = y⁺ (to 3e-9)
+        @test k[2] / k[1] ≈ (y[2] / y[1])^2 rtol = 0.05                 # k vanishes at the wall as y²: 9.77 and 9.92 for 10.03
+        @test Ub_range[1] < bulk(st) / case.Ub < Ub_range[2]
+        @test k_range[1] < maximum(k) < k_range[2]
+        @test all(>(0), st.T.k[2:end-1, 2:end-1]) && all(>(0), st.T.ε[2:end-1, 2:end-1])
+    end
 end
