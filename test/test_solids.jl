@@ -45,6 +45,20 @@
         @test_throws ArgumentError TurbulentBackwardStep(; kw...)
     end
     @test_throws ArgumentError TurbulentBackwardStep(model = KEpsilon(wall_functions = false))
+    # the k-ω models' ω = k/ν_t at the inflow and k zero on the floor and ceiling; Spalart–Allmaras's
+    # ν̃ whose ν_t is the inflow's
+    νt = 10 / 34_300
+    for model in (KOmega(), KOmegaSST())
+        m = ICFD.viscosity_model(TurbulentBackwardStep(; model))
+        @test m.bcs.k.west.value(5.0, 0.0) ≈ k && m.bcs.ω.west.value(5.0, 0.0) ≈ k / νt && m.initial == (k = k, ω = k / νt)
+        @test m.bcs.k.south == m.bcs.k.north == Dirichlet(0.0) && m.bcs.ω.south isa Neumann && m.wall_treatment
+    end
+    m = ICFD.viscosity_model(TurbulentBackwardStep(model = SpalartAllmaras()))
+    ν̃ = m.bcs.ν̃.west.value(5.0, 0.0)
+    @test ICFD.eddy_viscosity(m, ν̃, 1 / 34_300) ≈ νt rtol = 1e-12
+    @test m.initial == (ν̃ = ν̃,) && m.bcs.ν̃.north == Dirichlet(0.0)
+    @test_throws ArgumentError TurbulentBackwardStep(model = KOmega(wall_treatment = false))
+    @test_throws ArgumentError TurbulentBackwardStep(model = ChienKEpsilon())
 end
 
 @testset "a block's cells and faces on MAC2's grid" begin
@@ -209,17 +223,23 @@ end
 end
 
 @testset "a MAC2 step with solid blocks allocates nothing" begin
-    function step_allocs(pb, d, ts)
-        st, ws = ICFD.initial_state(d, pb), ICFD.workspace(d, pb, ts)
-        tw = ICFD.TimeWorkspace(ICFD.velocity(st), ICFD.scalar_fields(st))
+    # behind a function barrier, as simulate's time loop: Julia 1.10 infers the workspace's type,
+    # which d.psolver's value decides, only as MACWorkspace{...} where S for the larger models
+    function measure_step(st, tw, ws, d, pb, ts)
         ICFD.advance!(st, tw, ws, d, pb, ts, 1, 0.0, 1e-3)
         bytes = @allocated ICFD.advance!(st, tw, ws, d, pb, ts, 2, 1e-3, 1e-3)
         ICFD.has_turbulence(pb) || return bytes
         ICFD.advance_turbulence!(d, ws, st, pb, 1e-3, 1e-3)
         return bytes + @allocated ICFD.advance_turbulence!(d, ws, st, pb, 2e-3, 1e-3)
     end
+    function step_allocs(pb, d, ts)
+        st, ws = ICFD.initial_state(d, pb), ICFD.workspace(d, pb, ts)
+        return measure_step(st, ICFD.TimeWorkspace(ICFD.velocity(st), ICFD.scalar_fields(st)), ws, d, pb, ts)
+    end
     for (pb, d) in ((BackwardFacingStep(inlet = 1.0, L = 3.0), MAC2(32, 8)),
-                    (TurbulentBackwardStep(upstream = 4.0, downstream = 8.0), MAC2(24, 18)))
+                    (TurbulentBackwardStep(upstream = 4.0, downstream = 8.0), MAC2(24, 18)),
+                    (TurbulentBackwardStep(upstream = 4.0, downstream = 8.0, model = KOmegaSST()), MAC2(24, 18)),
+                    (TurbulentBackwardStep(upstream = 4.0, downstream = 8.0, model = SpalartAllmaras()), MAC2(24, 18)))
         for ts in (AB2(), RK3())
             @test step_allocs(pb, d, ts) == 0
         end

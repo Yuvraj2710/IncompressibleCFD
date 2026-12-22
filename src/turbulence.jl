@@ -268,18 +268,22 @@ initial_velocity(pb::TurbulentChannel, x, y) = (8 / 7 * channel_bulk(pb.Re_τ) *
 # poses it, in lengths of the step's height H = 1: a channel 8 high over the step, 9 behind it, the
 # step at x = upstream and the outflow downstream behind it. The fluid enters the channel at x = 0,
 # 1 < y < 9, at the uniform velocity 1, with turbulence of intensity Tu and viscosity ratio
-# ν_t/ν = ratio, k = 1.5 Tu² and ε = Cμ k²/(ratio ν); the channel's walls start there, so its
-# boundary layers grow along the length upstream ahead of the step. The step is the solid block
-# [0, upstream] x [0, 1] (solids.jl). Re = H/ν on the inflow's velocity. The flow starts at the
-# inflow's velocity above the step's top, and at rest below it; k and ε start at the inflow's
-# values. model is a KEpsilon with wall functions: unless it has conditions and initial fields of
-# its own, it takes the inflow's and Neumann conditions on the other sides.
+# ν_t/ν = ratio: k = 1.5 Tu², and for the k-ε model ε = Cμ k²/(ratio ν), for the k-ω models
+# ω = k/(ratio ν), and for Spalart–Allmaras the ν̃ whose ν_t = ν̃ fv1 is ratio ν. The channel's walls
+# start there, so its boundary layers grow along the length upstream ahead of the step. The step is
+# the solid block [0, upstream] x [0, 1] (solids.jl). Re = H/ν on the inflow's velocity. The flow
+# starts at the inflow's velocity above the step's top, and at rest below it; the model's fields
+# start at the inflow's values. model is the k-ε model with wall functions (KEpsilon()), a k-ω model
+# with the wall treatment or Spalart–Allmaras, the last two on grids fine enough at the walls for
+# them: unless it has conditions and initial fields of its own, it takes the inflow's, and on the
+# other sides Neumann conditions, but zero for k and ν̃ on the floor and ceiling where they resolve
+# the sublayer.
 #
 # The experiment's Re_H = 36,000 is on U_ref, the channel's centreline velocity 4H ahead of the step,
 # where the boundary layer on its floor is Re_θ ≈ 5000. With the standard k-ε model and wall
 # functions the defaults give both: the boundary layers grown over 96H make U_ref about 5% faster
 # than the inflow, Re_H about 36,000, and Re_θ about 5000.
-struct TurbulentBackwardStep{M<:KEpsilon} <: Problem
+struct TurbulentBackwardStep{M<:TurbulenceModel} <: Problem
     Re::Float64
     upstream::Float64
     downstream::Float64
@@ -288,22 +292,31 @@ struct TurbulentBackwardStep{M<:KEpsilon} <: Problem
     model::M
 end
 function TurbulentBackwardStep(; Re::Real = 34_300.0, upstream::Real = 100.0, downstream::Real = 50.0, Tu::Real = 0.01,
-                               ratio::Real = 10.0, model::KEpsilon = KEpsilon())
+                               ratio::Real = 10.0, model::TurbulenceModel = KEpsilon())
     all(c -> isfinite(c) && c > 0, (Re, upstream, downstream, Tu, ratio)) ||
         throw(ArgumentError("Re, the lengths upstream and downstream, Tu and the viscosity ratio must be positive and " *
                             "finite; got $Re, $upstream, $downstream, $Tu and $ratio"))
+    m = step_model(model, 1.5 * Tu^2, ratio / Re, 1 / Re)
+    return TurbulentBackwardStep(Float64(Re), Float64(upstream), Float64(downstream), Float64(Tu), Float64(ratio), m)
+end
+
+# The step's model, with the inflow's conditions and initial fields unless it has its own, from the
+# inflow's k and ν_t (komega.jl and spalart_allmaras.jl add their models').
+function step_model(model::KEpsilon, k, νt, ν)
     model.wall_functions ||
         throw(ArgumentError("the turbulent backward-facing step takes the k-ε model with wall functions, KEpsilon()"))
-    k = 1.5 * Tu^2
-    ε = model.Cμ * k^2 / (ratio / Re)
+    ε = model.Cμ * k^2 / νt
     N = Neumann()
     bcs = model.bcs === nothing ? (k = (south = N, east = N, north = N, west = Dirichlet(k)),
                                    ε = (south = N, east = N, north = N, west = Dirichlet(ε))) : model.bcs
     initial = model.initial === nothing ? (k = k, ε = ε) : model.initial
-    m = KEpsilon(model.Cμ, model.C1, model.C2, model.σk, model.σε, model.κ, model.E, model.ylam, model.wall_functions,
-                 model.scheme, bcs, initial, model.sources, model.exact)
-    return TurbulentBackwardStep(Float64(Re), Float64(upstream), Float64(downstream), Float64(Tu), Float64(ratio), m)
+    return KEpsilon(model.Cμ, model.C1, model.C2, model.σk, model.σε, model.κ, model.E, model.ylam, model.wall_functions,
+                    model.scheme, bcs, initial, model.sources, model.exact)
 end
+step_model(model::TurbulenceModel, k, νt, ν) =
+    throw(ArgumentError("the turbulent backward-facing step takes the k-ε model with wall functions (KEpsilon()), a k-ω " *
+                        "model or Spalart–Allmaras; got a $(nameof(typeof(model)))"))
+
 domain(pb::TurbulentBackwardStep) = (pb.upstream + pb.downstream, 9.0)
 viscosity(pb::TurbulentBackwardStep) = 1 / pb.Re
 viscosity_model(pb::TurbulentBackwardStep) = pb.model

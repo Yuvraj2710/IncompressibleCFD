@@ -105,6 +105,16 @@ function KOmegaSST(; σk1::Real = 0.85, σω1::Real = 0.5, β1::Real = 0.075, σ
                      Float64(σω2), Float64(β2), γ2, production_limiter, wall_treatment, scheme, bcs, initial, sources, exact)
 end
 
+# The model with other conditions, initial fields, sources, exact fields or wall treatment.
+rebuild(m::KOmega; bcs = m.bcs, initial = m.initial, sources = m.sources, exact = m.exact,
+        wall_treatment = m.wall_treatment) =
+    KOmega(m.βstar, m.β0, m.γ, m.σk, m.σω, m.σd0, m.Clim, m.production_limiter, wall_treatment, m.scheme, bcs, initial,
+           sources, exact)
+rebuild(m::KOmegaSST; bcs = m.bcs, initial = m.initial, sources = m.sources, exact = m.exact,
+        wall_treatment = m.wall_treatment) =
+    KOmegaSST(m.βstar, m.κ, m.a1, m.σk1, m.σω1, m.β1, m.γ1, m.σk2, m.σω2, m.β2, m.γ2, m.production_limiter, wall_treatment,
+              m.scheme, bcs, initial, sources, exact)
+
 # β where ω meets a wall, in its sublayer value 6ν/(β y²).
 wall_β(m::KOmega) = m.β0
 wall_β(m::KOmegaSST) = m.β1
@@ -156,3 +166,14 @@ function initial_turbulence(m::AbstractKOmega, pb)
     return (initial_function(m.initial.k), initial_function(m.initial.ω))
 end
 initial_function(f) = f isa Real ? let c = Float64(f); (x, y) -> c; end : f
+
+# The turbulent backward-facing step's k-ω model (turbulence.jl).
+function step_model(model::AbstractKOmega, k, νt, ν)
+    model.wall_treatment ||
+        throw(ArgumentError("the turbulent backward-facing step takes the k-ω models with the wall treatment"))
+    N, Z = Neumann(), Dirichlet(0.0)
+    bcs = model.bcs === nothing ? (k = (south = Z, east = N, north = Z, west = Dirichlet(k)),
+                                   ω = (south = N, east = N, north = N, west = Dirichlet(k / νt))) : model.bcs
+    initial = model.initial === nothing ? (k = k, ω = k / νt) : model.initial
+    return rebuild(model; bcs, initial)
+end
