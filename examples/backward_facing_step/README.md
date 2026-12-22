@@ -98,6 +98,27 @@ in v at x = 7, is where the stream behind the step finishes its turn: its downwa
 from 0.18 at x = 5.5 to zero near x = 7.3, by 0.08 per unit length at x = 7, so the shift of
 Erturk's eddies accounts for the 0.012.
 
+### With an inlet channel (Erturk's configuration)
+
+`BackwardFacingStep(inlet = 10.0)` puts a channel 10 long ahead of the step, its floor a solid
+block, and the parabola enters it at x = 0; the points are measured from the step. MAC2 takes the
+block with an explicit scheme, RK3 here, converged to a residual of 1e-6, and every column of faces
+carries the inflow's flux to rounding:
+
+| N (cells across) | x₁ | x₂ | x₃ |
+|---|---|---|---|
+| 16 (640 × 16) | 5.0433 | 3.4384 | 8.8301 |
+| 32 (1280 × 32) | 5.7512 | 4.3234 | 10.1276 |
+| 64 (2560 × 64) | 5.8858 | 4.5488 | 10.2877 |
+| extrapolated at the observed order | 5.917 | 4.626 | 10.310 |
+| Erturk (2008) | 5.917 | 4.738 | 10.2765 |
+
+The observed orders are 2.4 (x₁), 2.0 (x₂) and 3.0 (x₃). Extrapolated at them, x₁ is Erturk's to
+the digits he gives and x₃ is 0.3% longer; x₂, the slowest to converge as without the inlet
+channel, is 2.4% short. At each N the inlet channel moves the points upstream, at N = 64 by 0.18,
+0.17 and 0.20, as Erturk's lie 0.18, 0.11 and 0.20 upstream of Gartling's. A channel 5 long
+instead of 10 moves them by at most 0.003 at N = 32.
+
 ### The DGSEM
 
 `DGSEM(60, 4, p)`, 60 × 4 elements of 0.5 × 0.25 of degree p = 4, 6 and 8, with RK3CN to a
@@ -129,12 +150,14 @@ julia --project=examples -e 'using Pkg; Pkg.instantiate()'                      
 julia --project=examples examples/backward_facing_step/gartling_re800.jl 64     # N = 16 to 64 (about 20 min)
 julia --project=examples examples/backward_facing_step/gartling_re800.jl        # N = 16 to 128 (over 3 hours)
 julia --project=examples examples/backward_facing_step/gartling_re800.jl dgsem  # the DGSEM, p = 4, 6 and 8 (about half an hour)
+julia --project=examples examples/backward_facing_step/gartling_re800.jl erturk # with an inlet channel, N = 16 to 64 (about half an hour)
 ```
 
 The script prints the tables above and the outflow study, and writes figures to `results/`. Given
 64, it stops at N = 64 and extrapolates from N = 16, 32 and 64; N = 128 alone takes about 3 hours.
 Given `dgsem`, it runs the DGSEM's table instead, with each solution's centres; degree 8 takes
-about 22 minutes, as each step gets smaller as (p + 1)⁻² and costs more with the nodes.
+about 22 minutes, as each step gets smaller as (p + 1)⁻² and costs more with the nodes. Given
+`erturk`, it runs the table with an inlet channel, with the eddies' centres.
 
 ## CI check
 
@@ -146,6 +169,9 @@ about 22 minutes, as each step gets smaller as (p + 1)⁻² and costs more with 
 - Re = 800 at N = 16 (480 × 16 cells, about 10 s): converged, divergence-free, the flux through
   every section equals the inflow's to rounding, the three eddy points and both ψ values within
   their observed bounds;
+- Re = 800 with an inlet channel at N = 16 (640 × 16 cells, about 30 s): converged,
+  divergence-free, every column carrying the inflow's flux to rounding, and the three eddy points
+  where these cells put them, about 0.16 upstream of those without the inlet channel;
 - the DGSEM's scoring helpers give known answers (derivatives and integrals exact for polynomials
   of degree p, the zero of a linear wall flow, the centre of a known bowl of ψ).
 
