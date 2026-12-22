@@ -16,8 +16,9 @@
 # γ̇², which makes k's production an eighth of its destruction on average (with the sources fixed the
 # equilibrium is stable where production is less than destruction, the k-ω equations' Jacobian being
 # triangular), and k₀ = ν ω₀. For Spalart–Allmaras ν̃₀ = 3ν, TMR's free-stream value, where fv2 is
-# negative and ft2 has not vanished, and ν_t is 0.07ν to 0.55ν.
-struct ResolvedManufactured{M<:TurbulenceModel, P<:Problem, F, A, D}
+# negative and ft2 has not vanished, and ν_t is 0.07ν to 0.55ν. With a buoyancy, a buoyant scalar
+# joins them as for the k-ε models, and the default pb is the channel, PoiseuilleFlow at Re = 100.
+struct ResolvedManufactured{M<:TurbulenceModel, P<:Problem, F, A, D, S<:Union{Nothing, ManufacturedScalar}}
     model::M
     pb::P
     ν::Float64
@@ -25,6 +26,7 @@ struct ResolvedManufactured{M<:TurbulenceModel, P<:Problem, F, A, D}
     amplitudes::A
     d::D                                # the wall distance, a function of (x, y)
     e::Float64                          # the step of the differences
+    scalar::S                           # the buoyant scalar, or nothing
 end
 
 # The exact field n's (c, ∂c/∂t, ∂c/∂x, ∂c/∂y, ∇²c) at (x, y, t).
@@ -72,28 +74,34 @@ function exact_diffusivity(mr::ResolvedManufactured{<:KOmegaSST}, n, x, y, t)
 end
 exact_diffusivity(mr::ResolvedManufactured{<:SpalartAllmaras}, n, x, y, t) = (mr.ν + exact_field(mr, 1, x, y, t)[1]) / mr.model.σ
 
-# The terms of field n's equation besides its transport, along the exact solution.
+# The terms of field n's equation besides its transport, along the exact solution; with a buoyant
+# scalar, the buoyancy's: k's production ν_t B, and ω's (ω ν_t/k)((γ + 1) B3 - B) (mac/komega.jl).
 function exact_terms(mr::ResolvedManufactured{<:KOmega}, n, x, y, t)
     m = mr.model
     k, ω, kω = exact_kω(mr, x, y, t)
     G = exact_strain(mr, x, y, t)[1]
+    νt = eddy_viscosity(m, k, ω, G)
+    B, B3 = exact_buoyancy_rates(mr.scalar, mr.pb, x, y, t)
     if n == 1
-        P = eddy_viscosity(m, k, ω, G) * G
-        return (m.production_limiter ? min(P, 20 * m.βstar * ω * k) : P) - m.βstar * k * ω
+        P = νt * G
+        return (m.production_limiter ? min(P, 20 * m.βstar * ω * k) : P) - m.βstar * k * ω + νt * B
     end
     ω̂ = max(ω, m.Clim * sqrt(G / m.βstar))
-    return m.γ * ω / ω̂ * G - m.β0 * ω^2 + m.σd0 * max(kω, 0.0) / ω
+    return m.γ * ω / ω̂ * G - m.β0 * ω^2 + m.σd0 * max(kω, 0.0) / ω + ω * νt / k * ((m.γ + 1) * B3 - B)
 end
 function exact_terms(mr::ResolvedManufactured{<:KOmegaSST}, n, x, y, t)
     m = mr.model
     k, ω, kω = exact_kω(mr, x, y, t)
     G = exact_strain(mr, x, y, t)[1]
+    νt = exact_eddy_viscosity(mr, x, y, t)
+    B, B3 = exact_buoyancy_rates(mr.scalar, mr.pb, x, y, t)
     if n == 1
-        P = exact_eddy_viscosity(mr, x, y, t) * G
-        return (m.production_limiter ? min(P, 20 * m.βstar * ω * k) : P) - m.βstar * k * ω
+        P = νt * G
+        return (m.production_limiter ? min(P, 20 * m.βstar * ω * k) : P) - m.βstar * k * ω + νt * B
     end
     F1 = sst_F1(m, k, ω, mr.d(x, y), mr.ν, kω)
-    return blend(F1, m.γ1, m.γ2) * G - blend(F1, m.β1, m.β2) * ω^2 + 2(1 - F1) * m.σω2 * kω / ω
+    γ = blend(F1, m.γ1, m.γ2)
+    return γ * G - blend(F1, m.β1, m.β2) * ω^2 + 2(1 - F1) * m.σω2 * kω / ω + ω * νt / k * ((γ + 1) * B3 - B)
 end
 function exact_terms(mr::ResolvedManufactured{<:SpalartAllmaras}, n, x, y, t)
     m = mr.model
@@ -132,8 +140,9 @@ end
 (f::ManufacturedDistance)(x, y) = min(f.Lx, f.Ly) * (0.25 + 0.2 * sin(2π * x / f.Lx + 0.5) * cos(π * y / f.Ly + 0.3))
 
 function manufactured_turbulence(pb::Union{Nothing, Problem}, model::Union{AbstractKOmega, SpalartAllmaras}; k0 = nothing,
-                                 ω0 = nothing, ν̃0 = nothing)
-    pb = something(pb, ManufacturedSolution(Re = 100.0, generic = true))
+                                 ω0 = nothing, ν̃0 = nothing, buoyancy::Union{Nothing, Buoyancy} = nothing,
+                                 diffusivity::Real = 0.01, turbulent_prandtl::Real = 0.9)
+    pb = something(pb, buoyancy === nothing ? ManufacturedSolution(Re = 100.0, generic = true) : PoiseuilleFlow(Re = 100.0, L = 1.0))
     check_exact(pb)
     (has_variable_viscosity(pb) || has_variable_density(pb)) &&
         throw(ArgumentError("manufactured_turbulence takes a problem of constant viscosity and density"))
@@ -162,7 +171,8 @@ function manufactured_turbulence(pb::Union{Nothing, Problem}, model::Union{Abstr
     all(a -> isfinite(a) && a > 0, amplitudes) ||
         throw(ArgumentError("the fields' amplitudes must be positive and finite; got $amplitudes"))
     d = ManufacturedDistance(Lx, Ly)
-    mr = ResolvedManufactured(model, pb, ν, shapes, amplitudes, d, e)
+    ms = manufactured_scalar_part(Lx, Ly, buoyancy, diffusivity, turbulent_prandtl)
+    mr = ResolvedManufactured(model, pb, ν, shapes, amplitudes, d, e, ms)
     νm = ManufacturedEddyViscosity(mr)
     lo, hi = extrema(νm(x, y, 0.0) for x in range(0, Lx, 65), y in range(0, Ly, 65))
     vm = manufactured_viscosity(pb; viscosity = PrescribedViscosity(νm; bounds = (lo, hi)))
@@ -176,5 +186,5 @@ function manufactured_turbulence(pb::Union{Nothing, Problem}, model::Union{Abstr
                     NamedTuple{names}(map(f -> let f = f; (x, y) -> f(x, y, 0.0); end, exact)),
                     NamedTuple{names}(ntuple(n -> ResolvedManufacturedSource(mr, n), length(names))),
                     NamedTuple{names}(exact))
-    return TurbulentManufactured(vm, m, d)
+    return with_scalar(TurbulentManufactured(vm, m, d), mr, ms)
 end

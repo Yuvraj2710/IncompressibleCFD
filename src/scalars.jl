@@ -223,7 +223,7 @@ function manufactured_buoyancy(pb::Problem; buoyancy::Buoyancy = Buoyancy(expans
 end
 scalars(m::BuoyantManufactured) = m.scalars
 for f in (:domain, :viscosity, :velocity_scale, :boundary_conditions, :has_initial_velocity, :has_exact_solution,
-          :ramp_time, :has_cavity_walls, :viscosity_model, :density_model, :solids)
+          :ramp_time, :has_cavity_walls, :viscosity_model, :density_model, :solids, :wall_distance)
     @eval $f(m::BuoyantManufactured) = $f(m.pb)
 end
 lid_speed(m::BuoyantManufactured, t) = lid_speed(m.pb, t)
