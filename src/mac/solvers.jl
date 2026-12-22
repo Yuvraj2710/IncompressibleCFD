@@ -227,3 +227,12 @@ function solve_helmholtz!(X, R, fd::FastDiag, c)
     @. fd.S /= 1 - c * fd.Λ
     return synthesize!(X, fd)
 end
+
+# X solves (I - a L + b L²) X = R (X may be R itself), L² being L applied twice, each time ending as
+# its lines do: the implicit part of the Cahn–Hilliard equation (phase_field.jl). It is regular
+# while 1 - aλ + bλ² > 0 at every eigenvalue λ ≤ 0 of L, which for b > 0 holds if a ≥ 0 or a² < 4b.
+function solve_biharmonic!(X, R, fd::FastDiag, a, b)
+    analyze!(fd, R)
+    @. fd.S /= 1 - a * fd.Λ + b * fd.Λ^2
+    return synthesize!(X, fd)
+end
