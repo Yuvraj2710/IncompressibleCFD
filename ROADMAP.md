@@ -466,8 +466,61 @@ merge, and each phase is released as a new minor version once all its steps have
   - **Other discretizations.** MAC4 and the DGSEM refuse blocks (`supports_solids`). MAC2 refuses
     them with RK3CN (its viscous solves would need the blocks' sides too), with the
     conjugate-gradient pressure solver, scalars or a variable density, with a viscosity other than a
-    constant or the k-ε model with wall functions, and the k-ε model with a block on a periodic
-    side.
+    constant or the k-ε model with wall functions (step 14 adds the k-ω models and
+    Spalart–Allmaras), and the k-ε model with a block on a periodic side.
+
+- Step 14, more turbulence models: `KOmega()` (Wilcox 2006), `KOmegaSST()` (Menter 1994) and
+  `SpalartAllmaras()` (Spalart & Allmaras 1992), as the NASA Turbulence Modeling Resource specifies
+  them, which resolve the viscous sublayer; `manufactured_turbulence(; model)` gives a manufactured
+  solution for each, and solid blocks and `TurbulentBackwardStep(; model)` take them.
+  - **How MAC2 applies them.** [src/mac/wall_resolved.jl](src/mac/wall_resolved.jl),
+    [src/mac/komega.jl](src/mac/komega.jl) and
+    [src/mac/spalart_allmaras.jl](src/mac/spalart_allmaras.jl). Their fields take a step of their
+    own after each of the flow's, as the low-Reynolds-number k-ε models' do: convection, diffusion
+    along x and the sources explicitly, in substeps, and diffusion along y implicitly with each
+    field's destruction, a tridiagonal solve along each column. k and ν̃ vanish on a no-slip wall,
+    their ghosts on the parabola through it and the two cells nearest. ω takes no condition on a
+    wall: the cells next to one hold its sublayer value 6ν/(βy²), which their implicit rows impose
+    (`wall_treatment`, as OpenFOAM's ω condition does in the sublayer). SST's blending functions
+    and Spalart–Allmaras's terms read the distance from each cell's centre to the nearest no-slip
+    side or block side. Spalart–Allmaras's terms are implicit at the larger of the rates that
+    destroy ν̃ and the slope of its source: near the walls the destruction grows like a high power
+    of ν̃, and at its rate alone ν̃ flipped between two values every step and the channel never
+    settled. Through a block's side the fields take the flux of the same parabola, so that the
+    side is to them what a no-slip side of the domain is. Runs with the k-ε models repeat step
+    13's bit for bit.
+  - **Verification.** [test/test_komega_sa.jl](test/test_komega_sa.jl) and
+    [test/test_solids.jl](test/test_solids.jl). The manufactured solutions take the generic
+    manufactured flow at Re = 100 with smooth positive fields and a wall distance of their own,
+    which SST's blending and Spalart–Allmaras's terms read. MAC2 converges at second order: from
+    N = 32 to 64 at 1.97 and 2.01 in velocity and pressure with the k-ω models, 2.04 and 2.10 in k
+    and 2.05 and 2.07 in ω, and with Spalart–Allmaras at 1.96, 1.82 and 2.12 in ν̃ (2.00, 1.99 and
+    2.05 from 64 to 128). The wall distances, the cells' values of ω and the models' eddy
+    viscosities and blending functions are those expected. A channel beside a block is the channel
+    without it to 1e-12 with every model, and a step allocates nothing.
+  - **Validation.** [examples/turbulent_channel/](examples/turbulent_channel/). At Re_τ = 178 to
+    587 on 4 × 256 cells clustered at the walls, the three models follow the DNS's profile within
+    0.11% below y⁺ = 1. Spalart–Allmaras's bulk velocity lies within 1.1% of the DNS's at every
+    Re_τ, k-ω's and SST's 3.4% and 3.3% below it at Re_τ = 178 and within 0.6% and 1.2% at the
+    higher Re_τ, deviating most in the buffer layer. The k-ω models converge at first order with
+    the grid, where the others converge at second: ω's sublayer profile is singular at the wall,
+    and Menter's wall value of ω converges no faster. Extrapolated, their bulk velocity at
+    Re_τ = 392 lies 0.9% and 1.9% below the DNS's. Their peaks of k⁺ are 41% to 44% low, at
+    y⁺ = 29 to 47. In [examples/free_shear_flows/](examples/free_shear_flows/), the self-similar
+    plane mixing layer and plane jet, their similarity equations solved directly as NASA TM 110446
+    poses them, with the models' own constants: the k-ε model's and Spalart–Allmaras's spreading
+    rates are the TM's within 0.4%, SST's 1.1% and 1.5% below. Against the measured rates every
+    model spreads the mixing layer too slowly (Spalart–Allmaras by 5.6%, within the measurement's
+    10%, the k-ε model and SST by 14%, k-ω by 42%), the k-ε model and SST spread the jet within
+    0.3% of the measured range, and Spalart–Allmaras 31% too fast. With the free streams' N∞ from
+    10⁻¹⁰ to 10⁻³, the k-ε model's and SST's rates stay put, Spalart–Allmaras's too below 10⁻⁵,
+    and Wilcox's k-ω's rise by 45% and 9%.
+  - **The backward-facing step.** Not run with the new models
+    ([examples/turbulent_backward_step/](examples/turbulent_backward_step/)). Their cells at the
+    walls, about 1.4e-3 high, would run along the shear layer behind the step, where the k-ε
+    model's ν_t/ν is 181 to 462. With blocks MAC2 takes the viscous terms explicitly, so its steps
+    would be 9e-5 to 2.3e-4, against the k-ε runs' 0.02: over two million steps. Taking the viscous
+    terms implicitly beside the blocks would lift the limit.
 
 ## DGSEM phase (before Phase 4)
 
@@ -481,12 +534,9 @@ and Phase 4 then as v0.7.0.
 
 ## Phase 4: turbulence (RANS)
 
-Steps 11 to 13, the standard k-ε model with wall functions, the low-Reynolds-number k-ε models and
-the turbulent backward-facing step, are [done](#done).
+Steps 11 to 14, the standard k-ε model with wall functions, the low-Reynolds-number k-ε models,
+the turbulent backward-facing step and the k-ω models and Spalart–Allmaras, are [done](#done).
 
-14. **More models on the same cases:** k-ω (Wilcox 2006), k-ω SST (Menter 1994), Spalart–Allmaras
-    (1992); free shear flows (plane jet, mixing layer) against measured spreading rates, as
-    compiled in NASA TM 110446.
 15. **Turbulent natural convection** in a tall cavity (Betts & Bokhari 2000, ERCOFTAC case 79),
     combining phases 2 and 4.
 
