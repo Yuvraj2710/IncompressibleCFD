@@ -8,12 +8,14 @@
 #
 # A field that vanishes on a no-slip wall (k, ν̃) takes the parabola's ghost there (wall_ghosts!),
 # and through the side of a solid block the flux of the same parabola, through its value on the side
-# and the two cells nearest. ω has no condition on a wall: with the wall treatment the cells next to
-# one keep its sublayer value, which their implicit rows impose. The diffusivities D of the fields
-# and ν_t sit at the cells, and at a ghost take the mirror image of the cell's through their values
-# on the side (mirror_ghosts!), so that the mean over a side's faces is the side's own: ν on a no-slip
-# wall, where ν_t vanishes. The momentum takes ν + ν_t at the cells and the mean of four at a node,
-# and ν at the nodes along the sides of the solid blocks.
+# and the two cells nearest, whose values the solid cells next to the fluid hold (block_ghosts!), so
+# that a block's side is to the fields what a no-slip side of the domain is. ω has no condition on a
+# wall: with the wall treatment the cells next to one keep its sublayer value, which their implicit
+# rows impose. The diffusivities D of the fields and ν_t sit at the cells, and at a ghost take the
+# mirror image of the cell's through their values on the side (mirror_ghosts!), so that the mean over
+# a side's faces is the side's own: ν on a no-slip wall, where ν_t vanishes. The momentum takes
+# ν + ν_t at the cells and the mean of four at a node, and ν at the nodes along the sides of the
+# solid blocks.
 
 # The distance from each cell's centre to the nearest wall, Inf without one: the no-slip sides and
 # the solid blocks (distance to the rectangle), or the problem's own function of (x, y).
@@ -117,14 +119,49 @@ end
     end
 end
 
+# The value at x of the parabola through v at 0, c1 at n1 and c2 at n2.
+@inline parabola_at(v, c1, c2, n1, n2, x) =
+    v * (x - n1) * (x - n2) / (n1 * n2) + c1 * x * (x - n2) / (n1 * (n1 - n2)) + c2 * x * (x - n1) / (n2 * (n2 - n1))
+
+# The value at the distance x inside a solid block, beyond the fluid cell n next to it in the
+# direction d, of the parabola through the block's value on the side and the cell and the next one
+# away from the block, as wall_ghosts! takes it beyond a no-slip side of the domain; the line through
+# the side's value and the cell's if the cell has no fluid neighbour away from the block.
+@inline function wall_parabola(C, g::Grid, n::CartesianIndex{2}, d::CartesianIndex{2}, wall::BlockWall, x)
+    along_x = d[1] != 0
+    a, k, s = along_x ? (g.xaxis, n[1], d[1]) : (g.yaxis, n[2], d[2])
+    w1, n2, v = width(a, k), n - d, wall.value
+    if 2 <= n2[1] <= g.Nx + 1 && 2 <= n2[2] <= g.Ny + 1 && !is_solid(g.solids, n2[1], n2[2])
+        @inbounds return parabola_at(v, C[n], C[n2], w1 / 2, w1 + width(a, k - s) / 2, -x)
+    end
+    @inbounds return v - (C[n] - v) * 2x / w1
+end
+
+# The solid cells next to the fluid hold, for a field with a value on the blocks' sides, the
+# parabola's value at their centres (the mean of the two at a block's corner), which convection's
+# limiter reads; solid_ghosts! has set those of a field without one to their neighbours' mean.
+function block_ghosts!(C, g::Grid, wall::BlockWall)
+    s = g.solids
+    s isa Solids || return nothing
+    @inbounds for (c, n1, n2) in s.cghost
+        2 <= c[1] <= g.Nx + 1 && 2 <= c[2] <= g.Ny + 1 || continue
+        x(n) = (c - n)[1] != 0 ? width(g.xaxis, c[1]) / 2 : width(g.yaxis, c[2]) / 2
+        v = wall_parabola(C, g, n1, c - n1, wall, x(n1))
+        C[c] = n1 == n2 ? v : (v + wall_parabola(C, g, n2, c - n2, wall, x(n2))) / 2
+    end
+    return nothing
+end
+block_ghosts!(C, g::Grid, ::Nothing) = nothing
+
 # c's value beyond cell (i, j) in the direction (di, dj) along axis a, and its distance from the
-# cell's centre, for c's gradient: the neighbour's; or across the side of a solid block the mirror
-# image 2v - c of the cell's value through the block's v, at the mirror image of its centre (exact
-# for c linear near the side), or c itself where the block takes no condition.
+# cell's centre, for c's gradient: the neighbour's; or across the side of a solid block the
+# parabola's value at the mirror image of the cell's centre, as beyond a no-slip side of the domain,
+# or c itself where the block takes no condition.
 @inline function neighbour(c, a, g::Grid, i, j, di, dj, wall)
     n = di != 0 ? i : j
     open_face(g.solids, i + di, j + dj) && return (@inbounds c[i+di, j+dj]), gap(a, di + dj > 0 ? n : n - 1)
-    return (wall === nothing ? @inbounds(c[i, j]) : 2wall.value - @inbounds(c[i, j])), width(a, n)
+    wall === nothing && return (@inbounds c[i, j]), width(a, n)
+    return wall_parabola(c, g, CartesianIndex(i, j), CartesianIndex(di, dj), wall, width(a, n) / 2), width(a, n)
 end
 
 # ∇c at cell (i, j) from the differences across its two neighbours each way.
@@ -233,8 +270,11 @@ end
 # The ghosts of cell arrays such as ν_t and the diffusivities: across a periodic side a period away;
 # beyond the other sides setghost!(ig, jg, i, j, sides, h, s), which sets the ghost (ig, jg) beyond
 # cell (i, j) from the fields' conditions on that side (sides, one for each of bcs), h being the gap
-# between the two centres and s the position along the side; and at a corner between two sides that
-# are not periodic the cell diagonally across, which only the corner nodes read.
+# between the two centres and s the position along the side. At a corner, which only the corner node
+# reads, beside a no-slip wall the mirror image across it of the ghost beyond the other side, so that
+# the node takes the wall's value as the nodes along the wall do (a block's side gives ν there too)
+# even where an inflow or outflow meets the wall; between two walls this is the cell diagonally
+# across, which a corner between two open sides takes too.
 function mirror_ghosts!(setghost!, arrays::Tuple, g::Grid, bcs::Tuple, flow)
     Nx, Ny, ax, ay = g.Nx, g.Ny, g.xaxis, g.yaxis
     @inbounds for j in 2:Ny+1
@@ -261,19 +301,31 @@ function mirror_ghosts!(setghost!, arrays::Tuple, g::Grid, bcs::Tuple, flow)
     end
     @inbounds for (i, j, iin, jin, iw, jw) in ((1, 1, 2, 2, Nx + 1, Ny + 1), (Nx + 2, 1, Nx + 1, 2, 2, Ny + 1),
                                                (1, Ny + 2, 2, Ny + 1, Nx + 1, 2), (Nx + 2, Ny + 2, Nx + 1, Ny + 1, 2, 2))
-        for A in arrays
-            A[i, j] = flow.west isa Periodic ? A[iw, j] : flow.south isa Periodic ? A[i, jw] : A[iin, jin]
+        if flow.west isa Periodic
+            foreach(A -> A[i, j] = A[iw, j], arrays)
+        elseif flow.south isa Periodic
+            foreach(A -> A[i, j] = A[i, jw], arrays)
+        elseif (j == 1 ? flow.south : flow.north) isa NoSlip      # across the wall below or above
+            setghost!(i, j, i, jin, map(b -> j == 1 ? b.south : b.north, bcs), gap(ay, j == 1 ? 1 : Ny + 1),
+                      face_at(ax, i == 1 ? 1 : Nx + 1))
+        elseif (i == 1 ? flow.west : flow.east) isa NoSlip        # across the wall to the west or east
+            setghost!(i, j, iin, j, map(b -> i == 1 ? b.west : b.east, bcs), gap(ax, i == 1 ? 1 : Nx + 1),
+                      face_at(ay, j == 1 ? 1 : Ny + 1))
+        else
+            foreach(A -> A[i, j] = A[iin, jin], arrays)
         end
     end
     return nothing
 end
 
 # The ghosts of a field as these models take them: each side's condition, the corners and the solid
-# cells next to the fluid (turbulence_bc!), and the parabola's ghost beyond a no-slip wall where the
-# field has a Dirichlet condition (wall_ghosts!).
-function field_bc!(C, g::Grid, bcs, flow, t)
+# cells next to the fluid (turbulence_bc!), the parabola's ghost beyond a no-slip wall where the
+# field has a Dirichlet condition (wall_ghosts!), and the parabola's values in the solid cells next
+# to the fluid where it has a value on the blocks' sides, wall (block_ghosts!).
+function field_bc!(C, g::Grid, bcs, flow, wall, t)
     turbulence_bc!(C, g, bcs, t)
     wall_ghosts!(C, g, bcs, flow)
+    block_ghosts!(C, g, wall)
     return nothing
 end
 

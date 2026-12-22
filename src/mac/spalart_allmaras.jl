@@ -90,7 +90,7 @@ function turbulence_substep!(ν̃, tf::SAFields, U, V, g::Grid, m::SpalartAllmar
         is_solid(g.solids, i, j) && continue
         ν̃[i, j] = max(tf.new[i, j], 0.0)
     end
-    field_bc!(ν̃, g, tf.b, flow, t + h)
+    field_bc!(ν̃, g, tf.b, flow, tf.wall, t + h)
     return nothing
 end
 
@@ -127,7 +127,7 @@ function initial_model!(m::SpalartAllmaras, st::Fields, pb::Problem)
     for j in 2:g.Ny+1, i in 2:g.Nx+1
         st.T.ν̃[i, j] = f(centre(g, i, j)...)
     end
-    field_bc!(st.T.ν̃, g, turbulence_bcs(m, flow).ν̃, flow, 0.0)
+    field_bc!(st.T.ν̃, g, turbulence_bcs(m, flow).ν̃, flow, BlockWall(0.0, 0.0), 0.0)
     return nothing
 end
 

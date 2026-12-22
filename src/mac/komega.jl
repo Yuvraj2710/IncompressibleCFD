@@ -168,8 +168,8 @@ function turbulence_substep!(k, ω, tf::KOmegaFields, U, V, g::Grid, m::Abstract
         k[i, j] = max(tf.knew[i, j], floatmin())
         ω[i, j] = max(tf.ωnew[i, j], floatmin())
     end
-    field_bc!(k, g, tf.bk, flow, t + h)
-    field_bc!(ω, g, tf.bω, flow, t + h)
+    field_bc!(k, g, tf.bk, flow, tf.kwall, t + h)
+    field_bc!(ω, g, tf.bω, flow, nothing, t + h)
     return nothing
 end
 
@@ -218,8 +218,8 @@ function initial_model!(m::AbstractKOmega, st::Fields, pb::Problem)
         st.T.k[i, j] = fk(x, y)
         st.T.ω[i, j] = ωw[i, j] > 0 ? ωw[i, j] : fω(x, y)
     end
-    field_bc!(st.T.k, g, bcs.k, flow, 0.0)
-    field_bc!(st.T.ω, g, bcs.ω, flow, 0.0)
+    field_bc!(st.T.k, g, bcs.k, flow, BlockWall(0.0, 0.0), 0.0)
+    field_bc!(st.T.ω, g, bcs.ω, flow, nothing, 0.0)
     return nothing
 end
 

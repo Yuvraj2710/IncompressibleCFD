@@ -1,9 +1,10 @@
 # Solid blocks (src/solids.jl, src/mac/solids.jl): the blocks and the problems that carry them, their
 # cells and faces on MAC2's grid, what MAC2 takes along with them, and channels beside a block that
 # match the narrower channels without one to rounding error, the block's side standing for a wall:
-# one projection, then steps, laminar and with the k-ε model and its wall functions. And steps that
-# allocate nothing. The laminar backward-facing step with an inlet channel and the turbulent step are
-# the examples examples/backward_facing_step and examples/turbulent_backward_step.
+# one projection, then steps, laminar, with the k-ε model and its wall functions, and with the k-ω
+# models and Spalart–Allmaras. And steps that allocate nothing. The laminar backward-facing step
+# with an inlet channel and the turbulent step are the examples examples/backward_facing_step and
+# examples/turbulent_backward_step.
 
 @testset "solid blocks and the problems that carry them" begin
     b = SolidBlock((0, 1), (0.5, 2.0))
@@ -92,12 +93,18 @@ end
     @test occursin("needs an open side", run1(cavity, MAC2(8)))
     # the k-ε model's wall functions see a block's sides inside the domain only
     @test occursin("on a periodic side", run1(WithSolids(TurbulentChannel(L = 2.0), SolidBlock((0.0, 0.5), (0.5, 1.0))), MAC2(16, 16)))
+    # the k-ω models and Spalart–Allmaras, whose wall distances see a block's sides inside the domain only
+    walls = (south = Dirichlet(0.0), east = Neumann(), north = Dirichlet(0.0), west = Dirichlet(1e-3))
+    @test run1(WithViscosity(pb, SpalartAllmaras(bcs = (ν̃ = walls,)))) == ""
+    @test run1(WithViscosity(pb, KOmegaSST(bcs = (k = walls, ω = merge(walls, (south = Neumann(), north = Neumann())))))) == ""
+    @test occursin("on a periodic side", run1(WithSolids(TurbulentChannel(L = 2.0, model = KOmega()), SolidBlock((0.0, 0.5), (0.5, 1.0))),
+                                              MAC2(16, 16)))
 end
 
 # A channel 1 wide and 2 long beside a solid block h thick, h = 0 being the plain channel: along x
 # with the block in its bottom rows, or along y with the block in its west columns, or with far the
 # block in its top rows or east columns. A parabola flows in, out through an outflow, from a
-# disturbed start; model is nothing or a KEpsilon, whose fields start disturbed too.
+# disturbed start; model is nothing or a turbulence model, whose fields start disturbed too.
 struct BlockChannel{M} <: Problem
     h::Float64
     along::Symbol
@@ -127,19 +134,27 @@ function ICFD.solids(c::BlockChannel)
     s = c.far ? (1.0, 1 + c.h) : (0.0, c.h)
     return c.along === :x ? (SolidBlock((0.0, 2.0), s),) : (SolidBlock(s, (0.0, 2.0)),)
 end
-function block_channel_model(along, h, far)
-    N, inflow = Neumann(), along === :x ? :west : :south
-    sides(v) = merge((south = N, east = N, north = N, west = N), NamedTuple{(inflow,)}((Dirichlet(v),)))
-    k0(a, r) = 0.01 * (1 + 0.5 * sin(3a) * cos(2r))
+# The channel's model of a kind: the k-ε model with wall functions, Wilcox's k-ω, SST or
+# Spalart–Allmaras, its fields given at the inflow and k and ν̃ zero on the walls where the models
+# resolve the sublayer.
+function block_channel_model(along, h, far, kind = :kepsilon)
+    N, Z, inflow = Neumann(), Dirichlet(0.0), along === :x ? :west : :south
+    walls = along === :x ? (:south, :north) : (:west, :east)
+    sides(v; wall = N) = merge((south = N, east = N, north = N, west = N), NamedTuple{walls}((wall, wall)),
+                               NamedTuple{(inflow,)}((Dirichlet(v),)))
+    f0(a, r) = 1 + 0.5 * sin(3a) * cos(2r)
     shift = far ? 0.0 : h
-    return KEpsilon(bcs = (k = sides(0.01), ε = sides(0.002)),
-                    initial = (k = (x, y) -> along === :x ? k0(x, y - shift) : k0(y, x - shift), ε = 0.002))
+    disturbed(c) = (x, y) -> c * (along === :x ? f0(x, y - shift) : f0(y, x - shift))
+    kind === :kepsilon && return KEpsilon(bcs = (k = sides(0.01), ε = sides(0.002)), initial = (k = disturbed(0.01), ε = 0.002))
+    kind === :sa && return SpalartAllmaras(bcs = (ν̃ = sides(5e-4; wall = Z),), initial = (ν̃ = disturbed(5e-4),))
+    bcs, initial = (k = sides(0.01; wall = Z), ω = sides(1.0)), (k = disturbed(0.01), ω = 1.0)
+    return kind === :komega ? KOmega(; bcs, initial) : KOmegaSST(; bcs, initial)
 end
 
 # The block channel's fields less the plain channel's, over the plain channel's cells and faces.
-function block_channel_differences(along, far, turbulent; nb = 4, n = 16, steps = 20, dt = 4e-3)
+function block_channel_differences(along, far, kind = nothing; nb = 4, n = 16, steps = 20, dt = 4e-3)
     h = nb / n
-    model(h) = turbulent ? block_channel_model(along, h, far) : nothing
+    model(h) = kind === nothing ? nothing : block_channel_model(along, h, far, kind)
     plain, blocked = BlockChannel(0.0, along, far, model(0.0)), BlockChannel(h, along, far, model(h))
     d(m) = along === :x ? MAC2(2n, n + m) : MAC2(n + m, 2n)
     a = simulate(plain, d(0), RK3(); dt, tend = steps * dt)
@@ -151,13 +166,12 @@ function block_channel_differences(along, far, turbulent; nb = 4, n = 16, steps 
     du = maximum(abs(at(B.U, I) - A.U[I]) for I in CartesianIndices(A.U) if along === :y || 1 < I[2] < size(A.U, 2))
     dv = maximum(abs(at(B.V, I) - A.V[I]) for I in CartesianIndices(A.V) if along === :x || 1 < I[1] < size(A.V, 1))
     dp = maximum(abs(at(B.P, I) - A.P[I]) for I in CartesianIndices(A.P))
-    turbulent || return (; du, dv, dp, divmax = b.divmax)
+    kind === nothing && return (; du, dv, dp, divmax = b.divmax)
     cells = CartesianIndices((2:size(A.P, 1)+1, 2:size(A.P, 2)+1))
-    dk = maximum(abs(at(B.T.k, I) - A.T.k[I]) for I in cells)
-    dε = maximum(abs(at(B.T.ε, I) - A.T.ε[I]) for I in cells)
+    df = map(f -> maximum(abs(at(B.T[f], I) - A.T[f][I]) for I in cells) / maximum(abs, A.T[f]), keys(A.T))
     near, side = along === :x ? (far ? (:north, :south) : (:south, :north)) : (far ? (:east, :west) : (:west, :east))
     dτ = maximum(abs, wall_shear_stress(B, blocked, 1, side) - wall_shear_stress(A, plain, near))
-    return (; du, dv, dp, divmax = b.divmax, dk, dε, dτ, τ = maximum(abs, wall_shear_stress(A, plain, near)))
+    return (; du, dv, dp, divmax = b.divmax, df, dτ, τ = maximum(abs, wall_shear_stress(A, plain, near)))
 end
 
 @testset "a channel beside a solid block is the channel without it" begin
@@ -179,14 +193,17 @@ end
         @test maximum(abs, P - A.P) < 1e-12 && da < 1e-12 && db < 1e-12
         @test maximum(abs, along === :x ? B.P[:, (far ? n : 0) .+ (1:nb)] : B.P[(far ? n : 0) .+ (1:nb), :]) < 1e-12
     end
-    # steps, laminar and with the k-ε model, with the block on each of the channel's four sides: the
-    # block's top, bottom, east and west sides each stand for a wall
+    # steps, laminar and with each turbulence model, with the block on each of the channel's four
+    # sides: the block's top, bottom, east and west sides each stand for a wall (the fields' relative
+    # differences)
     for along in (:x, :y), far in (false, true)
-        r = block_channel_differences(along, far, false)
+        r = block_channel_differences(along, far)
         @test r.du < 1e-13 && r.dv < 1e-13 && r.dp < 1e-12 && r.divmax < 1e-12
-        r = block_channel_differences(along, far, true)
-        @test r.du < 1e-13 && r.dv < 1e-13 && r.dp < 1e-12 && r.divmax < 1e-12
-        @test r.dk < 1e-14 && r.dε < 1e-14 && r.dτ < 1e-14 * r.τ / 1e-3
+        for kind in (:kepsilon, :komega, :sst, :sa)
+            r = block_channel_differences(along, far, kind)
+            @test r.du < 1e-13 && r.dv < 1e-13 && r.dp < 1e-12 && r.divmax < 1e-12
+            @test all(<(1e-12), r.df) && r.dτ < 1e-14 * r.τ / 1e-3
+        end
     end
     @test occursin("there is no solid block 2", errmsg(() -> wall_shear_stress(ICFD.initial_state(MAC2(32, 20), BlockChannel(0.25, :x, false, block_channel_model(:x, 0.25, false))), BlockChannel(0.25, :x, false, block_channel_model(:x, 0.25, false)), 2, :north)))
 end
