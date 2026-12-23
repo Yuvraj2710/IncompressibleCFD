@@ -42,3 +42,19 @@ end
     @test errors[1] < 0.008 && errors[2] < 0.002
     @test errors[1] / errors[2] > 3.9
 end
+
+# The drop as a conservative level set, densities 1 and 0.1, on 32 and 64 cells to t = 2 (a few
+# seconds each): the pressure inside the drop above that outside by σ/R to 0.14% and 0.013%
+# (observed 0.131% and 0.0123%), the error falling by more than 8 (observed 10.6), and the currents
+# below 2.1e-3 and 5.1e-4 over the run (observed 2.0e-3 and 5.0e-4) and 2e-6 at its end on 64
+# cells (observed 1.3e-6).
+@testset "the drop as a level set on 32 and 64 cells" begin
+    fluids = TwoFluids(densities = (1.0, 0.1), viscosities = (0.1, 0.01))
+    (e1, p1), (e2, p2, u2) = map((32, 64)) do N
+        pb, s, peak = run_vof_drop(N; fluids, level_set = true)
+        (abs(laplace_pressure(s.state) * 0.25 - 1), peak, max_velocity(s.state))
+    end
+    @test e1 < 0.0014 && e2 < 0.00013
+    @test e1 / e2 > 8
+    @test p1 < 2.1e-3 && p2 < 5.1e-4 && u2 < 2e-6
+end
