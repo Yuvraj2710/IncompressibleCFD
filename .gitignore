@@ -7,3 +7,4 @@ results/*.png
 /Manifest.toml
 /test/Manifest.toml
 examples/turbulent_tall_cavity/data/
+examples/rising_bubble/data/
