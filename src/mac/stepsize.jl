@@ -33,8 +33,9 @@ stable_dt(g::Grid, p::Params, ts::TimeScheme, ::ConvectionScheme; kw...) = stabl
 # (|u|/Δx + |v|/Δy) dt <= 1 and AB2's while it is at most 1/2. The velocity's own step, which
 # keeps that last limit with ν > 0, holds it to 0.71 for Euler and 0.35 for AB2 on square cells.
 scalar_stable_dt(g::Grid, p::Params, ts::TimeScheme, cs::ConvectionScheme) = stable_dt(g, p, ts, cs)
-scalar_stable_dt(g::Grid, p::Params, ::Euler, ::Limiter; safety = 0.5) = safety * min(hconv(g) / abs(p.ulid), hvisc2(g) / (4p.nu))
-scalar_stable_dt(g::Grid, p::Params, ::AB2, ::Limiter; safety = 0.5) = safety * min(hconv(g) / abs(p.ulid), hvisc2(g) / (8p.nu))
+scalar_stable_dt(g::Grid, p::Params, ts::Union{Euler, AB2}, ::Limiter) = limiter_dt(g, p, ts)
+limiter_dt(g::Grid, p::Params, ::Euler; safety = 0.5) = safety * min(hconv(g) / abs(p.ulid), hvisc2(g) / (4p.nu))
+limiter_dt(g::Grid, p::Params, ::AB2; safety = 0.5) = safety * min(hconv(g) / abs(p.ulid), hvisc2(g) / (8p.nu))
 
 # RK3 is stable to |λ dt| = √3 on the imaginary axis and 2.51 on the negative real axis.
 # Central convection has |λ| <= |u| / Δx + |v| / Δy <= 2U / h_c and the Laplacian 8ν / h_ν².
@@ -54,3 +55,46 @@ stable_dt(g::Grid, p::Params, ts::RK3, cs::ConvectionScheme; safety = rk_safety(
     safety * min(sqrt(3) * hconv(g) / (2abs(p.ulid)), 2.51 * hvisc2(g) / (8p.nu))
 stable_dt(g::Grid, p::Params, ts::RK3CN, cs::ConvectionScheme; safety = rk_safety(ts, cs)) =
     safety * sqrt(3) * hconv(g) / (2abs(p.ulid))
+
+# A phase field's step (MAC2's stable_dt). Its convection and its diffusivity κ limit it as a
+# scalar's, except that under Euler and AB2 central convection is stabilized by the net diffusion
+# where |φ| = 1, κ + 2Mλ/ε², rather than by κ alone. The capillary force is explicit. On an interface between fluids of the momentum
+# equation's unit density, capillary waves of wavenumber k have the frequency ω = √(σk³/2), largest
+# at k = π/h on the narrowest cells. RK3's region reaches √3 up the imaginary axis, so dt ≤ √3/ω;
+# Euler's and AB2's miss it, so the viscosity must damp the waves, at the rate νk²: dt ≤
+# 2νk²/(ν²k⁴ + ω²) for Euler and half that for AB2. A diffuse interface damps the waves much shorter
+# than its width by the Cahn–Hilliard terms, which RK3CN takes implicitly, so the limit is
+# conservative there: on 64² and 128² cells a drop oscillating at ν = 1e-4 and 1e-3 (ε = 0.01 to
+# 0.04, M = 1e-4 to 1e-2) was stable with RK3CN at 5.8 to 33 times it, and blew up at 8.2 to 46
+# times, the true limit set by the interface's width and the mobility rather than by the cells.
+# The explicit schemes take M(λ/ε²)∇²φ³ explicitly and the rest of the Cahn–Hilliard terms by
+# backward Euler. A mode of the Laplacian's eigenvalue -Λ then grows by the factor
+# (1 - 3hkφ²Λ)/(1 - hkΛ + hkε²Λ²) per step, k = Mλ/ε², whose magnitude stays at most 1 while
+# hkΛ(3φ² + 1 - ε²Λ) ≤ 2. The left side is largest at Λ = (3φ² + 1)/(2ε²), so h ≤ 8ε²/(k(3φ² + 1)²),
+# ε⁴/(2Mλ) at |φ| = 1. On a drop oscillating with ε = 0.02 on 64² cells the limit is 1.0 to 1.33
+# times that for Euler, 0.61 to 0.74 for RK3 and 0.32 to 0.40 for AB2, and the steps below keep a
+# margin of at least 1.5. RK3CN takes the φ³ term in its predictor–corrector and needs no such limit.
+capillary_dt(ω, damping, ::Union{RK3, RK3CN}) = sqrt(3) / ω
+capillary_dt(ω, damping, ::Euler) = 2damping / (damping^2 + ω^2)
+capillary_dt(ω, damping, ::AB2) = damping / (damping^2 + ω^2)
+
+cahn_hilliard_dt(ε, Mλ, ::RK3CN) = Inf
+cahn_hilliard_dt(ε, Mλ, ::Euler; safety = 0.5) = safety * ε^4 / (2Mλ)
+cahn_hilliard_dt(ε, Mλ, ::RK3; safety = 0.4) = safety * ε^4 / (2Mλ)
+cahn_hilliard_dt(ε, Mλ, ::AB2; safety = 0.2) = safety * ε^4 / (2Mλ)
+
+phase_convection_dt(g, U, κ, κn, ts::Union{RK3, RK3CN}, cs) = scalar_stable_dt(g, Params(U / κ, U, κ), ts, cs)
+phase_convection_dt(g, U, κ, κn, ts::Euler, ::Limiter) = limiter_dt(g, Params(U / κ, U, κ), ts)
+phase_convection_dt(g, U, κ, κn, ts::AB2, ::Limiter) = limiter_dt(g, Params(U / κ, U, κ), ts)
+phase_convection_dt(g, U, κ, κn, ts::Euler, ::ConvectionScheme; safety = 0.5) =
+    min(limiter_dt(g, Params(U / κ, U, κ), ts), safety * 2κn / U^2)
+phase_convection_dt(g, U, κ, κn, ts::AB2, ::ConvectionScheme; safety = 0.5) =
+    min(limiter_dt(g, Params(U / κ, U, κ), ts), safety * κn / U^2)
+
+function phase_field_stable_dt(g::Grid, s, U, ν, ts::TimeScheme, cs::ConvectionScheme)
+    ch, κ = s.cahn_hilliard, s.diffusivity
+    Mλ, ε = ch.mobility * mixing_energy(ch), ch.width
+    k = π / min(min_width(g.xaxis), min_width(g.yaxis))
+    return min(phase_convection_dt(g, U, κ, κ + 2Mλ / ε^2, ts, cs), capillary_dt(sqrt(ch.tension * k^3 / 2), ν * k^2, ts),
+               cahn_hilliard_dt(ε, Mλ, ts))
+end

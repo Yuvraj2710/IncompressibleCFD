@@ -44,18 +44,19 @@ supports_variable_viscosity(::MAC2, pb) = true
 supports_variable_density(::MAC2, pb) = true
 supports_solids(::MAC2, pb) = true
 
-struct MACWorkspace{G, S, H, BC, SC, SH, VF, DF, TF}
+struct MACWorkspace{G, S, H, BC, SC, SH, VF, DF, TF, PF}
     grid::G                     # the run's grid, for the methods that take no state
     solver::S                   # FFTSolver or PressureWS; project! leaves div(u*) in solver.D
     hz::H                       # Helmholtz for implicit viscosity, otherwise nothing
     Φ::Matrix{Float64}          # pressure increment, kept between steps (CG warm-starts from it)
     bcs::BC                     # boundary conditions from the problem
     scalars::SC                 # the problem's scalars
-    shz::SH                     # each scalar's FastDiag for implicit diffusion, otherwise nothing
-    sr::Matrix{Float64}         # right-hand side and solution of a scalar's implicit diffusion
+    shz::SH                     # each scalar's FastDiag for its implicit terms, otherwise nothing
+    sr::Matrix{Float64}         # right-hand side and solution of a scalar's implicit solve
     visc::VF                    # ViscosityFields for a variable viscosity, otherwise nothing
     dens::DF                    # DensityFields for a variable density, otherwise nothing
     turb::TF                    # TurbulenceFields for a turbulence model, otherwise nothing
+    phase::PF                   # the phase fields' work arrays (phase_field_arrays), otherwise nothing
 end
 
 function workspace(d::MAC2, pb::Problem, ts::TimeScheme)
@@ -71,13 +72,13 @@ function workspace(d::MAC2, pb::Problem, ts::TimeScheme)
     solver = d.psolver === :fft ? FFTSolver(g) : PressureWS(g)
     hz = uses_implicit_viscous(ts) ? Helmholtz(g, bcs) : nothing
     sc = scalars(pb)
-    implicit = uses_implicit_viscous(ts) && !isempty(sc)
+    implicit = (uses_implicit_viscous(ts) || has_phase_field(pb)) && !isempty(sc)   # a phase field is, whatever ts
     shz = implicit ? map(s -> scalar_fastdiag(g, s.bcs), sc) : nothing
     visc = has_variable_viscosity(pb) ? ViscosityFields(g) : nothing
     dens = has_variable_density(pb) ? DensityFields(g) : nothing
     turb = has_turbulence(pb) ? turbulence_fields(g, viscosity_model(pb), pb) : nothing
     return MACWorkspace(g, solver, hz, zeros(g.Nx, g.Ny), bcs, sc, shz, implicit ? zeros(g.Nx, g.Ny) : zeros(0, 0), visc,
-                        dens, turb)
+                        dens, turb, has_phase_field(pb) ? phase_field_arrays(g) : nothing)
 end
 
 velocity(f::Fields) = (f.U, f.V)
@@ -213,7 +214,7 @@ implicit_viscous!(d::MAC2, ws::MACWorkspace, st::Fields, c, pb::Problem, t) =
 # convection need diffusion to be stable, dt <= 2κ/U² and κ/U² (a scalar convected by a TVD
 # limiter does not, scalar_stable_dt). So the velocity's step with a variable viscosity is the
 # smaller of those for the bounds of its model, and with a variable density, whose viscous term
-# has the coefficient ν/ρ, for the bounds of ν/ρ.
+# has the coefficient ν/ρ, for the bounds of ν/ρ. A phase field's step is phase_field_stable_dt's.
 function stable_dt(d::MAC2, pb::Problem, ts::TimeScheme)
     U, (νlo, νhi) = velocity_scale(pb), viscosity_bounds(pb)
     if has_variable_density(pb)
@@ -223,8 +224,10 @@ function stable_dt(d::MAC2, pb::Problem, ts::TimeScheme)
     g = grid(d, pb)
     dt = stable_dt(g, Params(U / νhi, U, νhi), ts, d.scheme)
     νlo == νhi || (dt = min(dt, stable_dt(g, Params(U / νlo, U, νlo), ts, d.scheme)))
-    for κ in diffusivities(pb)
-        dt = min(dt, scalar_stable_dt(g, Params(U / κ, U, κ), ts, d.scalar_scheme))
+    for s in scalars(pb)
+        κ = s.diffusivity
+        dt = min(dt, s.cahn_hilliard === nothing ? scalar_stable_dt(g, Params(U / κ, U, κ), ts, d.scalar_scheme) :
+                                                   phase_field_stable_dt(g, s, U, νlo, ts, d.scalar_scheme))
     end
     return dt
 end
