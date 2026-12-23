@@ -98,6 +98,13 @@ implicit_phase_field!(d::Discretization, ws, st, h, a, pb, t) = missing_method(:
 # F (like the velocity) .+= the capillary force μ∇φ of every phase field, μ = (λ/ε²)(φ³ - φ) - λ∇²φ
 # its chemical potential from the state's φ; the time schemes call it with add_buoyancy!.
 add_capillary_force!(F, d::Discretization, ws, st, pb, t) = missing_method(:add_capillary_force!, d)
+# Optional: a volume fraction (volume_of_fluid.jl), called only for a problem with a scalar that is
+# one. Advect it over half the step dt with the state's velocity: at the step's start (half = 1),
+# before the flow's terms, which then take the fluids' density, viscosity and surface tension
+# halfway through the step, and at its end (half = 2), with the new velocity. The time schemes'
+# other scalar terms leave it alone, and add_capillary_force! adds its surface tension σκ∇c.
+supports_volume_of_fluid(d::Discretization, pb) = !has_volume_of_fluid(pb)
+advect_interface!(d::Discretization, ws, st, pb, dt, half) = missing_method(:advect_interface!, d)
 # Optional: a variable viscosity (viscosity.jl), called only for a problem with a viscosity model,
 # in place of laplacian! in the explicit terms. S (like the velocity) = discrete ∇·[2ν S(u)], ν being
 # the model's at time t along the state's velocity; returns the largest ν it took, of which RK3CN
@@ -141,9 +148,10 @@ divide_by_density!(F, d::Discretization, ws, st) = missing_method(:divide_by_den
 add_pressure_acceleration!(d::Discretization, ws, st, c) = missing_method(:add_pressure_acceleration!, d)
 # After the first projection and update_pressure! of a run, which has no earlier increment to
 # extrapolate the pressure by (its pressure starts from zero, or with RK3CN from the initial
-# state's): repeat the projection until the velocity and pressure are those of the projection with
-# the variable coefficient (dt the projection's step); returns the number of repetitions.
-settle_pressure!(d::Discretization, ws, st, dt, pb, t) = missing_method(:settle_pressure!, d)
+# state's), and with a volume fraction after every one: repeat the projection until the velocity
+# and pressure are those of the projection with the variable coefficient (dt the projection's
+# step), to the relative tolerance rtol; returns the number of repetitions.
+settle_pressure!(d::Discretization, ws, st, dt, pb, t; rtol = 1e-11) = missing_method(:settle_pressure!, d)
 
 # simulate's checks, which a discretization may also call in its own methods.
 function check_domain(d::Discretization, pb)
@@ -175,6 +183,9 @@ function check_scalars(d::Discretization, pb)
     supports_phase_field(d, pb) ||
         error("$(nameof(typeof(d))) does not carry phase fields, but a scalar of $(nameof(typeof(pb))) is one: a ",
               "discretization carries them only if it extends IncompressibleCFD.supports_phase_field (MAC2 does)")
+    supports_volume_of_fluid(d, pb) ||
+        error("$(nameof(typeof(d))) does not track volumes of fluid, but a scalar of $(nameof(typeof(pb))) is a volume ",
+              "fraction: a discretization tracks them only if it extends IncompressibleCFD.supports_volume_of_fluid (MAC2 does)")
     return nothing
 end
 

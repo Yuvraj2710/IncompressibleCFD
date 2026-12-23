@@ -1,24 +1,28 @@
 # Two fluids (two_fluids.jl) on the MAC2 grid. The viscosity μ(φ) is the stress's (mac/stress.jl):
 # at the cell centres from φ there, its ghosts repeating the cells next to them as viscosity!'s do,
 # and at the nodes from the mean of φ over the four cells around them, φ's ghosts mirroring it
-# beyond a wall. Returns the largest.
-function phase_viscosity!(vf::ViscosityFields, U, V, C, g::Grid, m::PhaseViscosity)
+# beyond a wall. Returns the largest. A volume fraction's μ(c) likewise, from c itself rather than
+# the smoothed c of the density: harmonic in c, μ(c) at a node is the harmonic mean of the four
+# cells' μ.
+fluid_viscosity(m::PhaseViscosity, φ) = phase_mix(m.viscosities, φ)
+fluid_viscosity(m::FractionViscosity, c) = fraction_viscosity(m, c)
+function phase_viscosity!(vf::ViscosityFields, U, V, C, g::Grid, m::Union{PhaseViscosity, FractionViscosity})
     Nx, Ny, ax, ay = g.Nx, g.Ny, g.xaxis, g.yaxis
     (; νc, νn, s) = vf
     @inbounds for j in 1:Ny+1, i in 1:Nx+1
         s[i, j] = (U[i, j+1] - U[i, j]) / gap(ay, j) + (V[i+1, j] - V[i, j]) / gap(ax, i)
     end
     @inbounds for j in 2:Ny+1, i in 2:Nx+1
-        νc[i, j] = phase_mix(m.viscosities, C[i, j])
+        νc[i, j] = fluid_viscosity(m, C[i, j])
     end
     repeat_ghosts!(νc, g)
     @inbounds for j in 1:Ny+1, i in 1:Nx+1
-        νn[i, j] = phase_mix(m.viscosities, (C[i, j] + C[i+1, j] + C[i, j+1] + C[i+1, j+1]) / 4)
+        νn[i, j] = fluid_viscosity(m, (C[i, j] + C[i+1, j] + C[i, j+1] + C[i+1, j+1]) / 4)
     end
     return max(maximum(νc), maximum(νn))
 end
 
-model_viscosity!(ws::MACWorkspace, st::Fields, pb, m::PhaseViscosity{N}, t) where {N} =
+model_viscosity!(ws::MACWorkspace, st::Fields, pb, m::Union{PhaseViscosity{N}, FractionViscosity{N}}, t) where {N} =
     phase_viscosity!(ws.visc, st.U, st.V, st.C[N], st.grid, m)
 
 # The largest kinematic viscosity μ/ρ of the stress: at the unknown faces, the largest μ of the two

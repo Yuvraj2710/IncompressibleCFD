@@ -26,42 +26,76 @@ struct PhaseViscosity{N} <: ViscosityModel
 end
 viscosity_bounds(m::PhaseViscosity) = extrema(m.viscosities)
 
-# The density and viscosity models of the scalars sc: those of their phase field with TwoFluids, or
-# nothing without one. Which scalar it is follows from sc's type, so these fold to constants.
+# ρ(c) and μ(c) of the volume fraction named N (volume_of_fluid.jl): ρ₁ and μ₁ where c = 1, ρ₂ and
+# μ₂ where c = 0; ρ linear in between, phase_mix's at φ = 2c - 1, and μ harmonic,
+# 1/μ = c/μ₁ + (1 - c)/μ₂. MAC2 gives the density the smoothed c, unless the volume fraction's
+# smoothing is off, and takes μ as for a phase field (mac/two_fluids.jl).
+struct FractionDensity{N} <: DensityModel
+    densities::NTuple{2, Float64}
+end
+(m::FractionDensity{N})(x, y, t, c) where {N} = phase_mix(m.densities, 2c[N] - 1)
+density_bounds(m::FractionDensity) = extrema(m.densities)
+struct FractionViscosity{N} <: ViscosityModel
+    viscosities::NTuple{2, Float64}
+end
+viscosity_bounds(m::FractionViscosity) = extrema(m.viscosities)
+function fraction_viscosity(m::FractionViscosity, c)
+    μ1, μ2 = m.viscosities
+    c = clamp(c, 0.0, 1.0)
+    return μ1 * μ2 / (c * μ2 + (1 - c) * μ1)
+end
+
+# The density and viscosity models of the scalars sc: those of their phase field or volume fraction
+# with TwoFluids, or nothing without one. Which scalar it is follows from sc's type, so these fold
+# to constants.
 @generated function phase_density(sc::NamedTuple{names, T}) where {names, T}
     for (n, S) in zip(names, T.parameters)
-        S <: Scalar && fieldtype(S, :cahn_hilliard) <: CahnHilliard{TwoFluids} &&
+        S <: Scalar || continue
+        fieldtype(S, :cahn_hilliard) <: CahnHilliard{TwoFluids} &&
             return :(PhaseDensity{$(QuoteNode(n))}(sc.$n.cahn_hilliard.fluids.densities))
+        fieldtype(S, :volume_tracking) <: VolumeTracking{TwoFluids} &&
+            return :(FractionDensity{$(QuoteNode(n))}(sc.$n.volume_tracking.fluids.densities))
     end
     return :nothing
 end
 @generated function phase_viscosity(sc::NamedTuple{names, T}) where {names, T}
     for (n, S) in zip(names, T.parameters)
-        S <: Scalar && fieldtype(S, :cahn_hilliard) <: CahnHilliard{TwoFluids} &&
+        S <: Scalar || continue
+        fieldtype(S, :cahn_hilliard) <: CahnHilliard{TwoFluids} &&
             return :(PhaseViscosity{$(QuoteNode(n))}(sc.$n.cahn_hilliard.fluids.viscosities))
+        fieldtype(S, :volume_tracking) <: VolumeTracking{TwoFluids} &&
+            return :(FractionViscosity{$(QuoteNode(n))}(sc.$n.volume_tracking.fluids.viscosities))
     end
     return :nothing
 end
 
 # A capillary wave of wavenumber k on the interface oscillates at ω = √(σk³/(ρ₁ + ρ₂)) and is damped
 # at a rate of order νk², for which the default step (mac/stepsize.jl) takes the lesser fluid's
-# kinematic viscosity μ/ρ, the weaker damping; with the problem's density 1, ρ₁ + ρ₂ = 2 and ν.
-capillary_density(ch::CahnHilliard{Nothing}) = 2.0
-capillary_density(ch::CahnHilliard{TwoFluids}) = sum(ch.fluids.densities)
-capillary_viscosity(ch::CahnHilliard{Nothing}, ν) = ν
-capillary_viscosity(ch::CahnHilliard{TwoFluids}, ν) = minimum(ch.fluids.viscosities ./ ch.fluids.densities)
+# kinematic viscosity μ/ρ, the weaker damping; with the problem's density 1, ρ₁ + ρ₂ = 2 and ν. A
+# phase field's CahnHilliard and a volume fraction's VolumeTracking alike.
+const Interface{F} = Union{CahnHilliard{F}, VolumeTracking{F}}
+capillary_density(::Interface{Nothing}) = 2.0
+capillary_density(i::Interface{TwoFluids}) = sum(i.fluids.densities)
+capillary_viscosity(::Interface{Nothing}, ν) = ν
+capillary_viscosity(i::Interface{TwoFluids}, ν) = minimum(i.fluids.viscosities ./ i.fluids.densities)
 
-# Whether pb's fluids are a phase field's TwoFluids, and the bounds of their kinematic viscosity
-# μ/ρ: a ratio of two functions linear in φ, monotone in it, so the fluids' own are its extremes.
-two_fluids(pb) = density_model(pb) isa PhaseDensity
+# Whether pb's fluids are a phase field's or a volume fraction's TwoFluids, and the bounds of their
+# kinematic viscosity μ/ρ: a ratio of two functions linear in φ, monotone in it, so the fluids' own
+# are its extremes. A volume fraction's cells that the interface crosses can lie beyond them (μ
+# harmonic in c, ρ linear in the smoothed c), but the default step takes the fluids' own, and
+# RK3CN's implicit part the largest at the faces (largest_kinematic_viscosity, mac/two_fluids.jl).
+two_fluids(pb) = density_model(pb) isa Union{PhaseDensity, FractionDensity}
 kinematic_bounds(ρ::PhaseDensity, μ::PhaseViscosity) = extrema(μ.viscosities ./ ρ.densities)
+kinematic_bounds(ρ::FractionDensity, μ::FractionViscosity) = extrema(μ.viscosities ./ ρ.densities)
 
 # The rising bubble of Hysing et al. (2009), as the FEATFLOW benchmark sets it: in the box
 # [0, 1] × [0, 2], no-slip at the bottom and the top and free-slip at the sides, a circular bubble of
 # radius 0.25 centred at (0.5, 0.5) rises under the gravity g = 0.98 through a heavier fluid, both at
 # rest at first. Case 1: densities 1000 and 100, viscosities 10 and 1, surface tension 24.5; case 2:
 # 1000 and 1, 10 and 0.1, 1.96. The fluid around is φ = 1, the bubble φ = -1, the profile across
-# the interface a flat one's, ε wide; the problem's viscosity is the outer fluid's μ/ρ.
+# the interface a flat one's, ε wide; the problem's viscosity is the outer fluid's μ/ρ. With
+# vof = true the fluids are told apart by the volume fraction c of the fluid around instead
+# (volume_of_fluid.jl), and width and mobility play no part.
 struct RisingBubble{S<:NamedTuple} <: Problem
     g::Float64
     ν::Float64
@@ -69,13 +103,17 @@ struct RisingBubble{S<:NamedTuple} <: Problem
 end
 const BUBBLE_CASES = (; case1 = (densities = (1000.0, 100.0), viscosities = (10.0, 1.0), tension = 24.5),
                         case2 = (densities = (1000.0, 1.0), viscosities = (10.0, 0.1), tension = 1.96))
-function RisingBubble(; case::Integer = 1, width::Real = 0.01, mobility::Real = 1e-6, gravity::Real = 0.98)
+function RisingBubble(; case::Integer = 1, width::Real = 0.01, mobility::Real = 1e-6, gravity::Real = 0.98,
+                      vof::Bool = false)
     case in (1, 2) || throw(ArgumentError("the rising bubble's cases are 1 and 2; got $case"))
     c = BUBBLE_CASES[case]
-    shape = DropShape(0.5, 0.5, 0.25, width)
-    φ = PhaseField(; mobility, width, tension = c.tension, initial = (x, y) -> -shape(x, y),
-                   fluids = TwoFluids(; c.densities, c.viscosities))
-    sc = (; φ)
+    fluids = TwoFluids(; c.densities, c.viscosities)
+    if vof
+        sc = (; c = VolumeOfFluid(; shape = Disk(0.5, 0.5, 0.25, false), tension = c.tension, fluids))
+    else
+        shape = DropShape(0.5, 0.5, 0.25, width)
+        sc = (; φ = PhaseField(; mobility, width, tension = c.tension, initial = (x, y) -> -shape(x, y), fluids))
+    end
     return RisingBubble(Float64(gravity), c.viscosities[1] / c.densities[1], sc)
 end
 domain(::RisingBubble) = (1.0, 2.0)
