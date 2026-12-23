@@ -598,6 +598,50 @@ merge, and each phase is released as a new minor version once all its steps have
     must not fall with ε²: with M ∝ ε² the error on 256 cells is 0.121, against 0.0072 with M fixed.
   - **Other discretizations.** MAC4 and the DGSEM refuse phase fields (`supports_phase_field`).
 
+- Step 17, density and viscosity contrast: a phase field's `TwoFluids` gives the fluids densities
+  and viscosities of their own, linear in φ, and the momentum Dong & Shen's (2012) mass flux;
+  `RisingBubble`, `RayleighTaylor` and `manufactured_phase_field(pb; fluids)`.
+  - **How MAC2 applies them.** [src/two_fluids.jl](src/two_fluids.jl),
+    [src/mac/two_fluids.jl](src/mac/two_fluids.jl), [src/mac/density.jl](src/mac/density.jl). The
+    density and viscosity are models of φ (`PhaseDensity`, `PhaseViscosity`), so step 9's variable
+    density, its constant-coefficient pressure equation and Dodd & Ferrante's split, and step 8's
+    stress carry them; the viscosity at a node is the mean of its four cells'. The mass flux
+    J = −((ρ₁ − ρ₂)/2)M∇μ_c, which the Cahn–Hilliard diffusion carries, enters as −(J·∇u)/ρ by
+    central differences, so that the momentum is consistent with the mass. The run's first
+    projection settles by conjugate gradients on −∇·(β∇·), preconditioned by −ρ0 times the fast
+    solve, in about 35 iterations at 10:1 and 350 at 1000:1 on every grid (step 9's repetitions
+    would take some 25 000 at 1000:1), and a repetition of the projection then checks it; with the
+    conjugate-gradient pressure solver it is repeated as before. RK3-CN takes 1.2 times the
+    largest μ/ρ of the faces implicitly, and the capillary limit of the default step takes
+    ω = √(σk³/(ρ₁ + ρ₂)). A phase field with `TwoFluids` is the problem's only density and
+    viscosity model.
+  - **Verification.** [test/test_two_fluids.jl](test/test_two_fluids.jl). Against the
+    manufactured phase field with densities 10 and 1 and viscosities 0.05 and 0.005, MAC2 converges
+    at second order: from N = 64 to 128 at 2.00 and 1.99 in velocity, 2.01 in pressure and 2.03 and
+    2.00 in φ, between walls and across periodic sides. The settled first projection agrees with the
+    repeated one within 1e-9, a drop at rest in a fluid ten times lighter stays at rest to
+    rounding, and a step allocates nothing. Variable-density runs agree with step 16's to rounding,
+    their first projection settled by the conjugate gradients; the others repeat it bit for bit.
+  - **Validation.** [examples/rising_bubble/](examples/rising_bubble/): both bubbles of Hysing et
+    al. (2009), ε = 2h and M = 1e-5, against the FEATFLOW groups' time series and Aland & Voigt's
+    (2012) Model 3 (Abels, Garcke & Grün's, with the same mass flux). Case 1 on 256 × 512 cells is
+    within 0.6%, 1.5% and 0.8% of TP2D's least circularity, peak rise velocity and centre of mass
+    at t = 3, converging toward them, with Aland & Voigt's (ε = 0.005) between. Case 2, density
+    ratio 1000, agrees up to t = 2, where Aland & Voigt compare: the first peak 1.2% below TP2D's,
+    the circularity and centre of mass at t = 2 within 0.008 of Aland & Voigt's. After that the
+    groups part, and the second peak of the rise velocity appears only on 512 × 1024 cells.
+    [examples/rayleigh_taylor/](examples/rayleigh_taylor/): at Atwood number 0.5, a small wave's
+    growth rate against the linear theory, Rayleigh's equation solved for the diffuse profile and
+    for a sharp interface: with the width fixed within 0.7% of the profile's theory on every grid,
+    and with ε = 2h nearing the sharp interface's (3.2% below on 256 cells, the profile's own 2.8%).
+    At Re = 3000 the bubble's front changes by at most 0.005 between 64, 128 and 256 cells to
+    t√(Ag) = 3, the spike's tip by 0.037 and 0.017.
+  - **Limits.** J/ρ is a velocity the default step does not see: in the 1000:1 bubble on 256 × 512
+    cells a mobility of 1e-4 blows up near t = 1.6 (1.9 with the step halved), and runs without J.
+    Case 2 needs at least 64 × 128 cells at the default step. Central convection of φ overshoots in
+    the Rayleigh–Taylor roll-up, which the van Leer limiter prevents.
+  - **Other discretizations.** MAC4 and the DGSEM refuse phase fields, and so two fluids.
+
 ## DGSEM phase (before Phase 4)
 
 In this phase the DGSEM caught up with MAC2 one step at a time, each step verified and validated
@@ -616,12 +660,9 @@ convection in a tall cavity, are [done](#done). The phase is released as v0.7.0.
 
 ## Phase 5: multiphase
 
-Step 16, the phase field with equal densities, is [done](#done).
+Steps 16 and 17, the phase field with equal densities and with a density and viscosity contrast,
+are [done](#done).
 
-17. **Density and viscosity contrast** with the constant-coefficient scheme of Dong & Shen
-    (2012). *Validate:* the rising bubble of Hysing et al. (2009), both cases (density ratios 10
-    and 1000; reference data from FEATFLOW), alongside the diffuse-interface results of Aland &
-    Voigt (2012); Rayleigh–Taylor instability.
 18. **Volume of fluid:** geometric PLIC with the mass-conserving advection of Weymouth & Yue
     (2010), balanced-force surface tension (Francois et al. 2006), curvature from height
     functions (Popinet 2009). *Validate:* Zalesak's disk and the single vortex (Rider & Kothe

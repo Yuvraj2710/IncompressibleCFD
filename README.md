@@ -47,15 +47,17 @@ channels without them and validated on the laminar step with Erturk's (2008) inl
 In a turbulent flow the scalars diffuse with the eddy viscosity, and a buoyant one feeds the k-ε
 and k-ω models or damps them, verified against manufactured solutions with every model and
 validated on **turbulent natural convection** in Betts & Bokhari's (2000) tall cavity.
-Two immiscible fluids of the same density, told apart by a **phase field** that obeys the
-Cahn–Hilliard equation, are verified against manufactured solutions and validated on a **static
-drop**, at rest to rounding with Laplace's pressure jump, and a **capillary wave** against
-Prosperetti's (1981) solution.
+Two immiscible fluids, told apart by a **phase field** that obeys the Cahn–Hilliard equation, are
+verified against manufactured solutions and validated on a **static drop**, at rest to rounding
+with Laplace's pressure jump, and a **capillary wave** against Prosperetti's (1981) solution. The
+fluids can have **densities and viscosities of their own**, up to 1000:1, with Dong & Shen's (2012)
+mass flux; they are validated on both **rising bubbles** of Hysing et al. (2009) against the
+FEATFLOW groups' data and on the **Rayleigh–Taylor instability** against linear theory.
 Problems, spatial discretizations and time schemes are separate modules behind a small interface,
 so a new discretization plugs into the existing time schemes and verification, as the DGSEM did
 ([Architecture](#architecture)). [ROADMAP.md](ROADMAP.md) sets out what comes next, step by step:
-fluids of different densities and the volume of fluid, then immersed boundaries, higher Reynolds
-numbers and 3D, each with its validation cases.
+the volume of fluid, then immersed boundaries, higher Reynolds numbers and 3D, each with its
+validation cases.
 
 The scheme is a **projection (fractional-step) method** on a **staggered MAC grid**:
 
@@ -70,6 +72,7 @@ The scheme is a **projection (fractional-step) method** on a **staggered MAC gri
 - **variable density** (MAC2): ρ prescribed, or a function of the transported scalars so that the flow carries it; the pressure equation keeps its constant coefficient and its fast solves, the pressure term split as Dodd & Ferrante (2014) split it, and AB2, RK3 and RK3-CN are second order in time
 - **RANS turbulence** (MAC2): the standard k-ε model, its eddy viscosity ν_t = Cμk²/ε entering the momentum through the variable viscosity's stress; k and ε at the cell centres, convected by a TVD limiter (van Leer's by default), diffused and produced explicitly in substeps and destroyed point-implicitly; wall functions put the cells next to a no-slip wall in the log layer, with the log law's shear stress, production and dissipation; or the low-Reynolds-number models of Launder & Sharma and Chien resolve the viscous sublayer, k and ε̃ vanishing on the walls, with ghosts exact for the y² of k there and their diffusion across y implicit; so do Wilcox's k-ω, Menter's SST and Spalart–Allmaras, the k-ω models holding ω at its sublayer value in the cells next to the walls, SST and Spalart–Allmaras reading the distance to the nearest wall; `TurbulentChannel` sets up fully developed channel flow in wall units, and `TurbulentBackwardStep` Driver & Seegmiller's backward-facing step; the scalars diffuse with κ + ν_t/σ_t, and a buoyant one produces or destroys turbulence in the k-ε and k-ω models, as in Betts & Bokhari's tall cavity heated from the side
 - **phase fields** (MAC2): two immiscible fluids of the same density and viscosity told apart by a scalar φ that obeys the Cahn–Hilliard equation (`PhaseField`, a `Scalar` with a `CahnHilliard`), the surface tension pushing the flow through the capillary force μ∇φ; ∇⁴φ is the five-point Laplacian twice, and RK3-CN takes the φ³ term in a predictor–corrector and the rest by Crank–Nicolson, one fast biharmonic solve a substep; at rest the force is a discrete gradient, which the pressure balances exactly; `StaticDrop` and `CapillaryWave` set up a drop at rest and a small wave between two layers
+- **two fluids** (MAC2): a phase field's `TwoFluids` gives the fluids densities and viscosities of their own, linear in φ, with Dong & Shen's (2012) mass flux J·∇u in the momentum; the pressure keeps its constant coefficient and fast solves, and the run's first projection settles by conjugate gradients preconditioned by the fast solve, in about 35 iterations at 10:1 and 350 at 1000:1; `RisingBubble` sets up both cases of Hysing et al.'s (2009) benchmark and `RayleighTaylor` a single-mode Rayleigh–Taylor instability
 - **solid blocks** (MAC2): rectangles of no-slip wall inside the domain or against its sides, between grid lines; the faces of their cells carry no velocity but for ghosts that make their sides walls, and the pressure keeps the rectangle's fast transforms, corrected by the capacitance-matrix method
 - a **fourth-order** discretization of the same grid (`MAC4`): fourth-order differences and interpolations inside, one-sided closures at the walls that need no pressure boundary condition, and the resulting non-symmetric pressure and viscous systems inverted exactly by **fast diagonalization** (both are separable, with nearly normal 1D factors)
 - **discontinuous Galerkin spectral elements** (`DGSEM(Kx, Ky, p)`) of any degree p on Kx × Ky rectangular elements, the velocity at Legendre–Gauss–Lobatto nodes and the pressure one degree lower at Gauss nodes: skew-symmetric convection with a local Lax–Friedrichs flux, an interior-penalty viscous term, every boundary condition imposed weakly, and an exact projection that leaves the velocity divergence-free to rounding; the pressure and viscous systems are sums of 1D operators, inverted directly by fast diagonalization (any rectangle, every boundary condition)
@@ -470,6 +473,33 @@ s = simulate(pb, MAC2(64), RK3CN(); tol = 1e-10)
 μ = chemical_potential(s.state, pb, :φ)              # uniform at rest: the pressure jump is μ₀(φ_in − φ_out) ≈ σ/R
 ```
 
+**Two fluids.** `TwoFluids(; densities, viscosities)`, a phase field's `fluids` (`PhaseField(;
+mobility, width, tension, fluids)`), gives the fluids densities (ρ₁, ρ₂) and viscosities (μ₁, μ₂) of
+their own, the first those of φ = 1. Both are linear in φ, clamped to [−1, 1], and the momentum
+equation is that of Dong & Shen (2012),
+∂u/∂t + u·∇u = (1/ρ)(−∇p + ∇·[2μ S(u)] + μ_c∇φ − J·∇u) + f, J = −((ρ₁ − ρ₂)/2) M∇μ_c,
+μ_c the chemical potential and f an acceleration such as gravity; J is the mass flux that the
+Cahn–Hilliard diffusion carries, and with it the momentum is consistent with the mass. The problem's
+`viscosity(pb)` sets only its Reynolds number's scale: the fluids' own μ/ρ are those of the flow.
+MAC2 keeps the variable density's constant-coefficient pressure equation (Dodd & Ferrante's split)
+and takes J·∇u by central differences. The run's first projection, which has no earlier pressure to
+extrapolate, settles by conjugate gradients preconditioned by the fast solve, in about 35 iterations
+at 10:1 and 350 at 1000:1 on every grid, and a repetition of the projection then finds nothing left
+to settle. RK3-CN takes 1.2 times the largest μ/ρ of the faces implicitly, and the default step
+keeps within the capillary waves' limit with ω = √(σk³/(ρ₁ + ρ₂)). A phase field with `TwoFluids` is
+the problem's only density and viscosity model, so `WithDensity` and `WithViscosity` refuse it, and
+only one phase field may have it. J/ρ is a velocity that the step does not see: in the bubble of
+density ratio 1000 a mobility of 1e-4 blows up on 256 × 512 cells, with the step halved too, where
+1e-5 runs. `RisingBubble(; case, width, mobility)` sets up the two cases of Hysing et al.'s (2009)
+benchmark and `RayleighTaylor(; atwood, reynolds, amplitude, tension, width, mobility)` a
+single-mode Rayleigh–Taylor instability
+([examples/rising_bubble/](examples/rising_bubble/), [examples/rayleigh_taylor/](examples/rayleigh_taylor/)):
+
+```julia
+pb = RisingBubble(case = 2, width = 2 / 128, mobility = 1e-5)   # densities 1000 and 1, viscosities 10 and 0.1
+s = simulate(pb, MAC2(128, 256), RK3CN(); tend = 3.0)           # 7 s
+```
+
 ## Examples
 
 Each example is a flow with reference data (an exact solution or a published benchmark) in a folder
@@ -496,6 +526,8 @@ of its own under [examples/](examples/):
 | [Turbulent tall cavity](examples/turbulent_tall_cavity/) | Betts & Bokhari's (2000) cavity, 28.6 times as tall as it is wide, heated from the side at Ra = 0.86 × 10⁶ and 1.43 × 10⁶, with the low-Reynolds-number models of Launder & Sharma and Chien, Wilcox's k-ω, Menter's SST and Spalart–Allmaras, the floor and the ceiling conducting: the profiles of v and θ at nine heights and the hot plate's Nusselt number, MAC2 | Betts & Bokhari (2000), as the ERCOFTAC database (case 79) gives them | on 32 × 256 cells every model settles, each erring alike at both Rayleigh numbers: the peaks of v at mid-height a third below the measured with Launder & Sharma's model, 16% and 22% below with Chien's, 12% above with k-ω, 22% and 20% with SST and 47% and 42% with Spalart–Allmaras, and near the ends within 10.4% of the measured but for Chien's (25% to 32% low); θ at mid-width within 0.023 of the measured near the ends with SST and Spalart–Allmaras, which stratify the isothermal core (±0.053 to ±0.069 at y/H = 0.3 and 0.7), the core within 0.006 of θ = 0 with Launder & Sharma's and Chien's models, which fall short near the ends by up to 0.052 and 0.116; the hot plate's mean Nusselt number from 4.22 to 6.61 and 4.91 to 7.87 across the models |
 | [Static drop](examples/static_drop/) | a circular drop at rest in a box with no-slip walls, its interface a phase field 2ε wide for ε = 2h: the pressure jump and the spurious currents, MAC2 | Laplace's law | the pressure jump within 2.71%, 0.571% and 0.107% of σ/R on 32, 64 and 128 cells, converging at second order; at rest the velocity is rounding, and while the profile settles the flow stirs at up to 3.4e-3 |
 | [Capillary wave](examples/capillary_wave/) | a small wave on the interface between two fluids of the same density and viscosity (Laplace number 3000), from rest to τ = ω₀t = 25: its amplitude, MAC2 | Prosperetti (1981), as Denner (2016) gives it | with ε = 2h the amplitude within 0.32, 0.17, 0.053 and 0.0072 a₀ of Prosperetti's on 32, 64, 128 and 256 cells, its half-period 9.9%, 4.8% and 1.3% longer than Prosperetti's on 32, 64 and 128 cells; the error is mostly the interface's width, which must be at least two cells, and the mobility must not fall with it as ε² |
+| [Rising bubble](examples/rising_bubble/) | Hysing et al.'s (2009) two rising bubbles, density ratios 10 and 1000, from rest to t = 3: circularity, centre of mass and rise velocity, MAC2 | the FEATFLOW groups' time series (TP2D, FreeLIFE, MooNMD); Aland & Voigt (2012) | case 1 on 256 × 512 cells within 0.6%, 1.5% and 0.8% of TP2D's least circularity, peak rise velocity and final centre of mass, between them and the groups Aland & Voigt's diffuse interface; case 2, up to t = 2, its first peak 1.2% below TP2D's and its circularity and centre of mass within 0.008 of Aland & Voigt's; after that the groups part, and the second peak of the rise velocity appears only as the interface thins |
+| [Rayleigh–Taylor instability](examples/rayleigh_taylor/) | a heavier fluid over a lighter one, Atwood number 0.5: the growth rate of a small wave, and the bubble and spike at Re = 3000 to t√(Ag) = 3, MAC2 | the linear theory, Rayleigh's equation solved for the diffuse profile and for a sharp interface | with the interface's width fixed the growth rate within 0.7% of its profile's theory on 64 to 256 cells; with ε = 2h it nears the sharp interface's, 3.2% below it on 256 cells, the gap the diffuse profile's; the bubble's front changes by at most 0.005 between grids, the spike's tip by 0.037 and 0.017 |
 | [Non-Newtonian cavity](examples/non_newtonian_cavity/) | Bingham plastics in creeping flow (Bn = 2) and at Re = 1000 (Bn = 10): centreline profiles; power-law fluids at Re = 100 and 500 (n = 0.5 to 1.5): the primary vortex | Syrakos, Georgiou & Alexandrou (2013, 2014); Neofytou (2005); Li et al. (2014) | at Re = 1000 on 256², the centreline within 6.4e-4 of Syrakos et al.'s 2048² solution, closer than their own 512² one; in creeping flow within 9.7e-4 of theirs on 256²; the power-law vortex centres within 0.0065 of Neofytou's and 0.0039 of Li et al.'s, about as far as those two lie apart |
 
 The full studies run from the `examples` environment:
@@ -519,6 +551,8 @@ julia --project=examples examples/turbulent_backward_step/driver_seegmiller.jl  
 julia --project=examples examples/free_shear_flows/spreading.jl               # the mixing layer and the plane jet with four models (about 3 minutes)
 julia --project=examples examples/static_drop/static_drop.jl                 # Laplace's law on 32 to 128 cells (about a minute)
 julia --project=examples examples/capillary_wave/capillary_wave.jl           # the wave against Prosperetti's on 32 to 128 cells (about 2 minutes)
+julia --project=examples examples/rising_bubble/rising_bubble.jl             # both bubbles against the FEATFLOW groups' data on 64 to 256 cells (about 8 minutes; downloads the data)
+julia --project=examples examples/rayleigh_taylor/rayleigh_taylor.jl         # the growth rate against linear theory and the instability on 64 to 256 cells (about 10 minutes)
 julia --project=examples examples/turbulent_tall_cavity/betts_bokhari.jl     # five models at both Rayleigh numbers on 32 × 256 cells (about 70 minutes)
 ```
 
@@ -1005,6 +1039,28 @@ them, uniform, stretched and periodic, the order in time, that a drop at rest co
 rounding with the pressure μ₀φ + constant, the default step, and that a step with a phase field
 allocates nothing. Runs without a phase field repeat the earlier arithmetic bit for bit.
 
+**Two fluids (MAC2).** `manufactured_phase_field(pb; fluids)` gives the manufactured phase field
+two fluids of their own densities and viscosities, here 10 and 1 and 0.05 and 0.005, and keeps the
+velocity and pressure exact: its force balances the momentum equation's terms at the exact φ, the
+mass flux J·∇u and the viscous stress's 2S(u)·∇μ among them. The runs go from the exact state to
+t = 0.5 as above, and MAC2 converges at second order (errors at N = 128, orders from N = 64;
+[studies/two_fluids_mms.jl](studies/two_fluids_mms.jl)):
+
+| Flow | velocity | order | pressure | order | φ | order |
+|---|---|---|---|---|---|---|
+| between walls (the generic transient flow) | 2.132e-3 | 2.00 | 1.655e-1 | 2.01 | 1.204e-4 | 2.03 |
+| across periodic sides (the Taylor–Green vortex) | 1.233e-5 | 1.99 | 4.094e-3 | 2.01 | 1.790e-4 | 2.00 |
+
+The tests also check the fluids' density and viscosity against φ, the default step, that the first
+projection settled by conjugate gradients agrees with the one repeated until it settles (within
+1e-9 of the velocity and the pressure, at 10:1 and 1000:1), that a drop at rest in a fluid ten
+times lighter stays at rest to rounding with the pressure μ₀φ + constant, between walls and across
+periodic sides, and that a step allocates nothing. Runs without `TwoFluids` repeat the earlier
+arithmetic bit for bit, but for those of a variable density, whose first projection the conjugate
+gradients now settle: they agree with the repetitions' to rounding (the manufactured density's
+velocity after 50 steps on 16 × 16 cells within 3.8e-14 with RK3-CN and 5.7e-13 with AB2, of
+velocities up to 0.88 and 3.1).
+
 **Stretched grids (MAC2).** The exact and manufactured flows above run again on three kinds of
 stretched cells, and on uniform ones for comparison: clustered toward both ends of each direction
 (β = 1.5, from 0.31 to 1.66 times the uniform width on 64 cells), toward the west and the north
@@ -1089,6 +1145,7 @@ julia --project=studies studies/density_mms.jl        # variable density: orders
 julia --project=studies studies/kepsilon_mms.jl       # the k-ε models: orders in space (velocity, pressure, k and ε; the low-Reynolds-number models uniform and clustered) and in time
 julia --project=studies studies/komega_sa_mms.jl      # the k-ω models and Spalart–Allmaras: orders in space (velocity, pressure and the fields; about 5 minutes)
 julia --project=studies studies/phase_field_mms.jl           # phase fields: orders in space (velocity, pressure and φ, between walls and periodic; about a minute)
+julia --project=studies studies/two_fluids_mms.jl            # two fluids: orders in space (velocity, pressure and φ, densities 10:1, between walls and periodic; about a minute)
 julia --project=studies studies/buoyant_turbulence_mms.jl   # every turbulence model with a buoyant scalar: orders in space (velocity, pressure, the fields and the scalar; about 3 minutes)
 julia --project=studies studies/stretched_mms.jl      # stretched grids: orders in space through every kind of side (pressure, a scalar, TVD limiters, variable viscosity and density too) and in time, a thin layer, the cavity at Re = 1000
 ```
@@ -1140,11 +1197,11 @@ The code separates what is solved, how space is discretized, and how time advanc
 
 | Role | Abstract type | Available | Where |
 |---|---|---|---|
-| Problem | `Problem` | `LidDrivenCavity`, `BackwardFacingStep`, `ManufacturedSolution`, and with exact solutions `TaylorGreenVortex`, `CouetteFlow`, `PoiseuilleFlow`, `KovasznayFlow`, `StokesSecondProblem`; driven by buoyancy, `DifferentiallyHeatedCavity`, `RayleighBenard`; with two fluids, `StaticDrop`, `CapillaryWave` | [src/problems.jl](src/problems.jl), [src/buoyant_flows.jl](src/buoyant_flows.jl), [src/phase_field.jl](src/phase_field.jl) |
+| Problem | `Problem` | `LidDrivenCavity`, `BackwardFacingStep`, `ManufacturedSolution`, and with exact solutions `TaylorGreenVortex`, `CouetteFlow`, `PoiseuilleFlow`, `KovasznayFlow`, `StokesSecondProblem`; driven by buoyancy, `DifferentiallyHeatedCavity`, `RayleighBenard`; with two fluids, `StaticDrop`, `CapillaryWave`, `RisingBubble`, `RayleighTaylor` | [src/problems.jl](src/problems.jl), [src/buoyant_flows.jl](src/buoyant_flows.jl), [src/phase_field.jl](src/phase_field.jl), [src/two_fluids.jl](src/two_fluids.jl) |
 | Boundary condition | `BoundaryCondition` | `NoSlip`, `FreeSlip`, `Periodic`, `Inflow`, `Outflow`, one per side | [src/boundary_conditions.jl](src/boundary_conditions.jl) |
-| Transported scalar | `Scalar`, its conditions `ScalarCondition` | `Dirichlet` and `Neumann`, or `Periodic` where the flow is, one per side; a `Buoyancy`, through which it pushes the flow; a `CahnHilliard`, which makes it a phase field (`PhaseField`); `WithScalars` adds scalars to any problem | [src/scalars.jl](src/scalars.jl) |
+| Transported scalar | `Scalar`, its conditions `ScalarCondition` | `Dirichlet` and `Neumann`, or `Periodic` where the flow is, one per side; a `Buoyancy`, through which it pushes the flow; a `CahnHilliard`, which makes it a phase field (`PhaseField`), with `TwoFluids` of their own densities and viscosities; `WithScalars` adds scalars to any problem | [src/scalars.jl](src/scalars.jl) |
 | Viscosity model | `ViscosityModel` | `PrescribedViscosity`, `PowerLaw`, `Bingham`, `Carreau`; `WithViscosity` gives any problem one | [src/viscosity.jl](src/viscosity.jl) |
-| Density model | `DensityModel` | `PrescribedDensity`, `ScalarDensity`; `WithDensity` gives any problem one | [src/density.jl](src/density.jl) |
+| Density model | `DensityModel` | `PrescribedDensity`, `ScalarDensity`; `WithDensity` gives any problem one; a phase field's `TwoFluids` gives the density and viscosity of its own | [src/density.jl](src/density.jl), [src/two_fluids.jl](src/two_fluids.jl) |
 | Spatial discretization | `Discretization` | `MAC2`: second-order staggered finite volumes, any rectangle, uniform or stretched cells; `MAC4`: fourth-order staggered finite differences, unit square; `DGSEM`: discontinuous Galerkin spectral elements of any degree, any rectangle | [src/mac/](src/mac/), [src/dgsem/](src/dgsem/) |
 | Time scheme | `TimeScheme` | `Euler`, `AB2`, `RK3`, `RK3CN` | [src/timestepping.jl](src/timestepping.jl) |
 
@@ -1415,6 +1472,8 @@ Useful references: Kopriva, *Implementing Spectral Methods for Partial Different
 | [src/buoyant_flows.jl](src/buoyant_flows.jl) | natural convection in free-fall units: `DifferentiallyHeatedCavity`, `RayleighBenard` |
 | [src/viscosity.jl](src/viscosity.jl) | variable viscosity: the models (`PrescribedViscosity`, `PowerLaw`, `Bingham`, `Carreau`), `WithViscosity`, `manufactured_viscosity` |
 | [src/density.jl](src/density.jl) | variable density: the models (`PrescribedDensity`, `ScalarDensity`), `WithDensity`, `manufactured_density` |
+| [src/phase_field.jl](src/phase_field.jl) | phase fields: `PhaseField`, `StaticDrop`, `CapillaryWave`, `manufactured_phase_field` |
+| [src/two_fluids.jl](src/two_fluids.jl) | two fluids of their own densities and viscosities: their models from a phase field's `TwoFluids`, `RisingBubble`, `RayleighTaylor`, the manufactured phase field's force with them |
 | [src/turbulence.jl](src/turbulence.jl) | turbulence models: `TurbulenceModel`, `KEpsilon` and its wall functions, the low-Reynolds-number `LaunderSharmaKEpsilon` and `ChienKEpsilon`, `TurbulentChannel`, `TurbulentBackwardStep`, `manufactured_turbulence` |
 | [src/timestepping.jl](src/timestepping.jl) | `Euler` / `AB2` / `RK3` / `RK3CN`, written against the interface |
 | [src/driver.jl](src/driver.jl) | `simulate` (with its `callback`), `solve_cavity` |
@@ -1427,6 +1486,8 @@ Useful references: Kopriva, *Implementing Spectral Methods for Partial Different
 | [src/mac/diffusion.jl](src/mac/diffusion.jl) | viscous Laplacian, on uniform and on stretched cells |
 | [src/mac/stress.jl](src/mac/stress.jl) | the viscous stress with a variable viscosity: strain rates and viscosities at the cells and nodes, ∇·[2ν S(u)] at the faces |
 | [src/mac/density.jl](src/mac/density.jl) | a variable density on the MAC grid: at the cells and faces, the viscous term over it, and the pressure term's gradient over it |
+| [src/mac/phase_field.jl](src/mac/phase_field.jl) | MAC2's phase fields: the chemical potential, the Cahn–Hilliard terms, the implicit biharmonic solve, the capillary force |
+| [src/mac/two_fluids.jl](src/mac/two_fluids.jl) | MAC2's two fluids: the viscosity from φ, the largest μ/ρ of the faces, the mass flux's term J·∇u |
 | [src/mac/pressure.jl](src/mac/pressure.jl) | divergence, Poisson operator, CG, projection |
 | [src/mac/solvers.jl](src/mac/solvers.jl) | the solver layer: 1D line solvers (`FFTLine` for each pair of boundary conditions, `DenseLine`, symmetrized by weights on a stretched axis), the line of an axis of the grid (`solver_line`), and fast diagonalization (`FastDiag`) |
 | [src/mac/poisson_fft.jl](src/mac/poisson_fft.jl) | direct pressure solve on the solver layer, its lines closed as the sides say (the default) |

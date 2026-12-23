@@ -38,6 +38,24 @@ the release notes.
 - The capillary wave example, against Prosperetti's (1981) solution: with the interface two cells
   wide the amplitude is within 0.32, 0.17, 0.053 and 0.0072 of the initial amplitude on 32, 64, 128
   and 256 cells, the error mostly the interface's width.
+- Two fluids of their own densities and viscosities (roadmap step 17): `TwoFluids(; densities,
+  viscosities)`, given to a phase field (`PhaseField(...; fluids)`), makes the density and the
+  viscosity linear in φ, and the momentum carries Dong & Shen's (2012) mass flux J·∇u. MAC2 keeps
+  the variable density's constant-coefficient pressure equation and its fast solves; RK3-CN takes
+  1.2 times the largest μ/ρ implicitly, and the default step's capillary limit uses the fluids'
+  densities. A phase field with `TwoFluids` is the problem's only density and viscosity model.
+- `RisingBubble(; case, width, mobility)`: both cases of Hysing et al.'s (2009) rising bubble, and
+  `RayleighTaylor(; atwood, reynolds, amplitude, tension, width, mobility)`: a single-mode
+  Rayleigh–Taylor instability.
+- `manufactured_phase_field(pb; fluids)`: the manufactured phase field with two fluids. MAC2
+  converges at second order in velocity, pressure and φ (orders 1.99 to 2.03 from N = 64 to 128,
+  densities 10:1).
+- The rising bubble example, both cases of Hysing et al. (2009) against the FEATFLOW groups' data
+  and Aland & Voigt's (2012) diffuse interface: case 1 on 256 × 512 cells within 1.5% of TP2D's
+  benchmark quantities, and case 2, density ratio 1000, in agreement up to t = 2.
+- The Rayleigh–Taylor example: a small wave's growth rate within 0.7% of the linear theory of the
+  interface's diffuse profile, nearing a sharp interface's as the interface thins, and the
+  instability at Re = 3000 converging on three grids.
 
 ### Changed
 
