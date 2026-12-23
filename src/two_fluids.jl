@@ -95,7 +95,8 @@ kinematic_bounds(ρ::FractionDensity, μ::FractionViscosity) = extrema(μ.viscos
 # 1000 and 1, 10 and 0.1, 1.96. The fluid around is φ = 1, the bubble φ = -1, the profile across
 # the interface a flat one's, ε wide; the problem's viscosity is the outer fluid's μ/ρ. With
 # vof = true the fluids are told apart by the volume fraction c of the fluid around instead
-# (volume_of_fluid.jl), and width and mobility play no part.
+# (volume_of_fluid.jl), and with level_set = true by its conservative level set ψ (level_set.jl);
+# width and mobility then play no part.
 struct RisingBubble{S<:NamedTuple} <: Problem
     g::Float64
     ν::Float64
@@ -104,12 +105,15 @@ end
 const BUBBLE_CASES = (; case1 = (densities = (1000.0, 100.0), viscosities = (10.0, 1.0), tension = 24.5),
                         case2 = (densities = (1000.0, 1.0), viscosities = (10.0, 0.1), tension = 1.96))
 function RisingBubble(; case::Integer = 1, width::Real = 0.01, mobility::Real = 1e-6, gravity::Real = 0.98,
-                      vof::Bool = false)
+                      vof::Bool = false, level_set::Bool = false)
     case in (1, 2) || throw(ArgumentError("the rising bubble's cases are 1 and 2; got $case"))
+    vof && level_set && throw(ArgumentError("the fluids are told apart by a volume fraction or a level set, not both"))
     c = BUBBLE_CASES[case]
     fluids = TwoFluids(; c.densities, c.viscosities)
     if vof
         sc = (; c = VolumeOfFluid(; shape = Disk(0.5, 0.5, 0.25, false), tension = c.tension, fluids))
+    elseif level_set
+        sc = (; ψ = ConservativeLevelSet(; shape = Disk(0.5, 0.5, 0.25, false), tension = c.tension, fluids))
     else
         shape = DropShape(0.5, 0.5, 0.25, width)
         sc = (; φ = PhaseField(; mobility, width, tension = c.tension, initial = (x, y) -> -shape(x, y), fluids))

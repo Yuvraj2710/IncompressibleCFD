@@ -74,7 +74,8 @@ end
 # water (c = 1) and the air have the densities and viscosities ρ and μ and the surface tension σ
 # (SI units, by default water's and air's at 20 °C), in a column a metres wide (by default 2¼
 # inches), under the gravity g; the problem's are those over ρ_water and the units, its viscosity
-# water's μ/ρ.
+# water's μ/ρ. With level_set = true the water is the conservative level set ψ = 1 (level_set.jl)
+# rather than the volume fraction c = 1.
 struct DamBreak{S<:NamedTuple} <: Problem
     L::Float64
     H::Float64
@@ -82,14 +83,21 @@ struct DamBreak{S<:NamedTuple} <: Problem
     scalars::S
 end
 function DamBreak(; length::Real = 5.0, height::Real = 2.5, a::Real = 0.05715, g::Real = 9.81,
-                  ρ = (998.2, 1.204), μ = (1.002e-3, 1.81e-5), σ::Real = 0.0728)
+                  ρ = (998.2, 1.204), μ = (1.002e-3, 1.81e-5), σ::Real = 0.0728, level_set::Bool = false)
     all(x -> isfinite(x) && x > 0, (a, g)) || throw(ArgumentError("a and g must be positive and finite; got $a and $g"))
     isfinite(length) && isfinite(height) && length > 1 && height > 2 ||
         throw(ArgumentError("the tank must hold the column, 1 wide and 2 high; got $length × $height"))
     U = sqrt(g * a)
     fluids = TwoFluids(; densities = ρ ./ ρ[1], viscosities = μ ./ (ρ[1] * U * a))
-    c = VolumeOfFluid(; shape = (x, y) -> min(1 - x, 2 - y), tension = σ / (ρ[1] * g * a^2), fluids)
-    return DamBreak(Float64(length), Float64(height), fluids.viscosities[1], (; c))
+    shape, tension = WaterColumn(), σ / (ρ[1] * g * a^2)
+    sc = level_set ? (; ψ = ConservativeLevelSet(; shape, tension, fluids)) : (; c = VolumeOfFluid(; shape, tension, fluids))
+    return DamBreak(Float64(length), Float64(height), fluids.viscosities[1], sc)
+end
+# The column [0, 1] × [0, 2]'s signed distance, positive inside.
+struct WaterColumn end
+function (::WaterColumn)(x, y)
+    dx, dy = x - 1, y - 2
+    return dx > 0 && dy > 0 ? -hypot(dx, dy) : -max(dx, dy)
 end
 domain(pb::DamBreak) = (pb.L, pb.H)
 viscosity(pb::DamBreak) = pb.ν
