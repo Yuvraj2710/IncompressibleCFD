@@ -44,17 +44,49 @@ On Zalesak's disk the error is that of the slot's corners, which one straight se
 cuts: at the start, from the reconstruction alone, 0.3 to 0.4 cells, and after the turn 1.0 to 1.7
 cells, the corners rounding off as they go, so that it falls more slowly than at first order.
 
+## As a conservative level set
+
+With `method = LevelSet()` the same runs carry a conservative level set (Olsson & Kreiss 2005,
+`ConservativeLevelSet`): ψ = ½(1 + tanh(d/(2ε))) of the signed distance d from the interface, with
+ε = Δ, moved in flux form by the scalars' van Leer fluxes and Shu & Osher's three-stage Runge–Kutta
+scheme, and after each half-step reinitialized over half the largest distance the fluids moved
+([src/mac/level_set.jl](../../src/mac/level_set.jl)). The interface is ψ's 0.5-contour, by
+marching squares over the cell centres interpolated linearly in the inverted profile
+ε ln(ψ/(1 − ψ)), and the error the largest distance of its segments' ends and midpoints from the
+exact interface.
+
+| N | error at the start | at the end | order | volume change | ψ in |
+|---|---|---|---|---|---|
+| **single vortex** | | | | | |
+| 32 | 1.05e-3 | 2.553e-1 | | +2.8e-15 | [3.7e-7, 0.915] |
+| 64 | 3.13e-4 | 1.473e-1 | 0.79 | +3.2e-15 | [4.1e-13, 0.99932] |
+| 128 | 9.05e-5 | 4.573e-2 | 1.69 | +6.0e-15 | [1.7e-24, 1 − 4.4e-7] |
+| 256 | 2.26e-5 | 1.743e-2 | 1.39 | −1.1e-14 | [1.2e-47, 1 − 1.2e-13] |
+| **Zalesak's disk** | | | | | |
+| 50 | 7.50e-3 | 3.008e-2 | | +1.3e-15 | [1.3e-18, 0.9974] |
+| 100 | 2.50e-3 | 2.598e-2 | 0.21 | +9.4e-15 | [8.7e-36, 0.9974] |
+| 200 | 1.25e-3 | 1.127e-2 | 1.21 | −4.9e-15 | [1.6e-70, 1 − 2.1e-6] |
+| 400 | 6.25e-4 | 6.250e-3 | 0.85 | +1.4e-14 | [1.7e-140, 1 − 2.5e-12] |
+
+Each fluid's volume is kept to rounding error and ψ stays within [0, 1]. At the start the contour
+of the profile alone is within second order of the circle, and cuts the slot's corners by a quarter
+of a cell. After the single vortex the error falls at between first and second order, 1.7 to 2.8
+times the volume fraction's, and on 32² cells the disk does not come back, ψ peaking at 0.915. On
+Zalesak's disk the corners round off by 1.5 to 2.6 cells after the turn, the error 1.3 to 2.6
+times the volume fraction's.
+
 ## Running it
 
 ```bash
 julia --project=examples -e 'using Pkg; Pkg.instantiate()'                      # once
-julia --project=examples examples/interface_advection/interface_advection.jl       # N to 256 and 400 (about a minute)
+julia --project=examples examples/interface_advection/interface_advection.jl       # N to 256 and 400 (about two minutes)
 julia --project=examples examples/interface_advection/interface_advection.jl 128   # N to 128 and 200
 ```
 
-interface_advection.jl prints the table above and plots the spiral at T/2, the single vortex's
+interface_advection.jl prints the tables above and plots the spiral at T/2, the single vortex's
 interfaces at T against the circle and Zalesak's disk after one turn in
-`results/interface_advection.png`.
+`results/interface_advection.png`, the volume fraction's in the first row and the level set's in
+the second.
 
 ## CI check
 
@@ -66,4 +98,9 @@ interfaces at T against the circle and Zalesak's disk after one turn in
   [0, 1], the interface back within 0.09 and 0.02 of the circle (observed 0.0869 and 0.0191) and
   the error falling at second order between them (observed 2.19); Zalesak's disk on 100² cells:
   the volume kept, c within [0, 1], the interface within 0.004 of the disk's boundary at the start
-  (observed 0.00375) and within 0.0105 after one turn (observed 0.0100).
+  (observed 0.00375) and within 0.0105 after one turn (observed 0.0100);
+- the same as a level set: the single vortex's volume kept to rounding error, ψ within [0, 1], the
+  interface back within 0.15 and 0.047 of the circle (observed 0.147 and 0.0457) and the error
+  falling faster than at order 1.6 between them (observed 1.69); Zalesak's disk's volume kept, ψ
+  within [0, 1], the interface within 0.0026 of the disk's boundary at the start (observed 0.0025)
+  and within 0.027 after one turn (observed 0.0260).

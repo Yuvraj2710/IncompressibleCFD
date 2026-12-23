@@ -39,20 +39,22 @@ function slotted_distance(x, y)
 end
 
 # The largest distance of the interface's segments, their ends and midpoints, from the exact
-# interface, whose distance from a point is dist(x, y).
-interface_error(C, g, bcs, dist) =
-    maximum(max(dist(p...), dist(q...), dist((p[1] + q[1]) / 2, (p[2] + q[2]) / 2)) for (p, q) in interface_segments(C, g, bcs))
+# interface, whose distance from a point is dist(x, y): a volume fraction's PLIC segments or, with
+# method = LevelSet(), a level set's 0.5-contour.
+interface_error(C, g, bcs, dist, method = PLIC()) =
+    maximum(max(dist(p...), dist(q...), dist((p[1] + q[1]) / 2, (p[2] + q[2]) / 2)) for (p, q) in interface_segments(C, g, bcs, method))
 
 cells(C) = view(C, 2:size(C, 1)-1, 2:size(C, 2)-1)
 
 # The single vortex on N × N cells over T, in 8N steps (a Courant number up to 1/2 per half-step),
-# or Zalesak's disk over one turn in round(2πN) steps: the interface's error at the start and at
-# the end, the change in fluid 1's volume relative to it, the extreme fractions and the result.
-function run_shape(shape, N)
-    r = shape === :vortex ? advect_fraction(vortex_disk, vortex; N, tend = VORTEX_T, steps = 8N) :
-                            advect_fraction(slotted_disk, rotation; N, tend = 2π, steps = round(Int, 2π * N))
+# or Zalesak's disk over one turn in round(2πN) steps, as a volume fraction or, with
+# method = LevelSet(), a conservative level set: the interface's error at the start and at the end,
+# the change in fluid 1's volume relative to it, the extreme fractions and the result.
+function run_shape(shape, N; method = PLIC())
+    r = shape === :vortex ? advect_fraction(vortex_disk, vortex; N, tend = VORTEX_T, steps = 8N, method) :
+                            advect_fraction(slotted_disk, rotation; N, tend = 2π, steps = round(Int, 2π * N), method)
     dist = shape === :vortex ? vortex_distance : slotted_distance
     v0, v1 = sum(cells(r.initial)), sum(cells(r.final))
-    return (; error0 = interface_error(r.initial, r.grid, r.bcs, dist), error = interface_error(r.final, r.grid, r.bcs, dist),
+    return (; error0 = interface_error(r.initial, r.grid, r.bcs, dist, method), error = interface_error(r.final, r.grid, r.bcs, dist, method),
             volume = (v1 - v0) / v0, cmin = minimum(cells(r.final)), cmax = maximum(cells(r.final)), r)
 end
