@@ -62,11 +62,45 @@ with σ/R = 4 at R = 0.25. It converges at second order, as the height functions
 and by t = 2 the currents are rounding error, with either pair of densities; the largest velocity
 on the way, while κ evens out, falls about fourfold per refinement.
 
+## As a conservative level set
+
+The same drop as a conservative level set ψ (`StaticDrop(level_set = true)`, Olsson & Kreiss
+2005): ψ = ½(1 + tanh(d/(2ε))) of the signed distance d from the circle, with ε = h, its fluids
+again of density 1 or of densities 1 and 0.1, from the profile with RK3CN at its default step to
+t = 2. The surface tension σκ∇ψ acts at the faces as the volume fraction's does, with κ from the
+profile inverted to the signed distance, ε ln(ψ/(1 − ψ)); the flow carries ψ, and after each
+half-step a reinitialization over half the largest distance that it moves the fluids keeps the
+profile ([src/mac/level_set.jl](../../src/mac/level_set.jl)).
+
+| fluids | N | steps | Δp | \|Δp − σ/R\|/(σ/R) | order | max\|u\|, end | max\|u\|, run |
+|---|---|---|---|---|---|---|---|
+| densities 1 | 32 | 824 | 3.9949 | 0.126% | | 7.6e-5 | 9.8e-4 |
+| | 64 | 2328 | 3.9995 | 0.0124% | 3.35 | 1.6e-6 | 2.7e-4 |
+| | 128 | 6585 | 3.9999 | 0.0032% | 1.95 | 3.0e-7 | 6.9e-5 |
+| densities 1 and 0.1 | 32 | 1110 | 3.9948 | 0.131% | | 6.0e-4 | 2.0e-3 |
+| | 64 | 3139 | 3.9995 | 0.0123% | 3.40 | 1.3e-6 | 5.0e-4 |
+| | 128 | 8878 | 3.9999 | 0.0031% | 1.99 | 6.1e-7 | 1.2e-4 |
+
+Δp converges at second order or faster, 6 to 15 times nearer σ/R than the volume fraction's: the
+curvature of the inverted profile is second order (around a circle 10 cells in radius κR is within
+0.0031 of 1, [test/test_level_set.jl](../../test/test_level_set.jl)). The currents, though, do not
+vanish: at rest σκ∇ψ is a gradient only where κ is uniform across the band around the interface,
+which it is to second order, and what is left moves ψ. Their largest falls about fourfold per
+refinement, as the volume fraction's does, and by t = 2 they are down to 1.6e-6 and 3.0e-7 on 64²
+and 128² cells (densities 1); on 64² cells they fall on, from 5.3e-6 at t = 0.5 to 3.4e-7 at
+t = 10. On 32² cells, where the drop is 8 cells in radius and the profile some 4 cells wide, they
+hardly decay, from 8.4e-5 at t = 0.5 to 6.6e-5 at t = 10.
+
+With a profile half as wide (`ConservativeLevelSet(; width = 0.5, …)`, ε = h/2) Δp is nearer σ/R
+on the coarser grids, by 0.044% and 0.0099% on 32² and 64² cells (densities 1), but the currents
+do not settle: on 128² cells they end at 2.6e-5 with densities 1, above the 5.7e-6 of 64² cells,
+and with densities 1 and 0.1 they grow to 0.038 by t = 2.
+
 ## Running it
 
 ```bash
 julia --project=examples -e 'using Pkg; Pkg.instantiate()'    # once
-julia --project=examples examples/static_drop/static_drop.jl   # N = 32 to 128 (about 3 minutes)
+julia --project=examples examples/static_drop/static_drop.jl   # N = 32 to 128 (about 5 minutes)
 julia --project=examples examples/static_drop/static_drop.jl 64
 ```
 
@@ -81,4 +115,7 @@ settles below 3e-3 (observed 2.6e-3 and 2.5e-3), and Δp within 3% and 0.7% of �
 and 0.57%), the error falling by more than 4 (observed 4.74); and the drop as a volume fraction of
 densities 1 and 0.1 on 32 and 64 cells to t = 2, at rest to rounding (max|u| below 1e-13), Δp
 within 0.8% and 0.2% of σ/R (observed 0.782% and 0.189%), the error falling by more than 3.9
-(observed 4.13).
+(observed 4.13); and the drop as a level set of the same densities on the same grids, Δp within
+0.14% and 0.013% of σ/R (observed 0.131% and 0.0123%), the error falling by more than 8 (observed
+10.6), the currents below 2.1e-3 and 5.1e-4 over the run (observed 2.0e-3 and 5.0e-4) and below
+2e-6 at its end on 64 cells (observed 1.3e-6).
