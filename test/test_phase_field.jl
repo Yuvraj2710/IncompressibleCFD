@@ -1,7 +1,8 @@
 # Phase fields (src/phase_field.jl, src/mac/phase_field.jl): the Cahn–Hilliard model's parameters and
 # what it refuses; MAC2's Cahn–Hilliard terms, which converge at second order and take the same
 # operator as the implicit solve; a drop at rest, which comes to rest to rounding error with the
-# pressure μ₀φ + constant; steps that allocate nothing; and the default step.
+# pressure μ₀φ + constant; steps that allocate nothing; second order in space and time against the
+# manufactured phase field; and the default step.
 using Random
 
 @testset "a phase field's parameters" begin
@@ -44,6 +45,7 @@ end
     @test_throws ArgumentError CapillaryWave(H = -1.0)
     @test_throws ArgumentError chemical_potential(ICFD.initial_state(MAC2(8), DifferentiallyHeatedCavity()),
                                                   DifferentiallyHeatedCavity(), :T)
+    @test_throws ArgumentError manufactured_phase_field(LidDrivenCavity())
 end
 
 # The cells of a phase field's array (with ghosts) on grid g, from f(x, y).
@@ -125,6 +127,24 @@ end
     for periodic in (false, true), ts in (RK3CN(), AB2(), RK3(), Euler())
         @test step_allocs(StaticDrop(width = 0.1, periodic = periodic), MAC2(16, 12), ts) == 0
     end
+end
+
+# The manufactured phase field never settles: MAC2 keeps φ's mean, which the source, taken at the
+# cells, changes at a rate O(h²). From the exact state, the errors at t = 0.25 converge at second
+# order, between walls (the generic manufactured flow) and across periodic sides (the Taylor–Green
+# vortex); and in time, on a fixed grid.
+@testset "MAC2 converges at second order with a manufactured phase field" begin
+    for base in (ManufacturedSolution(generic = true, transient = true), TaylorGreenVortex(periodic = true))
+        pb = manufactured_phase_field(base; transient = true)
+        r = mms_convergence(n -> MAC2(n), (16, 32); pb, ts = RK3CN(), tend = 0.25, dt = 0.25 / 160)
+        @test r.order_u[1] > 1.9
+        @test r.order_p[1] > 1.9
+        @test r.order_c.φ[1] > 1.9
+    end
+    pb = manufactured_phase_field(ManufacturedSolution(transient = true); transient = true)
+    r = mms_temporal_order(MAC2(16), RK3CN(); pb, T = 0.25, ns = (10, 20), nref = 160)
+    @test r.order[1] > 1.9
+    @test r.order_c.φ[1] > 1.9
 end
 
 @testset "a phase field's default step" begin
