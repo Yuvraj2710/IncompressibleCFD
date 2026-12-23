@@ -12,6 +12,7 @@ include("phase_field.jl")        # two immiscible fluids: PhaseField, StaticDrop
 include("viscosity.jl")          # variable viscosity: PowerLaw, Bingham, Carreau, WithViscosity
 include("density.jl")            # variable density: PrescribedDensity, ScalarDensity, WithDensity
 include("two_fluids.jl")         # two fluids of their own densities and viscosities: TwoFluids
+include("volume_of_fluid.jl")    # two fluids with a sharp interface: VolumeOfFluid, DamBreak
 include("turbulence.jl")         # turbulence models: the k-ε models, TurbulentChannel, TurbulentBackwardStep
 include("komega.jl")             # the k-ω models: Wilcox's and Menter's SST
 include("spalart_allmaras.jl")   # the Spalart–Allmaras model
@@ -34,6 +35,8 @@ include("mac/mac2.jl")
 include("mac/scalar_transport.jl")
 include("mac/phase_field.jl")
 include("mac/two_fluids.jl")
+include("mac/plic.jl")           # the volume of fluid's interface in a cell
+include("mac/volume_of_fluid.jl")
 include("mac/turbulence.jl")
 include("mac/wall_resolved.jl")
 include("mac/komega.jl")
@@ -58,6 +61,7 @@ export BoundaryCondition, NoSlip, FreeSlip, Periodic, Inflow, Outflow
 export Scalar, ScalarCondition, Dirichlet, Neumann, WithScalars, manufactured_scalar
 export Buoyancy, DifferentiallyHeatedCavity, RayleighBenard, manufactured_buoyancy, wall_gradient
 export CahnHilliard, TwoFluids, RisingBubble, RayleighTaylor, PhaseField, StaticDrop, CapillaryWave, chemical_potential, manufactured_phase_field
+export VolumeTracking, VolumeOfFluid, DamBreak, advect_fraction, interface_segments, interface_curvature
 export ViscosityModel, PrescribedViscosity, PowerLaw, Bingham, Carreau, WithViscosity, manufactured_viscosity
 export DensityModel, PrescribedDensity, ScalarDensity, WithDensity, manufactured_density
 export TurbulenceModel, KEpsilon, LaunderSharmaKEpsilon, ChienKEpsilon, KOmega, KOmegaSST, SpalartAllmaras,

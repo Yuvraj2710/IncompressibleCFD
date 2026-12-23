@@ -88,11 +88,29 @@ end
 # free energy per unit length is σ (phase_field.jl).
 mixing_energy(ch::CahnHilliard) = 3 * ch.tension * ch.width / (2 * sqrt(2))
 
+# A volume fraction's dynamics (volume_of_fluid.jl): the scalar c, the fraction of each cell that
+# fluid 1 fills, tells two immiscible fluids apart, and the flow carries it with a sharp interface,
+# through which the surface tension σ pushes the flow. The fluids have the problem's density 1 and
+# viscosity, or with `fluids`, a TwoFluids whose first fluid is fluid 1, their own; with smoothing,
+# the default, their density follows c smoothed over the cells around each cell.
+struct VolumeTracking{F<:Union{Nothing, TwoFluids}}
+    tension::Float64                    # σ
+    fluids::F                           # TwoFluids, or nothing
+    smoothing::Bool                     # whether the fluids' density follows the smoothed c
+end
+function VolumeTracking(; tension::Real = 0.0, fluids::Union{Nothing, TwoFluids} = nothing, smoothing::Bool = true)
+    isfinite(tension) && tension >= 0 ||
+        throw(ArgumentError("a volume fraction's surface tension must be finite and nonnegative; got $tension"))
+    return VolumeTracking(Float64(tension), fluids, smoothing)
+end
+
 # In a turbulent flow (turbulence.jl) the scalar diffuses with κ + ν_t/σ_t, ν_t the model's eddy
 # viscosity and σ_t the turbulent Prandtl number (a turbulent Schmidt number for a species):
 # turbulent_prandtl, 0.9 by default, the usual value for heat in air. A phase field obeys the
-# Cahn–Hilliard equation, its diffusivity, zero as a rule, adding to it.
-struct Scalar{B<:NamedTuple, S, I, E, G<:Union{Nothing, Buoyancy}, H<:Union{Nothing, CahnHilliard}}
+# Cahn–Hilliard equation, its diffusivity, zero as a rule, adding to it; a volume fraction, which
+# does not diffuse, is carried by a scheme of its own.
+struct Scalar{B<:NamedTuple, S, I, E, G<:Union{Nothing, Buoyancy}, H<:Union{Nothing, CahnHilliard},
+              V<:Union{Nothing, VolumeTracking}}
     diffusivity::Float64        # κ
     bcs::B                      # one condition per side: (; south, east, north, west)
     source::S                   # s(x, y, t), or nothing
@@ -101,15 +119,21 @@ struct Scalar{B<:NamedTuple, S, I, E, G<:Union{Nothing, Buoyancy}, H<:Union{Noth
     buoyancy::G                 # Buoyancy, through which the scalar pushes the flow, or nothing
     turbulent_prandtl::Float64  # σ_t
     cahn_hilliard::H            # CahnHilliard for a phase field, or nothing
+    volume_tracking::V          # VolumeTracking for a volume fraction, or nothing
 end
 function Scalar(; diffusivity::Real, bcs::NamedTuple, source = nothing, initial = nothing, exact = nothing,
                 buoyancy::Union{Nothing, Buoyancy} = nothing, turbulent_prandtl::Real = 0.9,
-                cahn_hilliard::Union{Nothing, CahnHilliard} = nothing)
+                cahn_hilliard::Union{Nothing, CahnHilliard} = nothing, volume_tracking::Union{Nothing, VolumeTracking} = nothing)
     isfinite(diffusivity) && diffusivity >= 0 ||
         throw(ArgumentError("a scalar's diffusivity must be finite and nonnegative; got $diffusivity"))
     isfinite(turbulent_prandtl) && turbulent_prandtl > 0 ||
         throw(ArgumentError("a scalar's turbulent Prandtl number must be positive and finite; got $turbulent_prandtl"))
-    return Scalar(Float64(diffusivity), bcs, source, initial, exact, buoyancy, Float64(turbulent_prandtl), cahn_hilliard)
+    cahn_hilliard === nothing || volume_tracking === nothing ||
+        throw(ArgumentError("a scalar is a phase field or a volume fraction, not both"))
+    volume_tracking === nothing || iszero(diffusivity) && source === nothing ||
+        throw(ArgumentError("a volume fraction neither diffuses nor has a source"))
+    return Scalar(Float64(diffusivity), bcs, source, initial, exact, buoyancy, Float64(turbulent_prandtl), cahn_hilliard,
+                  volume_tracking)
 end
 
 scalars(::Problem) = (;)
@@ -124,6 +148,10 @@ has_buoyancy(pb) = any(map(s -> s.buoyancy !== nothing, values(scalars(pb))))
 # Whether a scalar is a phase field, in which case the time schemes take its Cahn–Hilliard terms and
 # add its capillary force; this folds to a constant too.
 has_phase_field(pb) = any(map(s -> s.cahn_hilliard !== nothing, values(scalars(pb))))
+# Whether a scalar is a volume fraction, which the time schemes then advect by half a step at each
+# step's start and end (advect_interface!), its surface tension joining the capillary force.
+has_volume_of_fluid(pb) = any(map(s -> s.volume_tracking !== nothing, values(scalars(pb))))
+has_capillary_force(pb) = has_phase_field(pb) || has_volume_of_fluid(pb)
 
 # Every scalar of pb must have an exact solution for its error to be taken.
 function check_exact_scalars(pb)
@@ -151,8 +179,12 @@ function validate_scalars(pb)
             s.cahn_hilliard === nothing || bcs[side] isa Periodic || bcs[side] isa Neumann && bcs[side].derivative === zero_gradient ||
                 error("a phase field's sides are Neumann(), through which neither it nor its chemical potential ",
                       "flows, or Periodic; the $side side of phase field $name is not")
+            s.volume_tracking === nothing || bcs[side] isa Periodic || bcs[side] isa Neumann && bcs[side].derivative === zero_gradient ||
+                error("a volume fraction's sides are Neumann(), which the interface meets at right angles, or ",
+                      "Periodic; the $side side of volume fraction $name is not")
         end
     end
+    has_volume_of_fluid(pb) && validate_volume_of_fluid(pb, sc)
     if has_phase_field(pb)
         has_turbulence(pb) && error("a phase field cannot be carried by a turbulent flow")
         has_variable_density(pb) && !(density_model(pb) isa PhaseDensity) &&

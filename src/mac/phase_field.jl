@@ -91,7 +91,8 @@ implicit_phase_field!(d::MAC2, ws::MACWorkspace, st::Fields, h, a, pb::Problem, 
      nothing)
 add_capillary_force!(F::Tuple, d::MAC2, ws::MACWorkspace, st::Fields, pb::Problem, t) =
     (map((C, s) -> capillary_force!(F[1], F[2], C, ws.phase, st.grid, s.bcs, s.cahn_hilliard, t,
-                                    has_variable_density(pb) ? ws.dens : nothing, st.U, st.V), st.C, ws.scalars); nothing)
+                                    has_variable_density(pb) ? ws.dens : nothing, st.U, st.V), st.C, ws.scalars);
+     has_volume_of_fluid(pb) && add_surface_tension!(F, ws, st, pb); nothing)
 function capillary_force!(Fu, Fv, C, ph, g::Grid, bcs, ch::CahnHilliard, t, dens, U, V)
     chemical_potential!(ph.μ, C, ph.P, g, bcs, ch, t)
     add_surface_force!(Fu, Fv, C, ph.μ, g, dens)

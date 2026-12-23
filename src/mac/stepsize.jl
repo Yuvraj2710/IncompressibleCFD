@@ -91,6 +91,21 @@ phase_convection_dt(g, U, κ, κn, ts::Euler, ::ConvectionScheme; safety = 0.5) 
 phase_convection_dt(g, U, κ, κn, ts::AB2, ::ConvectionScheme; safety = 0.5) =
     min(limiter_dt(g, Params(U / κ, U, κ), ts), safety * κn / U^2)
 
+# A volume fraction's step (MAC2's stable_dt). Its advection takes half a step at a time and moves
+# the interface by at most half a cell in each at the velocity scale U, dt ≤ h/U (faster faces
+# split the half-step, mac/volume_of_fluid.jl). Its surface tension is explicit and limits the step
+# as a phase field's does, through capillary waves of wavenumber π/h on the narrowest cells; with
+# RK3, √3/ω is 0.78 times the bound √(ρ̄h³/(πσ)) of Popinet (2009), ρ̄ the mean density.
+function volume_fraction_dt(g::Grid, s, U, ν, ts::TimeScheme)
+    vt = s.volume_tracking
+    h = min(min_width(g.xaxis), min_width(g.yaxis))
+    dt = h / U
+    vt.tension > 0 || return dt
+    k = π / h
+    ω = sqrt(vt.tension * k^3 / capillary_density(vt))
+    return min(dt, capillary_dt(ω, capillary_viscosity(vt, ν) * k^2, ts))
+end
+
 function phase_field_stable_dt(g::Grid, s, U, ν, ts::TimeScheme, cs::ConvectionScheme)
     ch, κ = s.cahn_hilliard, s.diffusivity
     Mλ, ε = ch.mobility * mixing_energy(ch), ch.width

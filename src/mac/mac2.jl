@@ -44,7 +44,7 @@ supports_variable_viscosity(::MAC2, pb) = true
 supports_variable_density(::MAC2, pb) = true
 supports_solids(::MAC2, pb) = true
 
-struct MACWorkspace{G, S, H, BC, SC, SH, VF, DF, TF, PF}
+struct MACWorkspace{G, S, H, BC, SC, SH, VF, DF, TF, PF, VA}
     grid::G                     # the run's grid, for the methods that take no state
     solver::S                   # FFTSolver or PressureWS; project! leaves div(u*) in solver.D
     hz::H                       # Helmholtz for implicit viscosity, otherwise nothing
@@ -57,6 +57,7 @@ struct MACWorkspace{G, S, H, BC, SC, SH, VF, DF, TF, PF}
     dens::DF                    # DensityFields for a variable density, otherwise nothing
     turb::TF                    # TurbulenceFields for a turbulence model, otherwise nothing
     phase::PF                   # the phase fields' work arrays (phase_field_arrays), otherwise nothing
+    vof::VA                     # the volume fraction's VOFArrays (mac/volume_of_fluid.jl), otherwise nothing
 end
 
 function workspace(d::MAC2, pb::Problem, ts::TimeScheme)
@@ -77,8 +78,10 @@ function workspace(d::MAC2, pb::Problem, ts::TimeScheme)
     visc = has_variable_viscosity(pb) ? ViscosityFields(g) : nothing
     dens = has_variable_density(pb) ? DensityFields(g) : nothing
     turb = has_turbulence(pb) ? turbulence_fields(g, viscosity_model(pb), pb) : nothing
+    has_volume_of_fluid(pb) && check_volume_of_fluid(d, pb, g)
     return MACWorkspace(g, solver, hz, zeros(g.Nx, g.Ny), bcs, sc, shz, implicit ? zeros(g.Nx, g.Ny) : zeros(0, 0), visc,
-                        dens, turb, has_phase_field(pb) ? phase_field_arrays(g) : nothing)
+                        dens, turb, has_phase_field(pb) ? phase_field_arrays(g) : nothing,
+                        has_volume_of_fluid(pb) ? VOFArrays(g) : nothing)
 end
 
 velocity(f::Fields) = (f.U, f.V)
@@ -103,8 +106,13 @@ function initial_state(d::AbstractMAC, pb::Problem)
     end
     for (C, s) in zip(f.C, sc)
         s.initial === nothing && continue
-        for j in 2:g.Ny+1, i in 2:g.Nx+1
-            C[i, j] = s.initial(centre(g, i, j)...)
+        if s.volume_tracking === nothing
+            for j in 2:g.Ny+1, i in 2:g.Nx+1
+                C[i, j] = s.initial(centre(g, i, j)...)
+            end
+        else                                        # a volume fraction: each cell's share of the shape
+            check_vof_grid(g)
+            initial_fractions!(C, g, s.initial.f)
         end
     end
     has_turbulence(pb) && initial_turbulence!(f, pb)
@@ -141,7 +149,7 @@ end
 add_pressure_gradient!(d::MAC2, st::Fields, c) = add_pressure_gradient!(st.U, st.V, st.P, st.grid, c)
 
 update_density!(d::MAC2, ws::MACWorkspace, st::Fields, pb::Problem, t) =
-    update_density!(ws.dens, st.grid, density_model(pb), t, st.C)
+    update_density!(ws.dens, st.grid, density_model(pb), t, density_scalars(ws, st))
 divide_by_density!(F::Tuple, d::MAC2, ws::MACWorkspace, st::Fields) = divide_by_density!(F[1], F[2], ws.dens, st.grid)
 add_pressure_acceleration!(d::MAC2, ws::MACWorkspace, st::Fields, c) =
     add_pressure_gradient!(st.U, st.V, st.P, st.grid, c, ws.dens.iu, ws.dens.iv)
@@ -183,7 +191,8 @@ end
 
 # The first projection of a run with a variable density has no earlier increment to extrapolate the
 # pressure by, so Dodd and Ferrante's split leaves the velocity off by dt (1/ρ - 1/ρ0) ∇δ, δ being
-# the whole pressure from zero (with RK3CN, the increment from the initial state's): repeat the
+# the whole pressure from zero (with RK3CN, the increment from the initial state's), and with a
+# volume fraction every projection is settled (pressure_corrector!, timestepping.jl): repeat the
 # projection, the velocity taking the last increment over the density (1/ρ) rather than over
 # ρ0, until the increments vanish. That converges to the projection with the variable coefficient,
 # the error shrinking at least as 1 - ρ0/ρmax per repetition. The increments vanish to rtol of the
@@ -211,8 +220,8 @@ function settle_pressure!(d::MAC2, ws::MACWorkspace, st::Fields, dt, pb::Problem
         project!(d, ws, st, dt, pb, t)
         @. st.P += ρ0 * ws.Φ
     end
-    @warn "the first projection did not settle in $maxit repetitions, each shrinking its error by at least " *
-          "1 - ρmin/ρmax: with so large a density ratio the run's first step is first-order accurate in time"
+    @warn "a projection did not settle in $maxit repetitions, each shrinking its error by at least " *
+          "1 - ρmin/ρmax: with so large a density ratio the step it ends is first-order accurate in time"
     return its + maxit
 end
 
@@ -224,7 +233,8 @@ implicit_viscous!(d::MAC2, ws::MACWorkspace, st::Fields, c, pb::Problem, t) =
 # convection need diffusion to be stable, dt <= 2κ/U² and κ/U² (a scalar convected by a TVD
 # limiter does not, scalar_stable_dt). So the velocity's step with a variable viscosity is the
 # smaller of those for the bounds of its model, and with a variable density, whose viscous term
-# has the coefficient ν/ρ, for the bounds of ν/ρ. A phase field's step is phase_field_stable_dt's.
+# has the coefficient ν/ρ, for the bounds of ν/ρ. A phase field's step is phase_field_stable_dt's,
+# a volume fraction's volume_fraction_dt's.
 function stable_dt(d::MAC2, pb::Problem, ts::TimeScheme)
     U, (νlo, νhi) = velocity_scale(pb), viscosity_bounds(pb)
     if two_fluids(pb)
@@ -238,8 +248,9 @@ function stable_dt(d::MAC2, pb::Problem, ts::TimeScheme)
     νlo == νhi || (dt = min(dt, stable_dt(g, Params(U / νlo, U, νlo), ts, d.scheme)))
     for s in scalars(pb)
         κ = s.diffusivity
-        dt = min(dt, s.cahn_hilliard === nothing ? scalar_stable_dt(g, Params(U / κ, U, κ), ts, d.scalar_scheme) :
-                                                   phase_field_stable_dt(g, s, U, νlo, ts, d.scalar_scheme))
+        dt = min(dt, s.cahn_hilliard !== nothing ? phase_field_stable_dt(g, s, U, νlo, ts, d.scalar_scheme) :
+                     s.volume_tracking !== nothing ? volume_fraction_dt(g, s, U, νlo, ts) :
+                     scalar_stable_dt(g, Params(U / κ, U, κ), ts, d.scalar_scheme))
     end
     return dt
 end

@@ -188,8 +188,13 @@ add_buoyancy!(Fu, Fv, C, g::Grid, ::Nothing) = nothing
 # so the time loop does not build them again; `map` runs over them without allocating.
 apply_scalar_bc!(d::MAC2, ws::MACWorkspace, st::Fields, pb::Problem, t) =
     (map((C, s) -> scalar_bc!(C, st.grid, s.bcs, t), st.C, ws.scalars); nothing)
+# A volume fraction has a scheme of its own (advect_interface!, mac/volume_of_fluid.jl), so the
+# scalars' steps leave it alone: its convection is zero here, its diffusivity zero and it has no
+# source, so they add nothing to it, and its implicit diffusion is skipped.
 scalar_convection!(K, d::MAC2, ws::MACWorkspace, st::Fields, pb::Problem, t) =
-    (map((Kc, C, s) -> scalar_convection!(Kc, C, st.U, st.V, st.grid, s.bcs, d.scalar_scheme, t), K, st.C, ws.scalars); nothing)
+    (map((Kc, C, s) -> s.volume_tracking === nothing ?
+                       scalar_convection!(Kc, C, st.U, st.V, st.grid, s.bcs, d.scalar_scheme, t) : (fill!(Kc, 0.0); nothing),
+         K, st.C, ws.scalars); nothing)
 scalar_laplacian!(L, d::MAC2, ws::MACWorkspace, st::Fields, pb::Problem, t) =
     (map((Lc, C) -> scalar_laplacian!(Lc, C, st.grid), L, st.C); nothing)
 scalar_diffusion!(S, d::MAC2, ws::MACWorkspace, st::Fields, pb::Problem, t) =
@@ -199,9 +204,10 @@ add_scalar_sources!(F, d::MAC2, ws::MACWorkspace, pb::Problem, t) =
     (map((Fc, s) -> add_scalar_source!(Fc, ws.grid, s, t), F, ws.scalars); nothing)
 implicit_scalar_diffusion!(d::MAC2, ws::MACWorkspace, st::Fields, c, pb::Problem, t) =
     (map((C, fd, s, ck) -> diffuse_implicitly!(C, fd, ws.sr, st.grid, s, ck, t), st.C, ws.shz, ws.scalars, c); nothing)
-# A phase field's diffusion is part of its own implicit solve (implicit_phase_field!, phase_field.jl).
+# A phase field's diffusion is part of its own implicit solve (implicit_phase_field!,
+# phase_field.jl), and a volume fraction has none.
 diffuse_implicitly!(C, fd, R, g::Grid, s::Scalar, c, t) =
-    s.cahn_hilliard === nothing ? scalar_implicit!(C, fd, R, g, s.bcs, c, t) : nothing
+    s.cahn_hilliard === nothing && s.volume_tracking === nothing ? scalar_implicit!(C, fd, R, g, s.bcs, c, t) : nothing
 add_buoyancy!(F::Tuple, d::MAC2, ws::MACWorkspace, st::Fields, pb::Problem, t) =
     (map((C, s) -> add_buoyancy!(F[1], F[2], C, st.grid, s.buoyancy), st.C, ws.scalars); nothing)
 

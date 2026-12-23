@@ -160,7 +160,7 @@ function settle_pressure_cg!(ws, st, dt, t; rtol = 1e-11, maxit = 5000)
         @. p = z + (rz_new / rz) * p
         rz = rz_new
     end
-    m == maxit && @warn "the first projection did not settle in $maxit conjugate-gradient iterations"
+    m == maxit && @warn "a projection did not settle in $maxit conjugate-gradient iterations"
     @. q += e
     st.P .+= e
     add_pressure_gradient!(st.U, st.V, q, g, -dt, iu, iv)

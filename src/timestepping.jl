@@ -15,6 +15,12 @@
 # I - h(a - Mλ/ε²)∇² + hMλ∇⁴ (solve_biharmonic!). Euler, AB2 and RK3 take N and κ∇²φ explicitly
 # and the rest by backward Euler over each (sub)step: first order in time.
 #
+# A volume fraction (volume_of_fluid.jl) is advected by its own scheme, half a step at each step's
+# start with the velocity there and the other half at its end with the new velocity
+# (advect_interface!); the scalars' terms leave it alone, so in between, over every substep, it
+# holds its value halfway through the step, from which the density, the viscosity and the surface
+# tension σκ∇c come, the last joining the capillary force.
+#
 # With a variable density ρ (density.jl) the viscous term V(u) is divided by ρ, the density at the
 # term's time, and takes the variable viscosity's path even with a constant ν (as (ν/ρ)∇²u). The
 # pressure term (1/ρ)∇p is split as Dodd & Ferrante (2014) split it: with a constant ρ0, at most the
@@ -31,7 +37,10 @@
 # alone a density that changes in time would leave the steps first order. The first projection of
 # a run has no earlier increment to extrapolate by, and with Euler, AB2 and RK3 its pressure starts
 # from zero, where p - p̂ is the whole pressure (RK3CN's from the initial state's, initial_pressure!);
-# settle_pressure! repeats it until it is the projection with the variable coefficient.
+# settle_pressure! repeats it until it is the projection with the variable coefficient. With a
+# volume fraction every projection is settled, and none extrapolated: across its sharp interface
+# the split's error grew, the second rising bubble (densities 1000 and 1) rising at 0.34 rather than
+# 0.25 (mac/volume_of_fluid.jl).
 struct Euler <: TimeScheme end
 struct AB2   <: TimeScheme end
 struct RK3   <: TimeScheme end      # low-storage RK3, convection and diffusion explicit
@@ -241,6 +250,7 @@ function advance!(st, tw::TimeWorkspace, ws, d::Discretization, pb::Problem, ts:
     uses_implicit_viscous(ts) &&
         error("$(nameof(typeof(ts))) treats viscosity implicitly, but the Adams–Bashforth step is explicit; ",
               "define advance! for it")
+    has_volume_of_fluid(pb) && advect_interface!(d, ws, st, pb, dt, 1)
     u, nu, cs = velocity(st), viscosity(pb), scalar_fields(st)
     convection!(tw.C, d, ws, st, pb, t)
     has_variable_density(pb) && update_density!(d, ws, st, pb, t)
@@ -251,7 +261,7 @@ function advance!(st, tw::TimeWorkspace, ws, d::Discretization, pb::Problem, ts:
     explicit_rhs!(tw, nu, pb)
     has_forcing(pb) && add_forcing!(tw.F, d, ws, pb, t)
     has_buoyancy(pb) && add_buoyancy!(tw.F, d, ws, st, pb, t)
-    has_phase_field(pb) && add_capillary_force!(tw.F, d, ws, st, pb, t)
+    has_capillary_force(pb) && add_capillary_force!(tw.F, d, ws, st, pb, t)
     for (X, F, Fp) in zip(u, tw.F, tw.Fprev)
         X .+= dt .* (a .* F .+ b .* Fp)
     end
@@ -270,6 +280,7 @@ function advance!(st, tw::TimeWorkspace, ws, d::Discretization, pb::Problem, ts:
     project!(d, ws, st, dt, pb, t)
     update_pressure!(d, ws, st, 0.0)
     has_variable_density(pb) && pressure_corrector!(tw, d, ws, st, pb, dt, t, 1, it == 1)
+    has_volume_of_fluid(pb) && advect_interface!(d, ws, st, pb, dt, 2)
     return t
 end
 
@@ -291,10 +302,16 @@ end
 
 # After a projection with a variable density: the run's first projection is settled (its pressure
 # started from zero), and the increment of every other one kept for the next step's extrapolation;
-# the first one's, the whole pressure, is not an increment to extrapolate by.
+# the first one's, the whole pressure, is not an increment to extrapolate by. With a volume fraction
+# every projection is settled, to SETTLE_RTOL, and none extrapolated.
+const SETTLE_RTOL = 1e-8
+settles_every_projection(pb) = has_volume_of_fluid(pb) && has_variable_density(pb)
 function pressure_corrector!(tw, d, ws, st, pb, dt, t, k, first)
     if first
         settle_pressure!(d, ws, st, dt, pb, t)
+        fill!(tw.Δ[k], 0.0)
+    elseif settles_every_projection(pb)
+        settle_pressure!(d, ws, st, dt, pb, t; rtol = SETTLE_RTOL)
         fill!(tw.Δ[k], 0.0)
     else
         tw.Δ[k] .= pressure(st) .- tw.Pold
@@ -337,6 +354,7 @@ function advance!(st, tw::TimeWorkspace, ws, d::Discretization, pb::Problem, ts:
     u, nu, cs = velocity(st), viscosity(pb), scalar_fields(st)
     implicit = uses_implicit_viscous(ts)
     variable = variable_viscous(pb)
+    has_volume_of_fluid(pb) && advect_interface!(d, ws, st, pb, dt, 1)
     implicit && it == 1 && initial_pressure!(st, tw, ws, d, pb, t, dt)
     for k in 1:3
         γ, ρ, α = RK3_γ[k], RK3_ρ[k], RK3_α[k]
@@ -359,7 +377,7 @@ function advance!(st, tw::TimeWorkspace, ws, d::Discretization, pb::Problem, ts:
             end
             has_forcing(pb) && add_forcing!(tw.F, d, ws, pb, t)
             has_buoyancy(pb) && add_buoyancy!(tw.F, d, ws, st, pb, t)
-            has_phase_field(pb) && add_capillary_force!(tw.F, d, ws, st, pb, t)
+            has_capillary_force(pb) && add_capillary_force!(tw.F, d, ws, st, pb, t)
             if variable
                 for (X, F, Fp, S) in zip(u, tw.F, tw.Fprev, tw.S)
                     @. X += dt * (γ * F + ρ * Fp + α * S)
@@ -373,7 +391,7 @@ function advance!(st, tw::TimeWorkspace, ws, d::Discretization, pb::Problem, ts:
             explicit_rhs!(tw, nu, pb)
             has_forcing(pb) && add_forcing!(tw.F, d, ws, pb, t)
             has_buoyancy(pb) && add_buoyancy!(tw.F, d, ws, st, pb, t)
-            has_phase_field(pb) && add_capillary_force!(tw.F, d, ws, st, pb, t)
+            has_capillary_force(pb) && add_capillary_force!(tw.F, d, ws, st, pb, t)
             for (X, F, Fp) in zip(u, tw.F, tw.Fprev)
                 @. X += dt * (γ * F + ρ * Fp)
             end
@@ -415,6 +433,7 @@ function advance!(st, tw::TimeWorkspace, ws, d::Discretization, pb::Problem, ts:
         end
         has_variable_density(pb) && pressure_corrector!(tw, d, ws, st, pb, 2α * dt, t, k, it == 1 && k == 1)
     end
+    has_volume_of_fluid(pb) && advect_interface!(d, ws, st, pb, dt, 2)
     return t
 end
 
@@ -437,7 +456,7 @@ function initial_pressure!(st, tw, ws, d, pb, t, dt)
     explicit_rhs!(tw, viscosity(pb), pb)
     has_forcing(pb) && add_forcing!(tw.F, d, ws, pb, t)
     has_buoyancy(pb) && add_buoyancy!(tw.F, d, ws, st, pb, t)
-    has_phase_field(pb) && add_capillary_force!(tw.F, d, ws, st, pb, t)
+    has_capillary_force(pb) && add_capillary_force!(tw.F, d, ws, st, pb, t)
     for (X, F) in zip(u, tw.F)
         X .+= dt .* F
     end
