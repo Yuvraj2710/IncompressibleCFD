@@ -47,16 +47,20 @@ end
 # face values are the means of the cells either side, the force's work on the flow and the free
 # energy that convection moves balance face by face; at rest μ is uniform, and the force is then
 # the gradient of μφ, which the pressure takes up exactly: a drop at rest stays at rest.
-function add_capillary_force!(Fu, Fv, C, Mu, g::Grid)
+# With two fluids (two_fluids.jl) the force is divided by the density at the face, dens's from its
+# last update; without, dens is nothing.
+function add_surface_force!(Fu, Fv, C, Mu, g::Grid, dens = nothing)
     ax, ay = g.xaxis, g.yaxis
     @inbounds for j in 2:g.Ny+1, i in u_unknowns(g)
-        Fu[i, j] += 0.5 * (Mu[i, j] + Mu[i+1, j]) * (C[i+1, j] - C[i, j]) / gap(ax, i)
+        Fu[i, j] += 0.5 * (Mu[i, j] + Mu[i+1, j]) * (C[i+1, j] - C[i, j]) / gap(ax, i) / face_density(dens, :u, i, j)
     end
     @inbounds for j in v_unknowns(g), i in 2:g.Nx+1
-        Fv[i, j] += 0.5 * (Mu[i, j] + Mu[i, j+1]) * (C[i, j+1] - C[i, j]) / gap(ay, j)
+        Fv[i, j] += 0.5 * (Mu[i, j] + Mu[i, j+1]) * (C[i, j+1] - C[i, j]) / gap(ay, j) / face_density(dens, :v, i, j)
     end
     return nothing
 end
+@inline face_density(::Nothing, f, i, j) = 1.0
+@inline face_density(dens::DensityFields, f, i, j) = @inbounds f === :u ? dens.ρu[i, j] : dens.ρv[i, j]
 
 # Replace the cells of C by the solution of (I - h (a - Mλ/ε²) L + h Mλ L²) C = C; the ghosts are not
 # updated (call scalar_bc!). R is the solver's right-hand side.
@@ -86,12 +90,15 @@ implicit_phase_field!(d::MAC2, ws::MACWorkspace, st::Fields, h, a, pb::Problem, 
     (map((C, fd, s, ak) -> phase_field_implicit!(C, fd, ws.sr, st.grid, s.cahn_hilliard, ak, h), st.C, ws.shz, ws.scalars, a);
      nothing)
 add_capillary_force!(F::Tuple, d::MAC2, ws::MACWorkspace, st::Fields, pb::Problem, t) =
-    (map((C, s) -> capillary_force!(F[1], F[2], C, ws.phase, st.grid, s.bcs, s.cahn_hilliard, t), st.C, ws.scalars); nothing)
-function capillary_force!(Fu, Fv, C, ph, g::Grid, bcs, ch::CahnHilliard, t)
+    (map((C, s) -> capillary_force!(F[1], F[2], C, ws.phase, st.grid, s.bcs, s.cahn_hilliard, t,
+                                    has_variable_density(pb) ? ws.dens : nothing, st.U, st.V), st.C, ws.scalars); nothing)
+function capillary_force!(Fu, Fv, C, ph, g::Grid, bcs, ch::CahnHilliard, t, dens, U, V)
     chemical_potential!(ph.μ, C, ph.P, g, bcs, ch, t)
-    return add_capillary_force!(Fu, Fv, C, ph.μ, g)
+    add_surface_force!(Fu, Fv, C, ph.μ, g, dens)
+    ch.fluids === nothing || add_mass_flux_term!(Fu, Fv, ph.μ, U, V, g, ch, dens)
+    return nothing
 end
-capillary_force!(Fu, Fv, C, ph, g::Grid, bcs, ::Nothing, t) = nothing
+capillary_force!(Fu, Fv, C, ph, g::Grid, bcs, ::Nothing, t, dens, U, V) = nothing
 
 # The chemical potential of the phase field `name` at the cells (without ghosts), from the state's φ,
 # whose ghosts must be up to date, as simulate leaves them.

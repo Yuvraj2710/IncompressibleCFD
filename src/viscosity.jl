@@ -12,7 +12,7 @@
 # schemes; (0, Inf) when they are not known, and then those schemes need dt.
 abstract type ViscosityModel end
 
-viscosity_model(::Problem) = nothing
+viscosity_model(pb::Problem) = phase_viscosity(scalars(pb))  # nothing, but with TwoFluids (two_fluids.jl)
 # `nothing` or not follows from the problem's type, so this folds to a constant.
 has_variable_viscosity(pb) = viscosity_model(pb) !== nothing
 viscosity_bounds(::ViscosityModel) = (0.0, Inf)

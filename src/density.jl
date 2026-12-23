@@ -15,7 +15,7 @@
 # (0, Inf) when they are not known, and then those schemes need dt.
 abstract type DensityModel end
 
-density_model(::Problem) = nothing
+density_model(pb::Problem) = phase_density(scalars(pb))      # nothing, but with TwoFluids (two_fluids.jl)
 # `nothing` or not follows from the problem's type, so this folds to a constant.
 has_variable_density(pb) = density_model(pb) !== nothing
 density_bounds(::DensityModel) = (0.0, Inf)

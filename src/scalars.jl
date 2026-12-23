@@ -52,20 +52,37 @@ end
 # The force per unit of c - c₀, -β g.
 buoyancy_vector(b::Buoyancy) = (-b.expansion * b.gravity[1], -b.expansion * b.gravity[2])
 
+# Two fluids of different densities or viscosities, told apart by a phase field (phase_field.jl):
+# the fluid where φ = 1 has the density ρ₁ and the dynamic viscosity μ₁, the one where φ = -1 has
+# ρ₂ and μ₂, both relative to the reference density as the problem's viscosity is (density.jl).
+struct TwoFluids
+    densities::NTuple{2, Float64}       # (ρ₁, ρ₂)
+    viscosities::NTuple{2, Float64}     # (μ₁, μ₂)
+end
+function TwoFluids(; densities, viscosities)
+    length(densities) == 2 && all(ρ -> isfinite(ρ) && ρ > 0, densities) ||
+        throw(ArgumentError("two fluids' densities are two positive, finite numbers; got $densities"))
+    length(viscosities) == 2 && all(μ -> isfinite(μ) && μ > 0, viscosities) ||
+        throw(ArgumentError("two fluids' viscosities are two positive, finite numbers; got $viscosities"))
+    return TwoFluids(Float64.(Tuple(densities)), Float64.(Tuple(viscosities)))
+end
+
 # A phase field's Cahn–Hilliard dynamics (phase_field.jl): the scalar φ tells two immiscible fluids
 # apart, 1 in one and -1 in the other, and the equation keeps the interface between them sharp,
 # ε wide, while φ diffuses with the mobility M down the gradient of its chemical potential, through
-# which the surface tension σ pushes the flow.
-struct CahnHilliard
+# which the surface tension σ pushes the flow. The fluids have the problem's density 1 and
+# viscosity, or with `fluids`, a TwoFluids, densities and viscosities of their own.
+struct CahnHilliard{F<:Union{Nothing, TwoFluids}}
     mobility::Float64                   # M
     width::Float64                      # ε
     tension::Float64                    # σ
+    fluids::F                           # TwoFluids, or nothing
 end
-function CahnHilliard(; mobility::Real, width::Real, tension::Real)
+function CahnHilliard(; mobility::Real, width::Real, tension::Real, fluids::Union{Nothing, TwoFluids} = nothing)
     for (name, v) in (("mobility", mobility), ("interface width", width), ("surface tension", tension))
         isfinite(v) && v > 0 || throw(ArgumentError("a phase field's $name must be positive and finite; got $v"))
     end
-    return CahnHilliard(Float64(mobility), Float64(width), Float64(tension))
+    return CahnHilliard(Float64(mobility), Float64(width), Float64(tension), fluids)
 end
 # λ, the mixing energy in the chemical potential μ = (λ/ε²)(φ³ - φ) - λ∇²φ, for which the interface's
 # free energy per unit length is σ (phase_field.jl).
@@ -138,7 +155,13 @@ function validate_scalars(pb)
     end
     if has_phase_field(pb)
         has_turbulence(pb) && error("a phase field cannot be carried by a turbulent flow")
-        has_variable_density(pb) && error("the fluids of a phase field have the same density")
+        has_variable_density(pb) && !(density_model(pb) isa PhaseDensity) &&
+            error(phase_density(sc) === nothing ? "the fluids of a phase field have the same density, or their own with TwoFluids" :
+                  "the fluids of a phase field with TwoFluids have their own density and viscosity")
+        has_variable_viscosity(pb) && phase_viscosity(sc) !== nothing && !(viscosity_model(pb) isa PhaseViscosity) &&
+            error("the fluids of a phase field with TwoFluids have their own density and viscosity")
+        count(s -> s.cahn_hilliard !== nothing && s.cahn_hilliard.fluids !== nothing, values(sc)) <= 1 ||
+            error("only one phase field may tell the fluids apart with TwoFluids")
     end
     return sc
 end
@@ -151,9 +174,16 @@ struct WithScalars{P<:Problem, S<:NamedTuple} <: Problem
 end
 scalars(w::WithScalars) = w.scalars
 for f in (:domain, :viscosity, :velocity_scale, :boundary_conditions, :has_forcing, :has_initial_velocity,
-          :has_exact_solution, :ramp_time, :has_cavity_walls, :viscosity_model, :density_model, :solids, :wall_distance)
+          :has_exact_solution, :ramp_time, :has_cavity_walls, :solids, :wall_distance)
     @eval $f(w::WithScalars) = $f(w.pb)
 end
+# The wrapped problem's density and viscosity, or those of a phase field's TwoFluids among sc.
+density_model(w::WithScalars) = either_model(density_model(w.pb), phase_density(w.scalars))
+viscosity_model(w::WithScalars) = either_model(viscosity_model(w.pb), phase_viscosity(w.scalars))
+either_model(a, ::Nothing) = a
+either_model(::Nothing, b) = b
+either_model(::Nothing, ::Nothing) = nothing
+either_model(a, b) = error("the fluids of a phase field with TwoFluids have their own density and viscosity")
 lid_speed(w::WithScalars, t) = lid_speed(w.pb, t)
 forcing(w::WithScalars, x, y, t) = forcing(w.pb, x, y, t)
 initial_velocity(w::WithScalars, x, y) = initial_velocity(w.pb, x, y)

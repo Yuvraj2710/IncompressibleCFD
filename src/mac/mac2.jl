@@ -227,7 +227,9 @@ implicit_viscous!(d::MAC2, ws::MACWorkspace, st::Fields, c, pb::Problem, t) =
 # has the coefficient ν/ρ, for the bounds of ν/ρ. A phase field's step is phase_field_stable_dt's.
 function stable_dt(d::MAC2, pb::Problem, ts::TimeScheme)
     U, (νlo, νhi) = velocity_scale(pb), viscosity_bounds(pb)
-    if has_variable_density(pb)
+    if two_fluids(pb)
+        νlo, νhi = kinematic_bounds(density_model(pb), viscosity_model(pb))
+    elseif has_variable_density(pb)
         ρlo, ρhi = density_bounds(pb)
         νlo, νhi = νlo / ρhi, νhi / ρlo
     end

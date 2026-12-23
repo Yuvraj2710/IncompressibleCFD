@@ -23,10 +23,12 @@
 # A phase field of mobility M, interface width ε and surface tension σ, with the sides bcs (Neumann()
 # on every side by default), the initial value initial(x, y) (by default -1 everywhere) and, for a
 # manufactured solution, a source s(x, y, t) and the exact solution exact(x, y, t).
+# With fluids = TwoFluids(; densities, viscosities) the fluids' densities and viscosities are their
+# own (two_fluids.jl).
 PhaseField(; mobility::Real, width::Real, tension::Real, bcs::NamedTuple = map(_ -> Neumann(), SIDE_NAMES),
-           initial = nothing, source = nothing, exact = nothing, diffusivity::Real = 0.0) =
+           initial = nothing, source = nothing, exact = nothing, diffusivity::Real = 0.0, fluids = nothing) =
     Scalar(; diffusivity, bcs, initial = initial === nothing ? (x, y) -> -1.0 : initial, source, exact,
-           cahn_hilliard = CahnHilliard(; mobility, width, tension))
+           cahn_hilliard = CahnHilliard(; mobility, width, tension, fluids))
 const SIDE_NAMES = (south = :south, east = :east, north = :north, west = :west)
 
 # The profile across a flat interface at rest, at the signed distance n from it, positive on the side
@@ -35,7 +37,8 @@ interface_profile(n, ε) = tanh(n / (sqrt(2) * ε))
 
 # A circular drop at rest, of radius R and centred in the box [0, L] × [0, L]: φ = 1 inside, -1 outside,
 # the profile across the interface that of a flat one. The walls are no-slip and at rest, or with
-# periodic = true the box is periodic. The fluids' kinematic viscosity is ν; their density 1.
+# periodic = true the box is periodic. The fluids' kinematic viscosity is ν; their density 1, or with
+# fluids = TwoFluids(; densities, viscosities) the drop's (φ = 1) and the fluid around it's.
 struct StaticDrop{P, S<:NamedTuple} <: Problem
     R::Float64
     L::Float64
@@ -50,13 +53,13 @@ struct DropShape
 end
 (f::DropShape)(x, y) = interface_profile(f.R - hypot(x - f.x0, y - f.y0), f.ε)
 function StaticDrop(; R::Real = 0.25, L::Real = 1.0, viscosity::Real = 0.1, tension::Real = 1.0, width::Real = 0.01,
-                    mobility::Real = 1e-3, periodic::Bool = false)
+                    mobility::Real = 1e-3, periodic::Bool = false, fluids::Union{Nothing, TwoFluids} = nothing)
     all(x -> isfinite(x) && x > 0, (R, L, viscosity)) ||
         throw(ArgumentError("the radius, the box and the viscosity must be positive and finite; got $R, $L and $viscosity"))
     2R < L || throw(ArgumentError("the drop must fit in the box; got R = $R in a box $L wide"))
     side = periodic ? Periodic() : Neumann()
     φ = PhaseField(; mobility, width, tension, bcs = (south = side, east = side, north = side, west = side),
-                   initial = DropShape(L / 2, L / 2, R, width))
+                   initial = DropShape(L / 2, L / 2, R, width), fluids)
     sc = (; φ)
     return StaticDrop{periodic, typeof(sc)}(Float64(R), Float64(L), Float64(viscosity), sc)
 end
@@ -130,9 +133,9 @@ struct ManufacturedPhase
     b::Float64
     transient::Bool
 end
-# φ, ∂φ/∂t, ∂φ/∂x, ∂φ/∂y, ∇²φ and ∇⁴φ at (x, y, t).
+# φ, ∂φ/∂t, ∂φ/∂x, ∂φ/∂y, ∇²φ, ∇⁴φ and ∇(∇²φ) at (x, y, t).
 function (m::ManufacturedPhase)(x, y, t)
-    φ = φx = φy = lap = bih = 0.0
+    φ = φx = φy = lap = bih = lapx = lapy = 0.0
     for (A, kx, px, ky, py) in ((m.a, m.kx[1], m.px[1], m.ky[2], m.py[2]), (m.b, m.kx[2], m.px[2], m.ky[1], m.py[1]))
         cx, sx, cy, sy = cos(kx * x + px), sin(kx * x + px), cos(ky * y + py), sin(ky * y + py)
         k2 = kx^2 + ky^2
@@ -141,10 +144,12 @@ function (m::ManufacturedPhase)(x, y, t)
         φy -= A * ky * cx * sy
         lap -= A * k2 * cx * cy
         bih += A * k2^2 * cx * cy
+        lapx += A * k2 * kx * sx * cy
+        lapy += A * k2 * ky * cx * sy
     end
     g, dg = m.transient ? (cos(t), -sin(t)) : (1.0, 0.0)
     Φ = m.c0 + φ
-    return (g * Φ, dg * Φ, g * φx, g * φy, g * lap, g * bih)
+    return (g * Φ, dg * Φ, g * φx, g * φy, g * lap, g * bih, g * lapx, g * lapy)
 end
 # μ of the exact φ, and the derivatives above.
 function manufactured_potential(m::ManufacturedPhase, ch::CahnHilliard, x, y, t)
@@ -178,7 +183,7 @@ struct PhaseFieldManufactured{P<:Problem, S<:NamedTuple} <: Problem
 end
 function manufactured_phase_field(pb::Problem; mobility::Real = 0.01, width::Real = 0.2, tension::Real = 0.5,
                                   diffusivity::Real = 0.0, transient::Bool = false, c0::Real = 0.8, a::Real = 0.1,
-                                  b::Real = 0.06)
+                                  b::Real = 0.06, fluids::Union{Nothing, TwoFluids} = nothing)
     has_exact_solution(pb) || throw(ArgumentError("a manufactured phase field needs a problem with an exact velocity"))
     Lx, Ly = domain(pb)
     bcs = boundary_conditions(pb)
@@ -186,7 +191,7 @@ function manufactured_phase_field(pb::Problem; mobility::Real = 0.01, width::Rea
     kx, px = wave(Lx, bcs.west isa Periodic)
     ky, py = wave(Ly, bcs.south isa Periodic)
     m = ManufacturedPhase(kx, px, ky, py, Float64(c0), Float64(a), Float64(b), transient)
-    ch = CahnHilliard(; mobility, width, tension)
+    ch = CahnHilliard(; mobility, width, tension, fluids)
     side(c) = c isa Periodic ? Periodic() : Neumann()
     φ = Scalar(; diffusivity, bcs = map(side, bcs), initial = PhaseExact(m), exact = PhaseExact(m),
                source = PhaseSource(m, ch, Float64(diffusivity), pb), cahn_hilliard = ch)
@@ -194,9 +199,11 @@ function manufactured_phase_field(pb::Problem; mobility::Real = 0.01, width::Rea
 end
 scalars(m::PhaseFieldManufactured) = m.scalars
 for f in (:domain, :viscosity, :velocity_scale, :boundary_conditions, :has_initial_velocity, :has_exact_solution,
-          :ramp_time, :has_cavity_walls, :viscosity_model, :density_model, :solids)
+          :ramp_time, :has_cavity_walls, :solids)
     @eval $f(m::PhaseFieldManufactured) = $f(m.pb)
 end
+density_model(m::PhaseFieldManufactured) = either_model(density_model(m.pb), phase_density(m.scalars))
+viscosity_model(m::PhaseFieldManufactured) = either_model(viscosity_model(m.pb), phase_viscosity(m.scalars))
 lid_speed(m::PhaseFieldManufactured, t) = lid_speed(m.pb, t)
 initial_velocity(m::PhaseFieldManufactured, x, y) = initial_velocity(m.pb, x, y)
 exact_solution(m::PhaseFieldManufactured, x, y, t) = exact_solution(m.pb, x, y, t)
@@ -205,5 +212,6 @@ function forcing(m::PhaseFieldManufactured, x, y, t)
     fx, fy = has_forcing(m.pb) ? forcing(m.pb, x, y, t) : (0.0, 0.0)
     s = m.scalars.φ
     μ, _, _, _, φx, φy = manufactured_potential(s.source.m, s.cahn_hilliard, x, y, t)
+    s.cahn_hilliard.fluids === nothing || return two_fluids_forcing(m, s, fx, fy, x, y, t)
     return (fx - μ * φx, fy - μ * φy)
 end
