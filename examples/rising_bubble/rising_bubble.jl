@@ -1,9 +1,10 @@
 # The rising bubbles of Hysing et al. (2009): julia --project=examples examples/rising_bubble/rising_bubble.jl [Nmax]
 # runs both cases on N × 2N cells for N = 64, 128, ... up to Nmax (256 by default), from rest to
-# t = 3, with a phase field and with a volume fraction, prints the benchmark's quantities against
-# those of the FEATFLOW groups' finest meshes, which it downloads into data/ on its first run, and
-# of Aland & Voigt's (2012) Model 3, for case 2 over t ≤ 2 too, and plots the centre of mass, the
-# rise velocity and the circularity against TP2D's in results/rising_bubble_1.png and _2.png.
+# t = 3, with a phase field, a volume fraction and a conservative level set, prints the benchmark's
+# quantities against those of the FEATFLOW groups' finest meshes, which it downloads into data/ on
+# its first run, and of Aland & Voigt's (2012) Model 3, for case 2 over t ≤ 2 too, and plots the
+# centre of mass, the rise velocity and the circularity against TP2D's in results/rising_bubble_1.png
+# and _2.png.
 using IncompressibleCFD, Plots, Printf
 import Downloads
 include(joinpath(@__DIR__, "helpers.jl"))
@@ -44,17 +45,17 @@ function study(Nmax = 256)
         for (k, (q, label)) in enumerate(((:yc, "centre of mass"), (:vc, "rise velocity"), (:circ, "circularity")))
             plot!(p[k], tp.t, getproperty(tp, q); label = "TP2D", color = :black, lw = 2, ylabel = label)
         end
-        for vof in (false, true)
+        for (vof, level_set, prefix, ls) in ((false, false, "", :solid), (true, false, "VOF, ", :dash), (false, true, "LS, ", :dot))
             N = 64
             while N <= Nmax
                 t0 = time()
-                r = run_bubble(case, N; vof)
-                name = vof ? "VOF, N = $N" : "N = $N"
+                r = run_bubble(case, N; vof, level_set)
+                name = "$(prefix)N = $N"
                 row(name, benchmark(r.series; second_peak = second), second)
                 push!(early, (name, early_benchmark(r.series)))
                 @printf("  %-14s %d steps, %.0f s\n", "", r.s.iters, time() - t0)
                 for (k, q) in enumerate((:yc, :vc, :circ))
-                    plot!(p[k], r.series.t, getproperty(r.series, q); label = name, ls = vof ? :dash : :solid)
+                    plot!(p[k], r.series.t, getproperty(r.series, q); label = name, ls)
                 end
                 N *= 2
             end

@@ -110,30 +110,31 @@ end
 # the circularity of the bubble's volume and the length of the interface's segments. The segments
 # give a circle's perimeter within 0.3% on 32 × 64 cells, unless the circle runs nearly along cells'
 # sides, as the bubble does at first: centred at a node with a radius of whole cells, its perimeter
-# falls short by 1.5 cells, its circularity 1.028 on 32 × 64 cells and 1.014 on 64 × 128.
-function vof_quantities(st::Fields, pb, N)
-    C, V, h = st.C.c, st.V, 1 / N
+# falls short by 1.5 cells, its circularity 1.028 on 32 × 64 cells and 1.014 on 64 × 128. With
+# name = :ψ, the same of a level set ψ, clamped to [0, 1], and its 0.5-contour.
+function vof_quantities(st::Fields, pb, N, name = :c)
+    C, V, h = st.C[name], st.V, 1 / N
     w = yc = vc = 0.0
     for j in 2:2N+1, i in 2:N+1
-        b = 1 - C[i, j]
+        b = 1 - clamp(C[i, j], 0, 1)
         w += b
         yc += b * (j - 1.5) * h
         vc += b * (V[i, j-1] + V[i, j]) / 2
     end
-    P = sum(((p, q),) -> hypot(q[1] - p[1], q[2] - p[2]), interface_segments(st, pb))
+    P = sum(((p, q),) -> hypot(q[1] - p[1], q[2] - p[2]), interface_segments(st, pb, name))
     return (yc = yc / w, vc = vc / w, circ = 2sqrt(π * w * h^2) / P)
 end
 
 # The bubble of `case` on N × 2N cells by RK3-CN at its default step from rest to tend, its
 # quantities recorded every 0.01: with a phase field, the interface 2ε wide for ε = 2h and the
-# mobility M, or with vof = true a volume fraction.
-function run_bubble(case, N; mobility = 1e-5, tend = 3.0, vof = false)
-    pb = vof ? RisingBubble(; case, vof) : RisingBubble(; case, width = 2 / N, mobility)
+# mobility M, with vof = true a volume fraction, or with level_set = true a conservative level set.
+function run_bubble(case, N; mobility = 1e-5, tend = 3.0, vof = false, level_set = false)
+    pb = vof || level_set ? RisingBubble(; case, vof, level_set) : RisingBubble(; case, width = 2 / N, mobility)
     t, circ, yc, vc = Float64[], Float64[], Float64[], Float64[]
     next = Ref(0.0)
     function record(st, τ, it)
         τ >= next[] - 1e-9 || return nothing
-        q = vof ? vof_quantities(st, pb, N) : bubble_quantities(st, N)
+        q = vof ? vof_quantities(st, pb, N) : level_set ? vof_quantities(st, pb, N, :ψ) : bubble_quantities(st, N)
         push!(t, τ); push!(circ, q.circ); push!(yc, q.yc); push!(vc, q.vc)
         next[] += 0.01
         return nothing
