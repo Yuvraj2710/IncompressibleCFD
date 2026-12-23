@@ -13,6 +13,18 @@ the release notes.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-23
+
+RANS turbulence (the roadmap's Phase 4, steps 11 to 15) on MAC2: the standard k-ε model with wall
+functions, the low-Reynolds-number k-ε models of Launder & Sharma and Chien, Wilcox's k-ω, Menter's
+SST and Spalart–Allmaras, their eddy viscosity entering the momentum through the variable
+viscosity's stress; solid blocks of wall inside the domain; and in a turbulent flow, scalars that
+diffuse with the eddy viscosity, a buoyant one feeding the k-ε and k-ω models or damping them.
+Against manufactured solutions MAC2 converges at second order with every model. The models are
+validated on fully developed channel flow against DNS, Driver & Seegmiller's backward-facing step,
+the self-similar plane mixing layer and plane jet, and Betts & Bokhari's tall cavity heated from
+the side. MAC4 and the DGSEM refuse turbulence models and solid blocks.
+
 ### Added
 
 - The standard k-ε model with wall functions (roadmap step 11): `KEpsilon()` (Launder & Spalding
@@ -505,7 +517,8 @@ later.
   Botella & Peyret (1998) at Re = 1000, with its reference data and a CI check; numerical studies
   in `studies/`.
 
-[Unreleased]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.3.0...v0.4.0
