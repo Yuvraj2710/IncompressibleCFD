@@ -93,7 +93,7 @@ The scheme is a **projection (fractional-step) method** on a **staggered MAC gri
 ## Quick start
 
 The releases are listed in [CHANGELOG.md](CHANGELOG.md); install one by its tag, for example
-`Pkg.add(url = "https://github.com/Yuvraj2710/IncompressibleCFD", rev = "v0.7.0")`. In a clone of
+`Pkg.add(url = "https://github.com/Yuvraj2710/IncompressibleCFD", rev = "v0.8.0")`. In a clone of
 the repository:
 
 ```julia

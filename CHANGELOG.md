@@ -13,6 +13,20 @@ the release notes.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-23
+
+Two-phase flow (the roadmap's Phase 5, steps 16 to 19) on MAC2: two immiscible fluids with surface
+tension, told apart by a Cahn–Hilliard phase field, by a volume of fluid whose interface is
+reconstructed in each cell, or by a conservative level set, each fluid with its own density and
+viscosity, at density ratios up to 1000. Against manufactured solutions MAC2 converges at second
+order with a phase field, with equal densities and with a density ratio of 10; the volume of fluid
+and the level set keep each fluid's volume to rounding. The models are validated on a drop at rest
+against Laplace's law, a capillary wave against Prosperetti's solution, both of Hysing et al.'s
+rising bubbles against the FEATFLOW groups' benchmark, a single-mode Rayleigh–Taylor instability
+against linear theory, Rider & Kothe's single vortex and Zalesak's slotted disk, and
+Martin & Moyce's collapsing water column. MAC4 and the DGSEM refuse phase fields, volumes of fluid
+and level sets.
+
 ### Added
 
 - Phase fields (roadmap step 16): two immiscible fluids of the same density and viscosity, told
@@ -622,7 +636,8 @@ later.
   Botella & Peyret (1998) at Re = 1000, with its reference data and a CI check; numerical studies
   in `studies/`.
 
-[Unreleased]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.4.0...v0.5.0
