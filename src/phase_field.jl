@@ -205,7 +205,7 @@ function manufactured_phase_field(pb::Problem; mobility::Real = 0.01, width::Rea
 end
 scalars(m::PhaseFieldManufactured) = m.scalars
 for f in (:domain, :viscosity, :velocity_scale, :boundary_conditions, :has_initial_velocity, :has_exact_solution,
-          :ramp_time, :has_cavity_walls, :solids)
+          :ramp_time, :has_cavity_walls, :solids, :bodies)
     @eval $f(m::PhaseFieldManufactured) = $f(m.pb)
 end
 density_model(m::PhaseFieldManufactured) = either_model(density_model(m.pb), phase_density(m.scalars))

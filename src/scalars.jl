@@ -220,7 +220,7 @@ struct WithScalars{P<:Problem, S<:NamedTuple} <: Problem
 end
 scalars(w::WithScalars) = w.scalars
 for f in (:domain, :viscosity, :velocity_scale, :boundary_conditions, :has_forcing, :has_initial_velocity,
-          :has_exact_solution, :ramp_time, :has_cavity_walls, :solids, :wall_distance)
+          :has_exact_solution, :ramp_time, :has_cavity_walls, :solids, :bodies, :wall_distance)
     @eval $f(w::WithScalars) = $f(w.pb)
 end
 # The wrapped problem's density and viscosity, or those of a phase field's TwoFluids among sc.
@@ -331,7 +331,7 @@ function manufactured_buoyancy(pb::Problem; buoyancy::Buoyancy = Buoyancy(expans
 end
 scalars(m::BuoyantManufactured) = m.scalars
 for f in (:domain, :viscosity, :velocity_scale, :boundary_conditions, :has_initial_velocity, :has_exact_solution,
-          :ramp_time, :has_cavity_walls, :viscosity_model, :density_model, :solids, :wall_distance)
+          :ramp_time, :has_cavity_walls, :viscosity_model, :density_model, :solids, :bodies, :wall_distance)
     @eval $f(m::BuoyantManufactured) = $f(m.pb)
 end
 lid_speed(m::BuoyantManufactured, t) = lid_speed(m.pb, t)

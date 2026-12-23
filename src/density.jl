@@ -67,7 +67,7 @@ struct WithDensity{P<:Problem, M<:DensityModel} <: Problem
 end
 density_model(w::WithDensity) = w.model
 for f in (:domain, :viscosity, :velocity_scale, :boundary_conditions, :has_forcing, :has_initial_velocity,
-          :has_exact_solution, :ramp_time, :has_cavity_walls, :scalars, :viscosity_model, :solids, :wall_distance)
+          :has_exact_solution, :ramp_time, :has_cavity_walls, :scalars, :viscosity_model, :solids, :bodies, :wall_distance)
     @eval $f(w::WithDensity) = $f(w.pb)
 end
 lid_speed(w::WithDensity, t) = lid_speed(w.pb, t)
@@ -147,7 +147,7 @@ function manufactured_density(pb::Problem; density::Union{Nothing, DensityModel}
 end
 density_model(m::DensityManufactured) = m.model
 for f in (:domain, :viscosity, :velocity_scale, :boundary_conditions, :has_initial_velocity, :has_exact_solution,
-          :ramp_time, :has_cavity_walls, :scalars, :viscosity_model, :solids)
+          :ramp_time, :has_cavity_walls, :scalars, :viscosity_model, :solids, :bodies)
     @eval $f(m::DensityManufactured) = $f(m.pb)
 end
 lid_speed(m::DensityManufactured, t) = lid_speed(m.pb, t)
