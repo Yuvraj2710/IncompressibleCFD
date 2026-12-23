@@ -56,6 +56,38 @@ the release notes.
 - The Rayleigh–Taylor example: a small wave's growth rate within 0.7% of the linear theory of the
   interface's diffuse profile, nearing a sharp interface's as the interface thins, and the
   instability at Re = 3000 converging on three grids.
+- Volumes of fluid (roadmap step 18): `VolumeOfFluid(; shape, tension, fluids, bcs, smoothing)`, a
+  `Scalar` with a `VolumeTracking`, tells two immiscible fluids apart by the fraction c of each cell
+  that one of them fills, its interface sharp. MAC2 reconstructs the interface in each cell as a
+  straight segment (PLIC) with the mixed Youngs-centred normal and advects it by Weymouth & Yue's
+  (2010) direction-split geometric sweeps, half a step at each step's start and end, which keep c
+  within [0, 1] and each fluid's volume to rounding. The surface tension is balanced-force
+  (Francois et al. 2006), with the curvature from height functions (Popinet 2009), so a drop comes
+  to rest to rounding. With `TwoFluids` the density follows c smoothed over the 3 × 3 cells around
+  each cell, the viscosity is harmonic in c, and every projection is settled by conjugate gradients
+  preconditioned by the fast pressure solve, which together carry the bubble of density ratio
+  1000. MAC2 tracks a volume fraction on uniform square cells, between walls and across periodic
+  sides; MAC4 and the DGSEM refuse it (`supports_volume_of_fluid` and `advect_interface!` in the
+  interface, and `settle_pressure!` takes a tolerance `rtol`). Runs without one are unchanged, bit
+  for bit.
+- `DamBreak(; length, height, a, g, ρ, μ, σ)`: Martin & Moyce's (1952) collapsing water column;
+  `StaticDrop` and `RisingBubble` take `vof = true`; `interface_segments(state, pb)`,
+  `interface_curvature(state, pb)` and `advect_fraction(shape, ψ; N, tend, steps)`, which advects a
+  volume fraction alone in the velocity of a stream function.
+- The interface advection example: on Rider & Kothe's (1998) single vortex and Zalesak's slotted
+  disk each fluid's volume is kept to rounding, the vortex's interface comes back within 0.087,
+  0.019 and 0.0061 of the circle on 64, 128 and 256 cells, and Zalesak's disk within 1.0 to 1.7
+  cells of its shape after a turn, at the slot's corners.
+- The static drop and the rising bubbles with a volume fraction. The drop's pressure jump is within
+  0.781%, 0.189% and 0.0467% of Laplace's σ/R on 32, 64 and 128 cells, converging at second order,
+  and the drop comes to rest to rounding, with densities 1 and 0.1 too. Both bubbles are nearer the
+  FEATFLOW groups' than with the phase field: case 1 on 256 × 512 cells within 0.13% of TP2D's
+  benchmark quantities, and case 2, density ratio 1000, its first peak 0.7% below TP2D's and its
+  centre of mass at t = 3 0.29% above, with the second peak of the rise velocity on every grid.
+- The dam break example, against Martin & Moyce (1952), water and air on 80 × 40 to 320 × 160
+  cells: the residual column within 0.019 of their heights at every time they give, and the front
+  ahead of theirs by 0.27 in their time where their records were normalized, of the size of the
+  uncertainty in their time origin, and by 0.11 to 0.21 later.
 
 ### Changed
 
