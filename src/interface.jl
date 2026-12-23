@@ -83,6 +83,21 @@ scalar_error(d::Discretization, st, pb, t) = missing_method(:scalar_error, d)
 # scalars; the time schemes call it at a (sub)step's start, with the other explicit terms.
 supports_buoyancy(d::Discretization, pb) = !has_buoyancy(pb)
 add_buoyancy!(F, d::Discretization, ws, st, pb, t) = missing_method(:add_buoyancy!, d)
+# Optional: phase fields (phase_field.jl), called only for a problem with a scalar that is one, of
+# mobility M, interface width ε and λ = 3σε/(2√2) for its surface tension σ. N and B (like
+# scalar_fields(st)) = M ∇²(λφ³/ε²), the part of each phase field φ's Cahn–Hilliard term that is
+# not linear, and ∇²∇²φ, from the state at time t; the entries of the other scalars are left alone.
+# Returns, like scalar_diffusion!, N's largest diffusivity, 3Mλφ²/ε² for the largest φ² (zero for
+# the other scalars), of which RK3CN takes a constant part implicitly.
+supports_phase_field(d::Discretization, pb) = !has_phase_field(pb)
+phase_field_terms!(N, B, d::Discretization, ws, st, pb, t) = missing_method(:phase_field_terms!, d)
+# Replace each phase field φ by the solution of (I - h (a_k - Mλ/ε²) ∇² + h Mλ ∇²∇²) φ = φ, a holding
+# one coefficient per scalar (zero, or with RK3CN the diffusivity plus the constant part of N's). The
+# other scalars are left alone, and implicit_scalar_diffusion! leaves the phase fields alone.
+implicit_phase_field!(d::Discretization, ws, st, h, a, pb, t) = missing_method(:implicit_phase_field!, d)
+# F (like the velocity) .+= the capillary force μ∇φ of every phase field, μ = (λ/ε²)(φ³ - φ) - λ∇²φ
+# its chemical potential from the state's φ; the time schemes call it with add_buoyancy!.
+add_capillary_force!(F, d::Discretization, ws, st, pb, t) = missing_method(:add_capillary_force!, d)
 # Optional: a variable viscosity (viscosity.jl), called only for a problem with a viscosity model,
 # in place of laplacian! in the explicit terms. S (like the velocity) = discrete ∇·[2ν S(u)], ν being
 # the model's at time t along the state's velocity; returns the largest ν it took, of which RK3CN
@@ -157,6 +172,9 @@ function check_scalars(d::Discretization, pb)
     supports_buoyancy(d, pb) ||
         error("$(nameof(typeof(d))) does not let scalars push the flow, but a scalar of $(nameof(typeof(pb))) has a ",
               "buoyancy: a discretization applies it only if it extends IncompressibleCFD.supports_buoyancy (MAC2 and the DGSEM do)")
+    supports_phase_field(d, pb) ||
+        error("$(nameof(typeof(d))) does not carry phase fields, but a scalar of $(nameof(typeof(pb))) is one: a ",
+              "discretization carries them only if it extends IncompressibleCFD.supports_phase_field (MAC2 does)")
     return nothing
 end
 

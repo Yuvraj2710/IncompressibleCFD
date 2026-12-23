@@ -198,7 +198,10 @@ scalar_diffusion!(S, d::MAC2, ws::MACWorkspace, st::Fields, pb::Problem, t) =
 add_scalar_sources!(F, d::MAC2, ws::MACWorkspace, pb::Problem, t) =
     (map((Fc, s) -> add_scalar_source!(Fc, ws.grid, s, t), F, ws.scalars); nothing)
 implicit_scalar_diffusion!(d::MAC2, ws::MACWorkspace, st::Fields, c, pb::Problem, t) =
-    (map((C, fd, s, ck) -> scalar_implicit!(C, fd, ws.sr, st.grid, s.bcs, ck, t), st.C, ws.shz, ws.scalars, c); nothing)
+    (map((C, fd, s, ck) -> diffuse_implicitly!(C, fd, ws.sr, st.grid, s, ck, t), st.C, ws.shz, ws.scalars, c); nothing)
+# A phase field's diffusion is part of its own implicit solve (implicit_phase_field!, phase_field.jl).
+diffuse_implicitly!(C, fd, R, g::Grid, s::Scalar, c, t) =
+    s.cahn_hilliard === nothing ? scalar_implicit!(C, fd, R, g, s.bcs, c, t) : nothing
 add_buoyancy!(F::Tuple, d::MAC2, ws::MACWorkspace, st::Fields, pb::Problem, t) =
     (map((C, s) -> add_buoyancy!(F[1], F[2], C, st.grid, s.buoyancy), st.C, ws.scalars); nothing)
 

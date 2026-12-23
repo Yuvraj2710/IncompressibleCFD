@@ -7,6 +7,14 @@
 # the explicit terms in Euler, AB2 and RK3, and in RK3CN's Crank–Nicolson half as described below;
 # without one, that code compiles away too.
 #
+# A phase field (phase_field.jl) adds the Cahn–Hilliard terms M∇²μ = N - (Mλ/ε²)∇²φ - Mλ∇⁴φ,
+# N = (Mλ/ε²)∇²φ³, to its scalar's, and the capillary force μ∇φ to the velocity's explicit terms,
+# from the fields at the (sub)step's start. RK3CN takes them as it takes a variable viscosity: N less
+# D0∇²φ, D0 = 1.2 × 3(Mλ/ε²) max φ² at the substep's start, explicitly in a predictor–corrector, and
+# the rest, D0∇² - (Mλ/ε²)∇² - Mλ∇⁴ with the diffusivity's κ∇², by Crank–Nicolson, one solve of
+# I - h(a - Mλ/ε²)∇² + hMλ∇⁴ (solve_biharmonic!). Euler, AB2 and RK3 take N and κ∇²φ explicitly
+# and the rest by backward Euler over each (sub)step: first order in time.
+#
 # With a variable density ρ (density.jl) the viscous term V(u) is divided by ρ, the density at the
 # term's time, and takes the variable viscosity's path even with a constant ν (as (ν/ρ)∇²u). The
 # pressure term (1/ρ)∇p is split as Dodd & Ferrante (2014) split it: with a constant ρ0, at most the
@@ -60,6 +68,8 @@ struct TimeWorkspace{T<:Tuple, A<:AbstractArray, S, Q, R}
     Cs::S                       # the same for the scalars
     Ls::S
     Ss::S                       # diffusion with a variable diffusivity (variable_diffusion)
+    Ns::S                       # a phase field's explicit Cahn–Hilliard term (phase_field_terms!)
+    Bs::S                       # and the biharmonic in its implicit part
     Fs::S
     Fsprev::S
     olds::S                     # every scalar before the step, for the residual
@@ -68,8 +78,8 @@ struct TimeWorkspace{T<:Tuple, A<:AbstractArray, S, Q, R}
 end
 TimeWorkspace(u::Tuple, c = (), p = nothing) =
     TimeWorkspace(map(zero, u), map(zero, u), map(zero, u), map(zero, u), map(zero, u), similar(first(u)),
-                  map(zero, c), map(zero, c), map(zero, c), map(zero, c), map(zero, c), map(zero, c),
-                  p === nothing ? nothing : zero(p), p === nothing ? nothing : ntuple(_ -> zero(p), 3))
+                  map(zero, c), map(zero, c), map(zero, c), map(zero, c), map(zero, c), map(zero, c), map(zero, c),
+                  map(zero, c), p === nothing ? nothing : zero(p), p === nothing ? nothing : ntuple(_ -> zero(p), 3))
 
 # f(x, y, ...) for each scalar, with x, y, ... its entries of the NamedTuples (or tuples) xs, all
 # named alike. `map` unrolls over them, where a loop over zip(xs...) may allocate once there are
@@ -93,7 +103,7 @@ function scalar_terms!(tw, d, ws, st, pb, t, laplacian = true)
 end
 
 # Fs = -C + κ L (or -C + S with a variable diffusivity) + sources for each scalar; with implicit
-# diffusion, the diffusion is left out.
+# diffusion, the diffusion is left out, and otherwise a phase field's N joins it.
 function scalar_rhs!(tw, d, ws, pb, t, implicit)
     if implicit
         each_scalar((F, C) -> (@. F = -C; nothing), tw.Fs, tw.Cs)
@@ -102,6 +112,8 @@ function scalar_rhs!(tw, d, ws, pb, t, implicit)
     else
         each_scalar((F, C, L, κ) -> (@. F = -C + κ * L; nothing), tw.Fs, tw.Cs, tw.Ls, diffusivities(pb))
     end
+    has_phase_field(pb) && !implicit &&
+        each_scalar((F, N, s) -> (s.cahn_hilliard === nothing || (F .+= N); nothing), tw.Fs, tw.Ns, scalars(pb))
     add_scalar_sources!(tw.Fs, d, ws, pb, t)
     return nothing
 end
@@ -121,6 +133,46 @@ function advance_scalars!(cs, tw, dt, a, b, c, κs, variable)
                     tw.Ls, κs)
     end
     each_scalar((Fp, F) -> (Fp .= F; nothing), tw.Fsprev, tw.Fs)
+    return nothing
+end
+
+# RK3CN's explicit half of a phase field's Cahn–Hilliard term, φ += h (N - (Mλ/ε²) Lφ - Mλ L²φ) with
+# h = α_k dt (its diffusion's half joins the other scalars', in advance_scalars!).
+function phase_field_half!(cs, tw, h, pb)
+    each_scalar(cs, tw.Ns, tw.Ls, tw.Bs, scalars(pb)) do X, N, L, B, s
+        ch = s.cahn_hilliard
+        ch === nothing && return nothing
+        Mλ = ch.mobility * mixing_energy(ch)
+        a = Mλ / ch.width^2
+        @. X += h * (N - a * L - Mλ * B)
+        return nothing
+    end
+    return nothing
+end
+
+# RK3CN's predictor for a phase field, as predict_scalars! is for a variable diffusivity: N is split
+# as D₀ Lφ + (N - D₀ Lφ), D₀ = IMPLICIT_FRACTION × its largest diffusivity at the substep's start,
+# whose first part joins the implicit solve. From φ holding R = φ_{k-1} + the substep's explicit
+# terms + the Cahn–Hilliard term's half at φ_{k-1}, and Ns and Ls holding N and Lφ there: solves
+# (I - h A₀) φ* = R + h (N - D₀ L)(φ_{k-1}), A₀ the linear operator with a = κ + D₀ (implicit_phase_field!),
+# then leaves φ = R + h (N - D₀ L)(φ*) for the corrector's solve. R waits in Cs, spent.
+function predict_phase_field!(st, tw, ws, d, pb, t, h, D0s, as)
+    cs = scalar_fields(st)
+    each_scalar(tw.Cs, cs, tw.Ns, tw.Ls, D0s, scalars(pb)) do R, X, N, L, D0, s
+        s.cahn_hilliard === nothing && return nothing
+        R .= X
+        @. X += h * (N - D0 * L)
+        return nothing
+    end
+    implicit_phase_field!(d, ws, st, h, as, pb, t)
+    apply_scalar_bc!(d, ws, st, pb, t)
+    phase_field_terms!(tw.Ns, tw.Bs, d, ws, st, pb, t)
+    scalar_laplacian!(tw.Ls, d, ws, st, pb, t)
+    each_scalar(cs, tw.Cs, tw.Ns, tw.Ls, D0s, scalars(pb)) do X, R, N, L, D0, s
+        s.cahn_hilliard === nothing && return nothing
+        @. X = R + h * (N - D0 * L)
+        return nothing
+    end
     return nothing
 end
 
@@ -194,10 +246,12 @@ function advance!(st, tw::TimeWorkspace, ws, d::Discretization, pb::Problem, ts:
     has_variable_density(pb) && update_density!(d, ws, st, pb, t)
     viscous_terms!(tw, d, ws, st, pb, t)
     isempty(cs) || scalar_terms!(tw, d, ws, st, pb, t, false)
+    has_phase_field(pb) && phase_field_terms!(tw.Ns, tw.Bs, d, ws, st, pb, t)
     a, b = ab_coeffs(ts, it)
     explicit_rhs!(tw, nu, pb)
     has_forcing(pb) && add_forcing!(tw.F, d, ws, pb, t)
     has_buoyancy(pb) && add_buoyancy!(tw.F, d, ws, st, pb, t)
+    has_phase_field(pb) && add_capillary_force!(tw.F, d, ws, st, pb, t)
     for (X, F, Fp) in zip(u, tw.F, tw.Fprev)
         X .+= dt .* (a .* F .+ b .* Fp)
     end
@@ -209,6 +263,7 @@ function advance!(st, tw::TimeWorkspace, ws, d::Discretization, pb::Problem, ts:
         advance_scalars!(cs, tw, dt, a, b)
     end
     t += dt
+    has_phase_field(pb) && implicit_phase_field!(d, ws, st, dt, map(_ -> 0.0, scalars(pb)), pb, t)
     isempty(cs) || apply_scalar_bc!(d, ws, st, pb, t)
     pressure_predictor!(tw, d, ws, st, pb, -dt, t, 1)     # incremental: old pressure gradient
     apply_bc!(d, st, pb, t)
@@ -296,12 +351,14 @@ function advance!(st, tw::TimeWorkspace, ws, d::Discretization, pb::Problem, ts:
             laplacian!(tw.L, d, ws, st, pb, t)
         end
         κs = isempty(cs) ? diffusivities(pb) : scalar_terms!(tw, d, ws, st, pb, t, implicit)
+        Ds = has_phase_field(pb) ? phase_field_terms!(tw.Ns, tw.Bs, d, ws, st, pb, t) : nothing
         if implicit                               # F holds the explicit terms only
             for (F, C) in zip(tw.F, tw.C)
                 @. F = -C
             end
             has_forcing(pb) && add_forcing!(tw.F, d, ws, pb, t)
             has_buoyancy(pb) && add_buoyancy!(tw.F, d, ws, st, pb, t)
+            has_phase_field(pb) && add_capillary_force!(tw.F, d, ws, st, pb, t)
             if variable
                 for (X, F, Fp, S) in zip(u, tw.F, tw.Fprev, tw.S)
                     @. X += dt * (γ * F + ρ * Fp + α * S)
@@ -315,6 +372,7 @@ function advance!(st, tw::TimeWorkspace, ws, d::Discretization, pb::Problem, ts:
             explicit_rhs!(tw, nu, pb)
             has_forcing(pb) && add_forcing!(tw.F, d, ws, pb, t)
             has_buoyancy(pb) && add_buoyancy!(tw.F, d, ws, st, pb, t)
+            has_phase_field(pb) && add_capillary_force!(tw.F, d, ws, st, pb, t)
             for (X, F, Fp) in zip(u, tw.F, tw.Fprev)
                 @. X += dt * (γ * F + ρ * Fp)
             end
@@ -325,12 +383,23 @@ function advance!(st, tw::TimeWorkspace, ws, d::Discretization, pb::Problem, ts:
         if !isempty(cs)
             scalar_rhs!(tw, d, ws, pb, t, implicit)
             implicit ? advance_scalars!(cs, tw, dt, γ, ρ, α, κs, variable_diffusion(pb)) : advance_scalars!(cs, tw, dt, γ, ρ)
+            implicit && has_phase_field(pb) && phase_field_half!(cs, tw, α * dt, pb)
         end
         t += 2α * dt
         if implicit && !isempty(cs)
             κ0s = variable_diffusion(pb) ? map(κ -> IMPLICIT_FRACTION * κ, κs) : κs
             variable_diffusion(pb) && predict_scalars!(st, tw, ws, d, pb, t, α * dt, κ0s)
             implicit_scalar_diffusion!(d, ws, st, map(κ -> α * dt * κ, κ0s), pb, t)
+        end
+        if has_phase_field(pb)
+            if implicit
+                D0s = map(D -> IMPLICIT_FRACTION * D, Ds)
+                as = map(+, κs, D0s)
+                predict_phase_field!(st, tw, ws, d, pb, t, α * dt, D0s, as)
+                implicit_phase_field!(d, ws, st, α * dt, as, pb, t)
+            else
+                implicit_phase_field!(d, ws, st, 2α * dt, map(_ -> 0.0, Ds), pb, t)
+            end
         end
         isempty(cs) || apply_scalar_bc!(d, ws, st, pb, t)
         pressure_predictor!(tw, d, ws, st, pb, -2α * dt, t, k)
@@ -367,6 +436,7 @@ function initial_pressure!(st, tw, ws, d, pb, t, dt)
     explicit_rhs!(tw, viscosity(pb), pb)
     has_forcing(pb) && add_forcing!(tw.F, d, ws, pb, t)
     has_buoyancy(pb) && add_buoyancy!(tw.F, d, ws, st, pb, t)
+    has_phase_field(pb) && add_capillary_force!(tw.F, d, ws, st, pb, t)
     for (X, F) in zip(u, tw.F)
         X .+= dt .* F
     end

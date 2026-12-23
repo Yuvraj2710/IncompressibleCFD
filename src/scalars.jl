@@ -52,10 +52,30 @@ end
 # The force per unit of c - c₀, -β g.
 buoyancy_vector(b::Buoyancy) = (-b.expansion * b.gravity[1], -b.expansion * b.gravity[2])
 
+# A phase field's Cahn–Hilliard dynamics (phase_field.jl): the scalar φ tells two immiscible fluids
+# apart, 1 in one and -1 in the other, and the equation keeps the interface between them sharp,
+# ε wide, while φ diffuses with the mobility M down the gradient of its chemical potential, through
+# which the surface tension σ pushes the flow.
+struct CahnHilliard
+    mobility::Float64                   # M
+    width::Float64                      # ε
+    tension::Float64                    # σ
+end
+function CahnHilliard(; mobility::Real, width::Real, tension::Real)
+    for (name, v) in (("mobility", mobility), ("interface width", width), ("surface tension", tension))
+        isfinite(v) && v > 0 || throw(ArgumentError("a phase field's $name must be positive and finite; got $v"))
+    end
+    return CahnHilliard(Float64(mobility), Float64(width), Float64(tension))
+end
+# λ, the mixing energy in the chemical potential μ = (λ/ε²)(φ³ - φ) - λ∇²φ, for which the interface's
+# free energy per unit length is σ (phase_field.jl).
+mixing_energy(ch::CahnHilliard) = 3 * ch.tension * ch.width / (2 * sqrt(2))
+
 # In a turbulent flow (turbulence.jl) the scalar diffuses with κ + ν_t/σ_t, ν_t the model's eddy
 # viscosity and σ_t the turbulent Prandtl number (a turbulent Schmidt number for a species):
-# turbulent_prandtl, 0.9 by default, the usual value for heat in air.
-struct Scalar{B<:NamedTuple, S, I, E, G<:Union{Nothing, Buoyancy}}
+# turbulent_prandtl, 0.9 by default, the usual value for heat in air. A phase field obeys the
+# Cahn–Hilliard equation, its diffusivity, zero as a rule, adding to it.
+struct Scalar{B<:NamedTuple, S, I, E, G<:Union{Nothing, Buoyancy}, H<:Union{Nothing, CahnHilliard}}
     diffusivity::Float64        # κ
     bcs::B                      # one condition per side: (; south, east, north, west)
     source::S                   # s(x, y, t), or nothing
@@ -63,14 +83,16 @@ struct Scalar{B<:NamedTuple, S, I, E, G<:Union{Nothing, Buoyancy}}
     exact::E                    # c(x, y, t), or nothing
     buoyancy::G                 # Buoyancy, through which the scalar pushes the flow, or nothing
     turbulent_prandtl::Float64  # σ_t
+    cahn_hilliard::H            # CahnHilliard for a phase field, or nothing
 end
 function Scalar(; diffusivity::Real, bcs::NamedTuple, source = nothing, initial = nothing, exact = nothing,
-                buoyancy::Union{Nothing, Buoyancy} = nothing, turbulent_prandtl::Real = 0.9)
+                buoyancy::Union{Nothing, Buoyancy} = nothing, turbulent_prandtl::Real = 0.9,
+                cahn_hilliard::Union{Nothing, CahnHilliard} = nothing)
     isfinite(diffusivity) && diffusivity >= 0 ||
         throw(ArgumentError("a scalar's diffusivity must be finite and nonnegative; got $diffusivity"))
     isfinite(turbulent_prandtl) && turbulent_prandtl > 0 ||
         throw(ArgumentError("a scalar's turbulent Prandtl number must be positive and finite; got $turbulent_prandtl"))
-    return Scalar(Float64(diffusivity), bcs, source, initial, exact, buoyancy, Float64(turbulent_prandtl))
+    return Scalar(Float64(diffusivity), bcs, source, initial, exact, buoyancy, Float64(turbulent_prandtl), cahn_hilliard)
 end
 
 scalars(::Problem) = (;)
@@ -82,6 +104,9 @@ variable_diffusion(pb) = has_scalars(pb) && has_turbulence(pb)
 # Whether a scalar pushes the flow, in which case the time schemes call add_buoyancy!. `map` over
 # the scalars' types unrolls, so this folds to a constant.
 has_buoyancy(pb) = any(map(s -> s.buoyancy !== nothing, values(scalars(pb))))
+# Whether a scalar is a phase field, in which case the time schemes take its Cahn–Hilliard terms and
+# add its capillary force; this folds to a constant too.
+has_phase_field(pb) = any(map(s -> s.cahn_hilliard !== nothing, values(scalars(pb))))
 
 # Every scalar of pb must have an exact solution for its error to be taken.
 function check_exact_scalars(pb)
@@ -106,7 +131,14 @@ function validate_scalars(pb)
             (bcs[side] isa Periodic) == (flow[side] isa Periodic) ||
                 error("a scalar is periodic on the sides where the flow is, and only there; scalar $name has ",
                       "$(nameof(typeof(bcs[side]))) on the $side side, where the flow has $(nameof(typeof(flow[side])))")
+            s.cahn_hilliard === nothing || bcs[side] isa Periodic || bcs[side] isa Neumann && bcs[side].derivative === zero_gradient ||
+                error("a phase field's sides are Neumann(), through which neither it nor its chemical potential ",
+                      "flows, or Periodic; the $side side of phase field $name is not")
         end
+    end
+    if has_phase_field(pb)
+        has_turbulence(pb) && error("a phase field cannot be carried by a turbulent flow")
+        has_variable_density(pb) && error("the fluids of a phase field have the same density")
     end
     return sc
 end

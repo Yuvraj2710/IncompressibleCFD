@@ -48,7 +48,7 @@ function time_step(d, pb, ts, dt)
               has_variable_viscosity(pb) ? "viscosity between $(join(viscosity_bounds(pb), " and "))" : "viscosity $(viscosity(pb))",
               has_variable_density(pb) ? ", density between $(join(density_bounds(pb), " and "))" : "",
               has_scalars(pb) ? ", scalar diffusivities $(diffusivities(pb))" : "", "); pass dt explicitly",
-              ts isa Union{Euler, AB2} && any(iszero, diffusivities(pb)) ?
+              ts isa Union{Euler, AB2} && any(s -> iszero(s.diffusivity) && s.cahn_hilliard === nothing, scalars(pb)) ?
                   ". Euler and AB2 have a default step for a scalar without diffusion only if a TVD limiter " *
                   "convects it (MAC2(n; scalar_scheme = VanLeer())); RK3 and RK3CN have one with any scheme" : "")
     return dt_
