@@ -14,9 +14,9 @@ const COLUMN = (H = [0.94, 0.89, 0.83, 0.78, 0.72, 0.67, 0.61, 0.56, 0.50, 0.44,
 
 # The surge front, the length of water along the bottom row of cells (in units of a, Z), and the
 # residual column's height, that of the water in the column of cells along the west wall over the
-# column's initial height 2a (H).
-front(st) = (C = st.C.c; st.grid.dx * sum(@view C[2:end-1, 2]))
-column_height(st) = (C = st.C.c; st.grid.dy * sum(@view C[2, 2:end-1]) / 2)
+# column's initial height 2a (H): of the volume fraction c, or of the level set ψ.
+front(st, name = :c) = (C = st.C[name]; st.grid.dx * sum(@view C[2:end-1, 2]))
+column_height(st, name = :c) = (C = st.C[name]; st.grid.dy * sum(@view C[2, 2:end-1]) / 2)
 
 # Linear interpolation of the samples ys at ascending xs.
 function interpolate(xs, ys, x)
@@ -26,14 +26,16 @@ function interpolate(xs, ys, x)
 end
 
 # The column's collapse on 2N × N cells by RK3CN at its default step from rest to tend, convected
-# with van Leer's limiter: the front and the residual column recorded every 0.01.
-function run_dam(N; tend = 2.5)
-    pb = DamBreak()
+# with van Leer's limiter, the water a volume fraction or, with level_set = true, a conservative
+# level set: the front and the residual column recorded every 0.01.
+function run_dam(N; tend = 2.5, level_set = false)
+    pb = DamBreak(; level_set)
+    name = level_set ? :ψ : :c
     t, Z, H = Float64[], Float64[], Float64[]
     next = Ref(0.0)
     function record(st, τ, it)
         τ >= next[] - 1e-9 || return nothing
-        push!(t, τ); push!(Z, front(st)); push!(H, column_height(st))
+        push!(t, τ); push!(Z, front(st, name)); push!(H, column_height(st, name))
         next[] += 0.01
         return nothing
     end
