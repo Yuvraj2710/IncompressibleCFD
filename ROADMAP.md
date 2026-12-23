@@ -747,15 +747,15 @@ p − p̂ is the whole pressure there: `settle_pressure!` repeats it, the veloci
 increment over ρ rather than ρ0, until the increments vanish. Without it AB2, RK3 and RK3-CN were
 first order (1.04 to 1.06). Each repetition shrinks the error by at least 1 − ρ0/ρmax: 47 to 51
 repetitions reach 10⁻¹¹ with a threefold density, but the 1000:1 of Phase 5 would take some
-25 000. There a conjugate gradient preconditioned by the constant-coefficient solve, taking of the
-order of √(ρmax/ρ0) times fewer, should replace the repetitions. RK3-CN takes 1.2 νmax/ρmin
-implicitly, and corrects the pressure for it with ν/ρ where the pressure lives (2ν/ρ with a
-viscosity model, see above). A density that the flow does not carry conserves no mass unless the
-flow runs along its contours, so a prescribed one suits manufactured solutions and flows such as a
-stratified fluid at rest. RK3-CN's first step starts from the pressure that balances the initial
+25 000. A conjugate gradient preconditioned by the constant-coefficient solve replaces them since
+step 17, in about 35 iterations at 10:1 and 350 at 1000:1, of the order of √(ρmax/ρ0). RK3-CN takes
+1.2 νmax/ρmin implicitly, and corrects the pressure for it with ν/ρ where the pressure lives (2ν/ρ
+with a viscosity model, see above). A density that the flow does not carry conserves no mass unless
+the flow runs along its contours, so a prescribed one suits manufactured solutions and flows such as
+a stratified fluid at rest. RK3-CN's first step starts from the pressure that balances the initial
 state, found by a projected Euler step: from the pressure zero, its implicit viscous solve saw the
-weight of a fluid at rest before the projection did and set it moving (by 3 × 10⁻⁵ on 12 × 16
-cells with dt = 0.01 and ν = 0.01), with a constant density as with a variable one.
+weight of a fluid at rest before the projection did and set it moving (by 3 × 10⁻⁵ on 12 × 16 cells
+with dt = 0.01 and ν = 0.01), with a constant density as with a variable one.
 
 **Stretched grids** (step 10). The control volume of a velocity on a face is made of halves of
 the two cells either side of the face, so its other two sides cut through both cells. The

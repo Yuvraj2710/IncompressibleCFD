@@ -95,13 +95,15 @@ end
 # The first projection of a run starts from the pressure zero; settled, it is the projection with
 # the coefficient 1/ρ: the velocity changed by -dt (1/ρ)∇p for the pressure p it leaves, and as
 # divergence-free as the sides allow (all inflows, whose fluxes do not balance, leave the same
-# divergence as a projection with a constant coefficient). The density varies threefold, so each
-# repetition shrinks the error by at least 2/3: fewer than 62 reach 10⁻¹¹ (47 to 51 observed).
+# divergence as a projection with a constant coefficient). The density varies threefold. The
+# conjugate gradients take fewer than 30 iterations (16 or 17 observed), and the repetition that
+# checks them finds nothing left. With the conjugate-gradient pressure solver, on its walls and
+# inflows, the projection is repeated alone, each repetition shrinking the error by at least 2/3:
+# fewer than 62 reach 10⁻¹¹ (49 or 50 observed).
 @testset "the first projection settles to the one with the coefficient 1/ρ" begin
     model = PrescribedDensity((x, y, t) -> 1 + 0.5 * sin(2π * x + 0.5) * cos(2π * y + 0.9); bounds = (0.5, 1.5))
-    for (k, bcs) in enumerate(MIXED)
+    function settles(k, bcs, d, most)
         pb = WithDensity(WithBCs(LidDrivenCavity(), bcs), model)
-        d = MAC2(12, 8)
         st, ws = ICFD.initial_state(d, pb), ICFD.workspace(d, pb, AB2())
         g, rng, dt, t = st.grid, MersenneTwister(k), 0.1, 0.3
         ICFD.update_density!(d, ws, st, pb, t)
@@ -112,13 +114,19 @@ end
         ICFD.project!(d, ws, st, dt, pb, t)
         ICFD.update_pressure!(d, ws, st, 0.0)
         div0 = ICFD.max_divergence(d, ws, st)
-        @test ICFD.settle_pressure!(d, ws, st, dt, pb, t) < 62
+        @test ICFD.settle_pressure!(d, ws, st, dt, pb, t) < most
         Gu, Gv = zero(st.U), zero(st.V)
         ICFD.add_pressure_gradient!(Gu, Gv, st.P, g, dt, ws.dens.iu, ws.dens.iv)
         scale = max(maximum(abs, Gu), maximum(abs, Gv))
         @test maximum(abs(U0[i, j] - st.U[i, j] - Gu[i, j]) for i in ICFD.u_unknowns(g), j in 2:g.Ny+1) < 1e-9 * scale
         @test maximum(abs(V0[i, j] - st.V[i, j] - Gv[i, j]) for i in 2:g.Nx+1, j in ICFD.v_unknowns(g)) < 1e-9 * scale
         @test ICFD.max_divergence(d, ws, st) < div0 + 1e-12
+    end
+    for (k, bcs) in enumerate(MIXED)
+        settles(k, bcs, MAC2(12, 8), 30)
+    end
+    for k in (1, 2, 9)                      # walls, free-slip walls and inflows
+        settles(k, MIXED[k], MAC2(12, 8; psolver = :cg), 62)
     end
 end
 
