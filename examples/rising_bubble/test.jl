@@ -22,6 +22,17 @@ include(joinpath(@__DIR__, "helpers.jl"))
     P, A = contour(φ, N)
     @test P ≈ 2π * 0.25 rtol = 2e-3
     @test A ≈ π * 0.25^2 rtol = 5e-3
+    # the same circle as a volume fraction, at rest, and one moved off the grid's nodes, whose
+    # perimeter the PLIC segments give within 0.3%: centred at a node, the circle runs nearly along
+    # a cell's side in the 8 cells next to the ends of its axes, where they fall short (helpers.jl)
+    pb = RisingBubble(case = 1, vof = true)
+    st = IncompressibleCFD.initial_state(MAC2(N, 2N), pb)
+    q = vof_quantities(st, pb, N)
+    @test q.yc ≈ 0.5 && q.vc == 0 && 1.02 < q.circ < 1.035
+    IncompressibleCFD.initial_fractions!(st.C.c, st.grid, IncompressibleCFD.Disk(0.5 + 0.3h, 0.5 + 0.7h, 0.25, false))
+    q = vof_quantities(st, pb, N)
+    @test isapprox(q.yc, 0.5 + 0.7h; rtol = 1e-4)
+    @test q.circ ≈ 1 rtol = 3e-3
 end
 
 # Both cases on 64 × 128 cells from rest to t = 3 (a few seconds each), against TP2D's finest
@@ -37,4 +48,19 @@ end
     b2 = benchmark(run_bubble(2, 64).series)
     @test abs(b2.v1 / 0.2524 - 1) < 0.05
     @test abs(b2.yc / 1.1380 - 1) < 0.06
+end
+
+# The same with a volume fraction (about ten seconds each), nearer TP2D's: case 1 has its peak rise
+# velocity within 1% of 0.2417 (observed 0.33% above), its centre of mass at t = 3 within 0.5% of
+# 1.0813 (0.23% above) and its least circularity within 0.5% of 0.9012 (0.20% below); case 2 its
+# first peak within 2% of 0.2524 (0.95% below) and its centre of mass within 1% of 1.1380 (0.30%
+# above).
+@testset "the bubbles as a volume fraction on 64 × 128 cells" begin
+    b1 = benchmark(run_bubble(1, 64; vof = true).series)
+    @test abs(b1.v1 / 0.2417 - 1) < 0.01
+    @test abs(b1.yc / 1.0813 - 1) < 0.005
+    @test abs(b1.c_min / 0.9012 - 1) < 0.005
+    b2 = benchmark(run_bubble(2, 64; vof = true).series)
+    @test abs(b2.v1 / 0.2524 - 1) < 0.02
+    @test abs(b2.yc / 1.1380 - 1) < 0.01
 end
