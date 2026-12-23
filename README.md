@@ -320,7 +320,9 @@ extending `IncompressibleCFD.density_bounds(model)`. MAC2 keeps its pressure equ
 coefficient and its fast solves, splitting the pressure term as Dodd & Ferrante (2014) do (see the
 [roadmap's notes](ROADMAP.md#notes-for-implementers)). Euler stays first order in time and the
 other schemes are second order, RK3 included. A run without a density repeats the earlier
-arithmetic bit for bit. MAC4 and the DGSEM refuse a variable density.
+arithmetic bit for bit. The run's first projection settles by conjugate gradients preconditioned by
+the fast solve, which a repetition of the projection then checks, or with the conjugate-gradient
+pressure solver by repetitions alone. MAC4 and the DGSEM refuse a variable density.
 
 A **turbulence model** closes the Reynolds-averaged equations with an eddy viscosity ν_t, which
 joins the fluid's own in the stress, ∇·[2(ν + ν_t) S(u)]. `KEpsilon()` is the standard k-ε model

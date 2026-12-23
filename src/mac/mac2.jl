@@ -188,13 +188,23 @@ end
 # ρ0, until the increments vanish. That converges to the projection with the variable coefficient,
 # the error shrinking at least as 1 - ρ0/ρmax per repetition. The increments vanish to rtol of the
 # pressure, or of the pressure ρ0 |u| h/dt whose increment moves the velocity by about |u| (a flow
-# needing no pressure has one of rounding size); returns how many repetitions it took.
+# needing no pressure has one of rounding size); returns how many repetitions it took. With the
+# fast pressure solve and no solid blocks, conjugate gradients first find nearly the same
+# projection in far fewer iterations (settle_pressure_cg!, mac/density.jl), and the repetitions,
+# a projection and its increment over ρ0 started from it, finish it; the count is then theirs and
+# the iterations'.
 function settle_pressure!(d::MAC2, ws::MACWorkspace, st::Fields, dt, pb::Problem, t; rtol = 1e-11, maxit = 2000)
     df, g = ws.dens, st.grid
     ρ0 = df.ρ0[]
+    its = 0
+    if ws.solver isa FFTSolver && g.solids isa NoSolids
+        its = settle_pressure_cg!(ws, st, dt, t; rtol)
+        project!(d, ws, st, dt, pb, t)
+        @. st.P += ρ0 * ws.Φ
+    end
     scale = ρ0 * max(maximum(abs, st.U), maximum(abs, st.V)) * min(min_width(g.xaxis), min_width(g.yaxis)) / dt
     for m in 1:maxit
-        ρ0 * maximum(abs, ws.Φ) <= rtol * max(maximum(abs, st.P), scale) && return m - 1
+        ρ0 * maximum(abs, ws.Φ) <= rtol * max(maximum(abs, st.P), scale) && return its + m - 1
         add_pressure_gradient!(st.U, st.V, ws.Φ, g, dt)
         add_pressure_gradient!(st.U, st.V, ws.Φ, g, -dt * ρ0, df.iu, df.iv)
         apply_bc!(st.U, st.V, g, ws.bcs, t)
@@ -203,7 +213,7 @@ function settle_pressure!(d::MAC2, ws::MACWorkspace, st::Fields, dt, pb::Problem
     end
     @warn "the first projection did not settle in $maxit repetitions, each shrinking its error by at least " *
           "1 - ρmin/ρmax: with so large a density ratio the run's first step is first-order accurate in time"
-    return maxit
+    return its + maxit
 end
 
 implicit_viscous!(d::MAC2, ws::MACWorkspace, st::Fields, c, pb::Problem, t) =

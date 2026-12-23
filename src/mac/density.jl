@@ -6,6 +6,26 @@
 # schemes update the density at the start and at the end of each (sub)step, the viscous term takes
 # the latest, and the pressure term the mean of the two, the density halfway through the (sub)step,
 # which keeps the steps second order when the density changes in time (one carried by the flow).
+# The conjugate gradients' arrays of settle_pressure_cg!, so that the first step allocates nothing:
+# the cells' areas, seven pressure-sized arrays and a velocity's two.
+struct SettleBuffers
+    area::Matrix{Float64}
+    q::Matrix{Float64}
+    e::Matrix{Float64}
+    r::Matrix{Float64}
+    z::Matrix{Float64}
+    p::Matrix{Float64}
+    Ap::Matrix{Float64}
+    b::Matrix{Float64}
+    Wu::Matrix{Float64}
+    Wv::Matrix{Float64}
+end
+function SettleBuffers(g::Grid)
+    Nx, Ny = g.Nx, g.Ny
+    area = [width(g.xaxis, i + 1) * width(g.yaxis, j + 1) for i in 1:Nx, j in 1:Ny]
+    return SettleBuffers(area, (zeros(Nx, Ny) for _ in 1:7)..., zeros(Nx + 1, Ny + 2), zeros(Nx + 2, Ny + 1))
+end
+
 struct DensityFields
     ρc::Matrix{Float64}             # ρ at the cell centres, ghosts included, (Nx+2) x (Ny+2)
     ρu::Matrix{Float64}             # ρ at the unknown U faces, from the last update
@@ -15,10 +35,11 @@ struct DensityFields
     iu::Matrix{Float64}             # 1/ρ of the pressure term at the U faces, 2/(ρu0 + ρu)
     iv::Matrix{Float64}
     ρ0::Base.RefValue{Float64}      # the pressure equation's constant density: the least of the pressure term's
+    cg::SettleBuffers
 end
 DensityFields(g::Grid) = DensityFields(ones(g.Nx + 2, g.Ny + 2), ones(g.Nx + 1, g.Ny + 2), ones(g.Nx + 2, g.Ny + 1),
                                        ones(g.Nx + 1, g.Ny + 2), ones(g.Nx + 2, g.Ny + 1),
-                                       ones(g.Nx + 1, g.Ny + 2), ones(g.Nx + 2, g.Ny + 1), Ref(1.0))
+                                       ones(g.Nx + 1, g.Ny + 2), ones(g.Nx + 2, g.Ny + 1), Ref(1.0), SettleBuffers(g))
 
 @inline density_at(model, g::Grid, C, i, j, t) = model(centre(g, i, j)..., t, map(c -> @inbounds(c[i, j]), C))
 
@@ -95,3 +116,81 @@ function add_pressure_gradient!(U, V, P, g::Grid, c, iu, iv)
     end
     return nothing
 end
+
+# settle_pressure!'s start by preconditioned conjugate gradients (MAC2 with the fast pressure
+# solve and no solid blocks): rather than repeat the projection, solve for the pressure q of the
+# projection with the variable coefficient, ∇·(β∇q) = ∇·u*/dt, β = 1/ρ̄ (df.iu, df.iv), u* the
+# velocity before the projection just made, and set u = u* - dt β∇q. The operator -∇·(β∇·) is
+# symmetric in the inner product weighted by the cells' areas; preconditioned by -ρ0 times the
+# fast solve of the constant coefficient's Laplacian, it needs of the order of √(ρmax/ρ0) times
+# fewer iterations than the repetitions, whose error shrinks only by 1 - ρ0/ρmax each: some 25 000
+# for densities 1000:1. Where no side fixes the pressure, the residual's mean, which inflows that
+# do not balance leave and no pressure removes, is taken out. It starts from the constant
+# coefficient's pressure ρ0Φ and stops when the preconditioned residual, the increment a repetition
+# would make, is within rtol of the pressure or of ρ0 |u| h/dt; settle_pressure! then repeats the
+# projection until its increments vanish, which takes a repetition or two. Returns the iterations.
+function settle_pressure_cg!(ws, st, dt, t; rtol = 1e-11, maxit = 5000)
+    df, g, s = ws.dens, st.grid, ws.solver
+    (; area, q, e, r, z, p, Ap, b, Wu, Wv) = df.cg
+    ρ0, Nx, Ny, iu, iv = df.ρ0[], g.Nx, g.Ny, df.iu, df.iv
+    (; west, east, south, north) = g.ends
+    fixed = west isa Open || east isa Open || south isa Open || north isa Open
+    add_pressure_gradient!(st.U, st.V, ws.Φ, g, dt)        # back to u*
+    @. q = ρ0 * ws.Φ                                        # in st.P already
+    copyto!(Wu, st.U); copyto!(Wv, st.V)
+    add_pressure_gradient!(Wu, Wv, q, g, -dt, iu, iv)
+    copy_wrapped_faces!(Wu, Wv, g)
+    divergence!(r, Wu, Wv, g)
+    @. r = -r / dt                                          # the residual of A e = r for q + e
+    fixed || (r .-= weighted_dot(area, r) / sum(area))
+    scale = ρ0 * max(maximum(abs, st.U), maximum(abs, st.V)) * min(min_width(g.xaxis), min_width(g.yaxis)) / dt
+    fill!(e, 0.0)
+    settle_precondition!(z, r, b, s, ρ0)
+    p .= z
+    rz = weighted_dot(area, r, z)
+    m = 0
+    while m < maxit && maximum(abs, z) > rtol * max(maximum(abs, st.P), scale)
+        m += 1
+        settle_operator!(Ap, p, Wu, Wv, g, iu, iv)
+        α = rz / weighted_dot(area, p, Ap)
+        @. e += α * p
+        @. r -= α * Ap
+        settle_precondition!(z, r, b, s, ρ0)
+        rz_new = weighted_dot(area, r, z)
+        @. p = z + (rz_new / rz) * p
+        rz = rz_new
+    end
+    m == maxit && @warn "the first projection did not settle in $maxit conjugate-gradient iterations"
+    @. q += e
+    st.P .+= e
+    add_pressure_gradient!(st.U, st.V, q, g, -dt, iu, iv)
+    apply_bc!(st.U, st.V, g, ws.bcs, t)
+    return m
+end
+
+# -∇·(β∇x), through the velocity-sized arrays Wu and Wv
+function settle_operator!(out, x, Wu, Wv, g, iu, iv)
+    fill!(Wu, 0.0); fill!(Wv, 0.0)
+    add_pressure_gradient!(Wu, Wv, x, g, -1.0, iu, iv)
+    copy_wrapped_faces!(Wu, Wv, g)
+    divergence!(out, Wu, Wv, g)
+    return nothing
+end
+
+# Across periodic sides the first face is the last one's copy, which the gradient leaves alone
+function copy_wrapped_faces!(Wu, Wv, g)
+    g.ends.west isa Wrapped && @views(Wu[1, :] .= Wu[g.Nx+1, :])
+    g.ends.south isa Wrapped && @views(Wv[:, 1] .= Wv[:, g.Ny+1])
+    return nothing
+end
+
+# -ρ0 L⁻¹ x, L the constant coefficient's Laplacian, through b
+function settle_precondition!(out, x, b, s, ρ0)
+    b .= x
+    solve_pressure!(out, b, s.fd, s.cap)
+    out .*= -ρ0
+    return nothing
+end
+
+weighted_dot(w, x) = sum(k -> @inbounds(w[k] * x[k]), eachindex(x))
+weighted_dot(w, x, y) = sum(k -> @inbounds(w[k] * x[k] * y[k]), eachindex(x))

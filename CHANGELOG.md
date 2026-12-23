@@ -39,6 +39,14 @@ the release notes.
   wide the amplitude is within 0.32, 0.17, 0.053 and 0.0072 of the initial amplitude on 32, 64, 128
   and 256 cells, the error mostly the interface's width.
 
+### Changed
+
+- The first projection of a run with a variable density now settles by conjugate gradients
+  preconditioned by the fast pressure solve, in about 35 iterations at a density ratio of 10 and
+  350 at 1000, where repeating it would take some 25 000 at 1000; with the conjugate-gradient
+  pressure solver it is still repeated. Runs of a variable density agree with the earlier ones to
+  rounding rather than bit for bit.
+
 ## [0.7.0] - 2026-12-23
 
 RANS turbulence (the roadmap's Phase 4, steps 11 to 15) on MAC2: the standard k-ε model with wall
