@@ -642,6 +642,61 @@ merge, and each phase is released as a new minor version once all its steps have
     the Rayleigh–Taylor roll-up, which the van Leer limiter prevents.
   - **Other discretizations.** MAC4 and the DGSEM refuse phase fields, and so two fluids.
 
+- Step 18, volumes of fluid: two immiscible fluids told apart by the fraction c of each cell that
+  one of them fills, the interface sharp (`VolumeOfFluid`, a `Scalar` with a `VolumeTracking`), with
+  balanced-force surface tension, of one density or with `TwoFluids` of their own; `DamBreak`, and
+  `vof = true` for `StaticDrop` and `RisingBubble`.
+  - **How MAC2 applies them.** [src/volume_of_fluid.jl](src/volume_of_fluid.jl),
+    [src/mac/plic.jl](src/mac/plic.jl), [src/mac/volume_of_fluid.jl](src/mac/volume_of_fluid.jl),
+    [src/timestepping.jl](src/timestepping.jl). In each cell that the interface crosses it is a
+    straight segment (PLIC), its normal the mixed Youngs-centred estimate from the 3 × 3 cells
+    around and its intercept from c in closed form. Each step advects c by half a step at its
+    start, x then y, with the velocity there, and by the other half at its end, y then x, with the
+    new velocity: each sweep moves the fluid that the upwind cell's segment leaves in the strip
+    next to a face, with Weymouth & Yue's (2010) correction, which keeps c within [0, 1] while a
+    face's Courant number is at most 1/2, a faster half-step being split, and each fluid's volume
+    to rounding. The curvature comes from Popinet's (2009) generalized height functions, the
+    columns of interface positions widening from three to five where three give too few, and the
+    surface tension σκ(c_R − c_L)/Δ acts at the faces, where the pressure gradient does (Francois
+    et al. 2006). With `TwoFluids` the density is linear in c smoothed over the 3 × 3 cells
+    (weights 4, 2 and 1, as Basilisk's FILTERED option), the viscosity harmonic in c, and every
+    projection is settled by the preconditioned conjugate gradients, to 1e-8, rather than the
+    pressure extrapolated: Hysing et al.'s second bubble needs all three. The default step keeps
+    the interface within half a cell per half-step at the velocity scale, and within the capillary
+    waves' limit.
+  - **Verification.** [test/test_volume_of_fluid.jl](test/test_volume_of_fluid.jl). The PLIC
+    geometry is exact to 1e-15; the normal is exact for lines within 26° of an axis; the curvature
+    of circles of radius 10, 20 and 40 cells converges at second order (the largest |κR − 1|
+    9.86e-3, 2.06e-3 and 4.84e-4); the advection keeps each fluid's volume to rounding and c within
+    [0, 1], between walls and across periodic sides; a drop at rest comes to rest to rounding, with
+    one density and with two; with two fluids each projection leaves the velocity divergence-free
+    to 1e-12; and a step allocates nothing. Runs without a volume fraction repeat step 17's bit for
+    bit.
+  - **Validation.** [examples/interface_advection/](examples/interface_advection/): on Rider &
+    Kothe's (1998) single vortex the interface comes back within 0.087, 0.019 and 0.0061 of the
+    circle on 64, 128 and 256 cells, and Zalesak's disk within 1.0 to 1.7 cells of its shape after
+    a turn, at the slot's corners. [examples/static_drop/](examples/static_drop/): the pressure jump
+    within 0.781%, 0.189% and 0.0467% of σ/R on 32, 64 and 128 cells, alike with densities 1 and
+    0.1, and the drop at rest to rounding by t = 2.
+    [examples/rising_bubble/](examples/rising_bubble/): case 1 on 256 × 512 cells within 0.01%,
+    0.12% and 0.11% of TP2D's least circularity, peak rise velocity and centre of mass at t = 3,
+    and within 0.33% on 64 × 128 cells already; case 2, density ratio 1000, near TP2D's to t = 3 on
+    every grid, its first peak 0.7% below and its centre of mass at t = 3 0.29% above on 256 × 512
+    cells, with the second peak of the rise velocity on every grid, where the phase field shows it
+    only on 512 × 1024. [examples/dam_break/](examples/dam_break/): Martin & Moyce's (1952)
+    collapse, water and air on 80 × 40 to 320 × 160 cells: the residual column within 0.019 of
+    their heights at every time they give, the front ahead of theirs by 0.27 in their time where
+    their records were normalized, of the size of the uncertainty in their time origin, and by 0.11
+    to 0.21 later.
+  - **Limits.** Uniform square cells, walls or periodic sides, one volume fraction, no turbulence
+    model or solid blocks. Settling every projection costs: the second bubble on 128 × 256 cells
+    takes 101 s, some 12 times as long as with the pressure extrapolated. The dam break needs van
+    Leer's limiter on the velocity: with central differences it diverges before t = 2.5 on 80 × 40
+    and 160 × 80 cells; on 320 × 160 cells it diverged at t ≈ 2.6, as the front reached the far
+    wall.
+  - **Other discretizations.** MAC4 and the DGSEM refuse volumes of fluid
+    (`supports_volume_of_fluid`).
+
 ## DGSEM phase (before Phase 4)
 
 In this phase the DGSEM caught up with MAC2 one step at a time, each step verified and validated
@@ -660,13 +715,9 @@ convection in a tall cavity, are [done](#done). The phase is released as v0.7.0.
 
 ## Phase 5: multiphase
 
-Steps 16 and 17, the phase field with equal densities and with a density and viscosity contrast,
-are [done](#done).
+Steps 16 to 18, the phase field with equal densities and with a density and viscosity contrast,
+and the volume of fluid, are [done](#done).
 
-18. **Volume of fluid:** geometric PLIC with the mass-conserving advection of Weymouth & Yue
-    (2010), balanced-force surface tension (Francois et al. 2006), curvature from height
-    functions (Popinet 2009). *Validate:* Zalesak's disk and the single vortex (Rider & Kothe
-    1998) for interface advection; static drop; rising bubble; dam break (Martin & Moyce 1952).
 19. **Conservative level set** (Olsson & Kreiss 2005) on the same cases (optional).
 
 ## Phase 6: geometry, high Reynolds number, performance, 3D
