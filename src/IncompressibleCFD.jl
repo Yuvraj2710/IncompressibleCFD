@@ -55,7 +55,7 @@ export SolidBlock, WithSolids, solids
 export BoundaryCondition, NoSlip, FreeSlip, Periodic, Inflow, Outflow
 export Scalar, ScalarCondition, Dirichlet, Neumann, WithScalars, manufactured_scalar
 export Buoyancy, DifferentiallyHeatedCavity, RayleighBenard, manufactured_buoyancy, wall_gradient
-export CahnHilliard, PhaseField, StaticDrop, CapillaryWave, chemical_potential
+export CahnHilliard, PhaseField, StaticDrop, CapillaryWave, chemical_potential, manufactured_phase_field
 export ViscosityModel, PrescribedViscosity, PowerLaw, Bingham, Carreau, WithViscosity, manufactured_viscosity
 export DensityModel, PrescribedDensity, ScalarDensity, WithDensity, manufactured_density
 export TurbulenceModel, KEpsilon, LaunderSharmaKEpsilon, ChienKEpsilon, KOmega, KOmegaSST, SpalartAllmaras,
