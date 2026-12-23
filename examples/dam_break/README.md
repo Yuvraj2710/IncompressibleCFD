@@ -91,16 +91,66 @@ lies after the motion began is not known; by Table 6 the motion began up to 0.23
 current was applied, an uncertainty of the size of the gap at the start. The water's volume is kept
 to rounding error.
 
+## As a conservative level set
+
+With `DamBreak(level_set = true)` the water is fluid 1 of a conservative level set instead
+(`ConservativeLevelSet`, Olsson & Kreiss 2005): ψ = ½(1 + tanh(d/(2ε))) of the signed distance d
+from the column's free sides, with ε = h, carried in flux form and reinitialized after each
+half-step, the density linear in ψ and the viscosity harmonic, the surface tension σκ∇ψ
+([src/mac/level_set.jl](../../src/mac/level_set.jl)). The front and the column are h Σ ψ along the
+same rows and columns of cells, in the same runs:
+
+| Z | T, M&M | 80 × 40 | 160 × 80 | 320 × 160 |
+|---|---|---|---|---|
+| 1.11 | 0.41 | 0.482 | 0.441 | 0.419 |
+| 1.22 | 0.84 | 0.686 | 0.634 | 0.611 |
+| 1.44 | 1.19 | 0.981 | 0.924 | 0.908 |
+| 1.67 | 1.43 | 1.230 | 1.175 | 1.167 |
+| 1.89 | 1.63 | 1.441 | 1.391 | 1.389 |
+| 2.11 | 1.83 | 1.637 | 1.592 | 1.594 |
+| 2.33 | 1.98 | 1.821 | 1.782 | 1.787 |
+| 2.56 | 2.20 | 2.006 | 1.970 | 1.977 |
+| 2.78 | 2.32 | 2.176 | 2.144 | 2.152 |
+| 3.00 | 2.51 | 2.341 | 2.311 | 2.320 |
+| 3.22 | 2.65 | 2.502 | 2.474 | 2.483 |
+| 3.44 | 2.83 | 2.660 | 2.632 | 2.642 |
+| 3.67 | 2.97 | 2.822 | 2.793 | 2.804 |
+| 3.89 | 3.11 | 2.975 | 2.944 | 2.956 |
+| 4.11 | 3.33 | 3.126 | 3.092 | 3.104 |
+
+| τ | H, M&M | 80 × 40 | 160 × 80 | 320 × 160 |
+|---|---|---|---|---|
+| 0.56 | 0.94 | 0.934 | 0.933 | 0.933 |
+| 0.77 | 0.89 | 0.879 | 0.878 | 0.878 |
+| 0.93 | 0.83 | 0.829 | 0.828 | 0.829 |
+| 1.08 | 0.78 | 0.779 | 0.778 | 0.779 |
+| 1.28 | 0.72 | 0.711 | 0.711 | 0.712 |
+| 1.46 | 0.67 | 0.652 | 0.653 | 0.654 |
+| 1.66 | 0.61 | 0.592 | 0.592 | 0.595 |
+| 1.84 | 0.56 | 0.541 | 0.542 | 0.545 |
+| 2.00 | 0.50 | 0.499 | 0.499 | 0.504 |
+| 2.21 | 0.44 | 0.448 | 0.448 | 0.454 |
+| 2.45 | 0.39 | 0.395 | 0.395 | 0.402 |
+
+The residual column follows Martin & Moyce's to within 0.019 at every time they give, on every
+grid, as the volume fraction's does. On 320 × 160 cells the front runs a little ahead of the
+volume fraction's, reaching each position from Z = 1.44 on earlier by 0.01 to 0.03 in T. Against
+Martin & Moyce's it reaches Z = 1.11 late, by 0.07, 0.03 and 0.01 in T on the three grids, and each
+position from Z = 1.22 on early, by 0.21 to 0.28 at Z = 1.44 and by 0.13 to 0.24 from Z = 2.33 on.
+The grids agree to within 0.075 in T, the two finer to within 0.023, and to within 0.007 in H. The
+water's volume is kept to rounding error.
+
 ## Running it
 
 ```bash
 julia --project=examples -e 'using Pkg; Pkg.instantiate()'    # once
-julia --project=examples examples/dam_break/dam_break.jl       # 80 × 40 to 320 × 160 (about 4 minutes)
-julia --project=examples examples/dam_break/dam_break.jl 80    # 80 × 40 and 160 × 80 (about a minute)
+julia --project=examples examples/dam_break/dam_break.jl       # 80 × 40 to 320 × 160 (about 8 minutes)
+julia --project=examples examples/dam_break/dam_break.jl 80    # 80 × 40 and 160 × 80 (about 2 minutes)
 ```
 
-dam_break.jl prints each grid's times and heights against Martin & Moyce's and plots the front and
-the residual column against Martin & Moyce's in `results/dam_break.png`.
+dam_break.jl prints each grid's times and heights against Martin & Moyce's, with a volume fraction
+and with a level set, and plots the front and the residual column against Martin & Moyce's in
+`results/dam_break.png`, the level set's dashed.
 
 ## CI check
 
@@ -111,4 +161,7 @@ the residual column against Martin & Moyce's in `results/dam_break.png`.
 - the collapse on 80 × 40 cells to t = 2.5 (a few seconds): the water's volume kept to rounding
   error, the residual column within 0.025 of Martin & Moyce's height at each of their times
   (observed within 0.019), and the front reaching each of their positions from Z = 1.22 on earlier
-  by 0.1 to 0.3 in T (observed 0.11 to 0.27).
+  by 0.1 to 0.3 in T (observed 0.11 to 0.27);
+- the same with a level set: the water's volume kept to rounding error, the residual column within
+  0.025 of Martin & Moyce's (observed within 0.019) and the front earlier from Z = 1.22 on by 0.1 to
+  0.3 in T (observed 0.135 to 0.209).

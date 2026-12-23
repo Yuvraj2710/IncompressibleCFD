@@ -34,3 +34,18 @@ end
     lead = (FRONT.T .- c.T)[2:end]
     @test all(d -> 0.1 < d < 0.3, lead)
 end
+
+# The same as a conservative level set (a few seconds): the water's volume kept to rounding error;
+# the residual column within 0.025 of Martin & Moyce's height at each of their times (observed
+# within 0.019); the front reaching each of their positions from Z = 1.22 on earlier by 0.1 to 0.3
+# in T (observed 0.135 to 0.209).
+@testset "the collapse as a level set on 80 × 40 cells" begin
+    r = run_dam(40; level_set = true)
+    volume(C) = sum(@view C[2:end-1, 2:end-1])
+    ψ0 = IncompressibleCFD.initial_state(MAC2(80, 40), DamBreak(level_set = true)).C.ψ
+    @test abs(volume(r.s.state.C.ψ) - volume(ψ0)) < 1e-12 * volume(ψ0)
+    c = compare(r)
+    @test maximum(abs, c.H .- COLUMN.H) < 0.025
+    lead = (FRONT.T .- c.T)[2:end]
+    @test all(d -> 0.1 < d < 0.3, lead)
+end
