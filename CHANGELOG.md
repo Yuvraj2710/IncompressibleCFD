@@ -13,6 +13,32 @@ the release notes.
 
 ## [Unreleased]
 
+### Added
+
+- Phase fields (roadmap step 16): two immiscible fluids of the same density and viscosity, told
+  apart by a scalar φ that obeys the Cahn–Hilliard equation, `PhaseField(; mobility, width,
+  tension)`, a `Scalar` with a `CahnHilliard`. The surface tension pushes the flow through the
+  capillary force μ∇φ, μ being the chemical potential (`chemical_potential(state, pb, name)`).
+  MAC2 takes ∇⁴φ as the five-point Laplacian twice; RK3-CN takes the φ³ term in a
+  predictor–corrector and the rest by Crank–Nicolson with one fast biharmonic solve per substep,
+  second order in time, and Euler, AB2 and RK3 take it to first order. At rest the capillary force
+  is a discrete gradient, so a drop at rest stays at rest to rounding. The default step keeps
+  within the capillary waves' limit. MAC4 and the DGSEM refuse phase fields
+  (`supports_phase_field`, `phase_field_terms!`, `implicit_phase_field!` and
+  `add_capillary_force!` in the interface). Runs without one are unchanged, bit for bit.
+- `StaticDrop(; R, L, viscosity, tension, width, mobility, periodic)` and `CapillaryWave(; λ, H,
+  amplitude, viscosity, tension, width, mobility)`: a circular drop at rest, and a small wave on the
+  interface between two layers.
+- `manufactured_phase_field(pb)`: a manufactured phase field for a problem with an exact velocity.
+  MAC2 converges at second order in velocity, pressure and φ (orders 2.00 to 2.02 from N = 64 to
+  128).
+- The static drop example: the pressure jump converges to Laplace's σ/R at second order (within
+  2.71%, 0.571% and 0.107% on 32, 64 and 128 cells), and the drop at rest has no spurious currents but
+  rounding.
+- The capillary wave example, against Prosperetti's (1981) solution: with the interface two cells
+  wide the amplitude is within 0.32, 0.17, 0.053 and 0.0072 of the initial amplitude on 32, 64, 128
+  and 256 cells, the error mostly the interface's width.
+
 ## [0.7.0] - 2026-12-23
 
 RANS turbulence (the roadmap's Phase 4, steps 11 to 15) on MAC2: the standard k-ε model with wall

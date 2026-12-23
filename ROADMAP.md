@@ -561,6 +561,43 @@ merge, and each phase is released as a new minor version once all its steps have
   - **Other discretizations.** MAC4 and the DGSEM refuse turbulence models, so nothing changes for
     them; `scalar_diffusion!` is optional in the interface.
 
+- Step 16, phase fields: two immiscible fluids of the same density and viscosity, told apart by a
+  scalar that obeys the Cahn–Hilliard equation (`PhaseField`, a `Scalar` with a `CahnHilliard`),
+  the surface tension pushing the flow through the capillary force μ∇φ; `StaticDrop`,
+  `CapillaryWave` and `manufactured_phase_field`.
+  - **How MAC2 applies them.** [src/mac/phase_field.jl](src/mac/phase_field.jl),
+    [src/timestepping.jl](src/timestepping.jl), [src/mac/stepsize.jl](src/mac/stepsize.jl). ∇⁴φ is
+    the five-point Laplacian twice, the first with ghosts that mirror it through a wall as φ's do,
+    so that neither φ nor μ flows through one, and the second the operator whose lines the solver
+    layer diagonalizes for the scalar. RK3-CN splits the φ³ term as it splits a variable viscosity:
+    1.2 times its largest diffusivity, 3Mλφ²/ε², joins the linear rest in a Crank–Nicolson solve of
+    I − h(a − Mλ/ε²)∇² + hMλ∇⁴ by fast transforms (`solve_biharmonic!`), and the remainder is
+    explicit, in a predictor–corrector. Euler, AB2 and RK3 take the φ³ term explicitly and the rest
+    by backward Euler, first order. The capillary force on a face is the mean of the two cells' μ
+    times the difference of their φ, at rest the discrete gradient of μφ, which the pressure takes
+    up exactly. The default step keeps within the capillary waves' limit, √3/ω for RK3-CN with
+    ω = √(σk³/2) at k = π/h (2νk²/(ν²k⁴ + ω²) for Euler, half that for AB2), and for the explicit
+    schemes within ε⁴/(2Mλ) times 0.5, 0.4 and 0.2 (Euler, RK3, AB2), the measured limits of the
+    split Cahn–Hilliard term less a margin. Runs without a phase field repeat step 15's bit for bit.
+  - **Verification.** [test/test_phase_field.jl](test/test_phase_field.jl). The manufactured phase
+    field has no discrete steady state, since MAC2 keeps φ's mean and the source's discrete sum is
+    off by O(h²), so the runs go from the exact state to a fixed time. MAC2 converges at second
+    order: from N = 64 to 128 at 2.00 in velocity, 2.00 and 2.02 in pressure and 2.02 and 2.00 in φ,
+    between walls and across periodic sides. The Cahn–Hilliard terms converge at second order
+    to their limits, the implicit solve inverts the operator the explicit terms take, on uniform,
+    stretched and periodic grids, a drop at rest comes to rest to rounding, and a step allocates
+    nothing.
+  - **Validation.** [examples/static_drop/](examples/static_drop/): a drop of radius 0.25 at rest,
+    ε = 2h; the pressure jump converges to σ/R at second order (within 2.71%, 0.571% and 0.107% on 32, 64 and
+    128 cells), the velocity at rest is rounding, and while the profile settles the flow stirs at up
+    to 3.4e-3. [examples/capillary_wave/](examples/capillary_wave/): a wave of wavelength 1 and
+    amplitude 0.01 at La = 3000 against Prosperetti's (1981) solution, as Denner (2016) gives it;
+    with ε = 2h the amplitude is within 0.32, 0.17, 0.053 and 0.0072 a₀ of it on 32, 64, 128 and
+    256 cells, the error mostly a lag in phase that the interface's width causes. The interface
+    must be at least two cells wide (with ε = h on 64 cells the error is 0.94 a₀), and the mobility
+    must not fall with ε²: with M ∝ ε² the error on 256 cells is 0.121, against 0.0072 with M fixed.
+  - **Other discretizations.** MAC4 and the DGSEM refuse phase fields (`supports_phase_field`).
+
 ## DGSEM phase (before Phase 4)
 
 In this phase the DGSEM caught up with MAC2 one step at a time, each step verified and validated
@@ -579,9 +616,8 @@ convection in a tall cavity, are [done](#done). The phase is released as v0.7.0.
 
 ## Phase 5: multiphase
 
-16. **Phase field** (Cahn–Hilliard–Navier–Stokes) with equal densities. *Verify:* manufactured
-    solutions. *Validate:* static drop (Laplace pressure jump, spurious currents); capillary wave
-    against the analytical solution of Prosperetti (1981).
+Step 16, the phase field with equal densities, is [done](#done).
+
 17. **Density and viscosity contrast** with the constant-coefficient scheme of Dong & Shen
     (2012). *Validate:* the rising bubble of Hysing et al. (2009), both cases (density ratios 10
     and 1000; reference data from FEATFLOW), alongside the diffuse-interface results of Aland &
