@@ -27,3 +27,18 @@ include(joinpath(@__DIR__, "helpers.jl"))
     @test errors[1] < 0.03 && errors[2] < 0.007
     @test errors[1] / errors[2] > 4
 end
+
+# The drop as a volume fraction, densities 1 and 0.1, on 32 and 64 cells to t = 2 (a few seconds
+# each): at rest to rounding (observed max|u| 4.8e-15 and 1.9e-14) and the pressure inside the
+# drop above that outside by σ/R to 0.8% and 0.2% (observed 0.782% and 0.189%), the error falling
+# by more than 3.9 (observed 4.13).
+@testset "the drop as a volume fraction on 32 and 64 cells" begin
+    fluids = TwoFluids(densities = (1.0, 0.1), viscosities = (0.1, 0.01))
+    errors = map((32, 64)) do N
+        pb, s, peak = run_vof_drop(N; fluids)
+        @test max_velocity(s.state) < 1e-13
+        abs(laplace_pressure(s.state) * 0.25 - 1)
+    end
+    @test errors[1] < 0.008 && errors[2] < 0.002
+    @test errors[1] / errors[2] > 3.9
+end

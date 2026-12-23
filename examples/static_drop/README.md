@@ -38,20 +38,47 @@ The velocity at the end is rounding, and μ is uniform to the steady state's tol
 1.0e-10 to 3.6e-10); ∫ φ changes by at most 1.5e-14 per cell. While the profile settles, from the
 flat interface's to the drop's, the flow stirs at up to 3.4e-3.
 
+## With a volume fraction
+
+The same drop as a volume fraction c (`StaticDrop(vof = true)`), whose interface is sharp: its
+fluids of density 1, or of densities 1 inside and 0.1 outside with the same kinematic viscosity
+(`TwoFluids(densities = (1, 0.1), viscosities = (0.1, 0.01))`), from the fractions of the circle
+with RK3CN at its default step to t = 2. The surface tension σκ∇c, with κ from height functions,
+acts at the faces where the pressure gradient does, so that at rest with a uniform κ the pressure
+σκc balances it exactly; at the start the height functions' κ is not quite uniform around the
+circle, and the drop moves until it is.
+
+| fluids | N | steps | Δp | \|Δp − σ/R\|/(σ/R) | order | max\|u\|, end | max\|u\|, run |
+|---|---|---|---|---|---|---|---|
+| densities 1 | 32 | 824 | 4.0312 | 0.781% | | 2.5e-15 | 7.8e-4 |
+| | 64 | 2328 | 4.0076 | 0.189% | 2.04 | 3.8e-15 | 1.7e-4 |
+| | 128 | 6585 | 4.0019 | 0.0467% | 2.02 | 5.2e-15 | 4.2e-5 |
+| densities 1 and 0.1 | 32 | 1110 | 4.0313 | 0.782% | | 4.8e-15 | 1.4e-3 |
+| | 64 | 3139 | 4.0076 | 0.189% | 2.04 | 1.9e-14 | 3.0e-4 |
+| | 128 | 8878 | 4.0019 | 0.0468% | 2.02 | 6.6e-15 | 7.1e-5 |
+
+The drop keeps its radius, the volume fraction conserving each fluid's volume, so Δp is compared
+with σ/R = 4 at R = 0.25. It converges at second order, as the height functions' curvature does,
+and by t = 2 the currents are rounding error, with either pair of densities; the largest velocity
+on the way, while κ evens out, falls about fourfold per refinement.
+
 ## Running it
 
 ```bash
 julia --project=examples -e 'using Pkg; Pkg.instantiate()'    # once
-julia --project=examples examples/static_drop/static_drop.jl   # N = 32 to 128 (about a minute)
+julia --project=examples examples/static_drop/static_drop.jl   # N = 32 to 128 (about 3 minutes)
 julia --project=examples examples/static_drop/static_drop.jl 64
 ```
 
-static_drop.jl prints the table above, with μ's spread and the change in ∫ φ per cell, and plots φ,
-μ and the pressure along the line through the drop's centre in `results/static_drop.png`.
+static_drop.jl prints the tables above, with μ's spread and the change in ∫ φ per cell, and plots
+φ, μ and the pressure along the line through the drop's centre in `results/static_drop.png`.
 
 ## CI check
 
 [test.jl](test.jl) runs with the test suite: the drop on 32 and 64 cells (a few seconds each), at
 rest to rounding (max|u| below 1e-11), μ uniform to 1e-8, ∫ φ kept, the currents while the profile
 settles below 3e-3 (observed 2.6e-3 and 2.5e-3), and Δp within 3% and 0.7% of σ/R (observed 2.71%
-and 0.57%), the error falling by more than 4 (observed 4.74).
+and 0.57%), the error falling by more than 4 (observed 4.74); and the drop as a volume fraction of
+densities 1 and 0.1 on 32 and 64 cells to t = 2, at rest to rounding (max|u| below 1e-13), Δp
+within 0.8% and 0.2% of σ/R (observed 0.782% and 0.189%), the error falling by more than 3.9
+(observed 4.13).
