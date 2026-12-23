@@ -13,6 +13,34 @@ the release notes.
 
 ## [Unreleased]
 
+### Added
+
+- Immersed bodies (roadmap step 20): bodies whose surfaces need not follow the grid,
+  `Cylinder(center, radius; rotation)`, an `ImmersedBody` at rest or turning about its centre.
+  `WithBodies(pb, bodies...)` gives any problem bodies, and a problem lists its own by extending
+  `bodies(pb)`; the other features' wrappers keep them. MAC2 immerses them by a sharp-interface
+  immersed boundary method: each velocity point next to a surface is tied to the surface's velocity
+  and to the flow further out along the normal by linear interpolation, and the forces that hold
+  these points are found with the pressure in one projection, from the capacitance matrix of the
+  points, factorized at the start. The velocity stays divergence-free to rounding, and a steady
+  state does not depend on the step or the time scheme. `body_force(state, pb, n)` gives the force
+  of the fluid on the n-th body. MAC2 immerses bodies in uniform grids with the direct pressure
+  solver and every time scheme, without solid blocks, scalars, a variable viscosity or density, or
+  a turbulence model; MAC4 and the DGSEM refuse them (`supports_bodies` in the interface). Runs
+  without bodies are unchanged, bit for bit.
+- Around a cylinder at rest or turning in a fluid that turns rigidly far from it, an exact
+  solution, MAC2 converges at second order in the velocity (3.27e-5 on 512² cells) and in the
+  torque on the cylinder (within 0.012% there;
+  [studies/turning_cylinder.jl](studies/turning_cylinder.jl)).
+- `CylinderInChannel(; case)`: Schäfer & Turek's (1996) flow past a cylinder in a channel, its
+  cases 1 (steady, Re = 20), 2 (periodic, Re = 100) and 3 (the inflow rising and falling over
+  0 ≤ t ≤ 8).
+- The cylinder in a channel example, against FEATFLOW's reference values on 20, 40 and 80 cells
+  across the cylinder: case 1's drag within 1.39%, 0.47% and 0.12%, its lift within 1.6% and Δp
+  within 0.54% from 40 cells on; on 80 cells, case 2's Strouhal number within 0.01%, its drag's
+  extremes within 0.3% and its lift's within 2.3%, and case 3's largest drag within 0.44%, its
+  largest lift within 3.2% and Δp at t = 8 within 0.6%.
+
 ## [0.8.0] - 2026-12-23
 
 Two-phase flow (the roadmap's Phase 5, steps 16 to 19) on MAC2: two immiscible fluids with surface
