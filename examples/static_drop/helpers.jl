@@ -1,5 +1,5 @@
-# Helpers of the static drop example: the run, the drop's radius, its Laplace pressure, and the
-# largest velocity.
+# Helpers of the static drop example: the runs, with a phase field and with a volume fraction, the
+# drop's radius, its Laplace pressure, and the largest velocity.
 using IncompressibleCFD
 
 interior(A) = view(A, 2:size(A, 1)-1, 2:size(A, 2)-1)
@@ -20,7 +20,7 @@ end
 
 # The pressure at the drop's centre less that in the corner cell.
 function laplace_pressure(st)
-    P = size(st.P) == size(st.C.φ) ? interior(st.P) : st.P
+    P = size(st.P) == size(first(st.C)) ? interior(st.P) : st.P
     return P[(size(P, 1) + 1) ÷ 2, (size(P, 2) + 1) ÷ 2] - P[1, 1]
 end
 
@@ -33,5 +33,15 @@ function run_drop(N; c = 2.0, mobility = 1e-2, tol = 1e-10)
     pb = StaticDrop(width = c / N, mobility = mobility)
     peak = Ref(0.0)
     s = simulate(pb, MAC2(N), RK3CN(); tol, maxit = 10^7, callback = (st, t, it) -> (peak[] = max(peak[], max_velocity(st))))
+    return pb, s, peak[]
+end
+
+# The drop as a volume fraction on N × N cells, its fluids of density 1 or, with `fluids`, of their
+# own, with RK3CN at its default step from the fractions of the circle to tend. Returns the problem,
+# the solution and the largest velocity over the run.
+function run_vof_drop(N; fluids = nothing, tend = 2.0)
+    pb = StaticDrop(; vof = true, fluids)
+    peak = Ref(0.0)
+    s = simulate(pb, MAC2(N), RK3CN(); tend, callback = (st, t, it) -> (peak[] = max(peak[], max_velocity(st))))
     return pb, s, peak[]
 end

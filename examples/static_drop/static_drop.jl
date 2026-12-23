@@ -3,6 +3,9 @@
 # from its flat-interface profile to a steady state. Prints the Laplace pressure against σ/R at the
 # drop's equilibrium radius with the error's order, the largest velocity at the end and over the
 # run, μ's spread and the change in ∫ φ; plots φ, μ and p along y = 1/2 in results/static_drop.png.
+# Then the drop as a volume fraction, its fluids of the same density and of densities 1 and 0.1,
+# from the fractions of the circle to t = 2: the Laplace pressure against σ/R and the largest
+# velocity at the end and over the run.
 using IncompressibleCFD, Printf, Plots, LinearAlgebra
 BLAS.set_num_threads(1)
 include(joinpath(@__DIR__, "helpers.jl"))
@@ -45,4 +48,26 @@ function study(Nmax)
     savefig(plt, joinpath(OUT, "static_drop.png"))
 end
 
-study(isempty(ARGS) ? 128 : parse(Int, ARGS[1]))
+function vof_study(Nmax)
+    for (label, fluids) in (("densities 1", nothing),
+                            ("densities 1 and 0.1", TwoFluids(densities = (1.0, 0.1), viscosities = (0.1, 0.01))))
+        println("\nstatic drop as a volume fraction, $label: R = 0.25, σ = 1, ν = 0.1, RK3CN at its default step to t = 2")
+        println("    N   steps   Δp        |Δp - σ/R|/(σ/R)  order   max|u| end  max|u| run")
+        prev = nothing
+        N = 32
+        while N <= Nmax
+            t0 = time()
+            pb, s, peak = run_vof_drop(N; fluids)
+            e = abs(laplace_pressure(s.state) * 0.25 - 1)
+            @printf("%5d  %6d   %.6f  %.3e         %s   %.1e     %.1e   (%.0f s)\n", N, s.iters, laplace_pressure(s.state), e,
+                    prev === nothing ? "    " : @sprintf("%.2f", log2(prev / e)), max_velocity(s.state), peak, time() - t0)
+            flush(stdout)
+            prev = e
+            N *= 2
+        end
+    end
+end
+
+Nmax = isempty(ARGS) ? 128 : parse(Int, ARGS[1])
+study(Nmax)
+vof_study(Nmax)
