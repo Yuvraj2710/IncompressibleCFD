@@ -61,11 +61,14 @@ order. It is validated on the rising bubbles too and on Martin & Moyce's (1952) 
 **conservative level set** (Olsson & Kreiss 2005), the volume fraction smoothed into a profile of
 width ε = h, keeps each fluid's volume to rounding as well; its curvature from the profile inverted
 puts a drop's pressure jump within 0.14% of Laplace's on 32 cells, and it is validated on the same
-cases.
+cases. **Immersed bodies** need not follow the grid: forces at the velocity points next to a body's
+surface, found with the pressure in one projection, hold the flow there to the surface's velocity,
+at second order on an exact flow around a turning cylinder, and they are validated on Schäfer &
+Turek's (1996) **cylinder in a channel** against FEATFLOW's benchmark values.
 Problems, spatial discretizations and time schemes are separate modules behind a small interface,
 so a new discretization plugs into the existing time schemes and verification, as the DGSEM did
 ([Architecture](#architecture)). [ROADMAP.md](ROADMAP.md) sets out what comes next, step by step:
-immersed boundaries, higher Reynolds numbers and 3D, each with its validation cases.
+higher Reynolds numbers, performance and 3D, each with its validation cases.
 
 The scheme is a **projection (fractional-step) method** on a **staggered MAC grid**:
 
@@ -84,6 +87,7 @@ The scheme is a **projection (fractional-step) method** on a **staggered MAC gri
 - **volumes of fluid** (MAC2): two immiscible fluids told apart by the fraction c of each cell that one of them fills (`VolumeOfFluid`, a `Scalar` with a `VolumeTracking`), the interface a line in each cell (PLIC) with the mixed Youngs-centred normal, moved geometrically in direction-split sweeps with Weymouth & Yue's (2010) correction, which keeps c within [0, 1] and each fluid's volume to rounding; balanced-force surface tension (Francois et al. 2006) with the curvature from height functions (Popinet 2009), so that a drop comes to rest to rounding; with `TwoFluids` the density follows c smoothed over the 3 × 3 cells around each cell, the viscosity is harmonic in c and every projection is settled by conjugate gradients, which together carry the bubble of density ratio 1000; `DamBreak` sets up Martin & Moyce's (1952) collapsing water column, and `StaticDrop` and `RisingBubble` take `vof = true`
 - **conservative level sets** (MAC2): the same two fluids told apart by Olsson & Kreiss's (2005) profile ψ = ½(1 + tanh(d/(2ε))) of the signed distance d (`ConservativeLevelSet`, a `VolumeTracking` whose `method` is `LevelSet()`), ε = h by default; ψ is carried in flux form by van Leer's fluxes and Shu & Osher's three-stage Runge–Kutta scheme, which keep each fluid's volume to rounding and ψ within [0, 1], and reinitialized after each half-step over half the distance the fluids moved, its normals from ψ smoothed; the curvature comes from the profile inverted to the signed distance, at second order, and the surface tension, the density and the viscosity are a volume fraction's; `StaticDrop`, `RisingBubble` and `DamBreak` take `level_set = true`
 - **solid blocks** (MAC2): rectangles of no-slip wall inside the domain or against its sides, between grid lines; the faces of their cells carry no velocity but for ghosts that make their sides walls, and the pressure keeps the rectangle's fast transforms, corrected by the capacitance-matrix method
+- **immersed bodies** (MAC2): bodies whose surfaces need not follow the grid (`Cylinder`, at rest or turning), by a sharp-interface immersed boundary method: the velocity points next to a surface are tied to its velocity and to the flow further out along its normal by linear interpolation, and the forces that hold them, Lagrange multipliers of these ties, are found with the pressure in one projection from a capacitance matrix of the points, factorized at the start; the velocity stays divergence-free to rounding, steady states do not depend on the step or the scheme, `body_force` gives the force of the fluid on a body, and `CylinderInChannel` sets up Schäfer & Turek's (1996) benchmark
 - a **fourth-order** discretization of the same grid (`MAC4`): fourth-order differences and interpolations inside, one-sided closures at the walls that need no pressure boundary condition, and the resulting non-symmetric pressure and viscous systems inverted exactly by **fast diagonalization** (both are separable, with nearly normal 1D factors)
 - **discontinuous Galerkin spectral elements** (`DGSEM(Kx, Ky, p)`) of any degree p on Kx × Ky rectangular elements, the velocity at Legendre–Gauss–Lobatto nodes and the pressure one degree lower at Gauss nodes: skew-symmetric convection with a local Lax–Friedrichs flux, an interior-penalty viscous term, every boundary condition imposed weakly, and an exact projection that leaves the velocity divergence-free to rounding; the pressure and viscous systems are sums of 1D operators, inverted directly by fast diagonalization (any rectangle, every boundary condition)
 - runs to **steady state** (iterate until the residual of the velocity, and of every scalar, drops below `tol`) or as a **transient** to `tend` with a smooth lid ramp-up
@@ -207,6 +211,33 @@ the domain needs an outflow. MAC2 takes blocks with the explicit schemes, Euler,
 model with wall functions, the k-ω models or Spalart–Allmaras. `wall_shear_stress(state, pb, n,
 side)` gives the shear stress along a side of the n-th block, at the grid lines inside its extent.
 MAC4 and the DGSEM refuse blocks.
+
+A problem can also hold **immersed bodies**, whose surfaces need not follow the grid lines.
+`Cylinder(center, radius; rotation = ω)` is a circular cylinder at rest or turning at the angular
+velocity ω, `WithBodies(pb, bodies...)` adds bodies to any problem, and a problem of your own lists
+its bodies by extending `IncompressibleCFD.bodies(pb)`. `CylinderInChannel(case = 1)` sets up
+Schäfer & Turek's (1996) flow past a cylinder in a channel, its cases 1, 2 and 3:
+
+```julia
+c = CylinderInChannel()                                          # case 1: steady, Re = 20
+r = simulate(c, MAC2(440, 82), RK3CN(); tol = 1e-8)              # 20 cells across the cylinder
+F = body_force(r.state, c)                                       # the fluid's force on it, (; x, y)
+w = WithBodies(Channel(), Cylinder((1.0, 0.5), 0.1; rotation = 2.0))   # a turning cylinder in a channel
+```
+
+The fluid fills the whole rectangle, the bodies' insides too. A velocity point outside the bodies
+with a neighbour of its component inside one is a forcing point: its velocity is tied by linear
+interpolation along the surface's normal to the surface's velocity and to the flow a diagonal of a
+cell further out. The forces that hold the forcing points are found with the pressure in one
+projection, from a dense system with an unknown per forcing point factorized once at the start, so
+the velocity is divergence-free to rounding, and like the pressure they enter each step
+incrementally, so a steady state does not depend on the step or the time scheme. Inside a body, and
+in the cells next to its surface behind its forcing points, the pressure is the body's own; the
+fluid's is in the cells further out. `body_force(state, pb, n)` gives the force of the fluid on the
+n-th body.
+MAC2 immerses bodies in uniform grids, with `psolver = :fft` and every time scheme, each body at
+least three cells from the domain's sides and the bodies apart, without solid blocks, scalars, a
+variable viscosity or density, or a turbulence model. MAC4 and the DGSEM refuse bodies.
 
 A problem can also carry **transported scalars**, each obeying ∂c/∂t + ∇·(u c) = κ∇²c + s with
 its own diffusivity κ, source s and boundary conditions. `WithScalars` adds them to any problem,
@@ -605,6 +636,7 @@ of its own under [examples/](examples/):
 | [Rayleigh–Taylor instability](examples/rayleigh_taylor/) | a heavier fluid over a lighter one, Atwood number 0.5: the growth rate of a small wave, and the bubble and spike at Re = 3000 to t√(Ag) = 3, MAC2 | the linear theory, Rayleigh's equation solved for the diffuse profile and for a sharp interface | with the interface's width fixed the growth rate within 0.7% of its profile's theory on 64 to 256 cells; with ε = 2h it nears the sharp interface's, 3.2% below it on 256 cells, the gap the diffuse profile's; the bubble's front changes by at most 0.005 between grids, the spike's tip by 0.037 and 0.017 |
 | [Interface advection](examples/interface_advection/) | a volume fraction, or a conservative level set, carried by a prescribed flow that brings it back: Rider & Kothe's (1998) single vortex, a disk wound into a spiral and unwound, and Zalesak's (1979) slotted disk turned once round, MAC2 | the shapes at the start | each fluid's volume kept to rounding and c within [0, 1]; the single vortex's interface back within 0.087, 0.019 and 0.0061 of the circle on 64, 128 and 256 cells, at second order once the spiral's arm spans some cells; Zalesak's disk within 1.0 to 1.7 cells of its shape after the turn, at the slot's corners, which one segment per cell cuts. The level set's volume kept to rounding too, its vortex back within 0.147, 0.0457 and 0.0174, 1.7 to 2.8 times the volume fraction's, and Zalesak's disk within 1.5 to 2.6 cells |
 | [Dam break](examples/dam_break/) | the collapse of a water column 2¼ inches wide and twice as high in air, a volume fraction or a conservative level set with densities 998.2 and 1.204: the surge front and the residual column's height against time, MAC2 | Martin & Moyce (1952) | on 80 × 40 to 320 × 160 cells the residual column within 0.019 of theirs at every time they give; the front ahead of theirs from Z = 1.22 on, by 0.27 to 0.28 in T at Z = 1.44, where their records' times were normalized, and by 0.11 to 0.21 later, their time origin uncertain by up to 0.23 in T; the grids agree to 0.028 in T and 0.008 in H. The level set's column within 0.019 of theirs too, and its front 0.01 to 0.03 in T ahead of the volume fraction's on 320 × 160 cells |
+| [Cylinder in a channel](examples/cylinder_channel/) | Schäfer & Turek's (1996) flow past a cylinder in a channel, the cylinder an immersed body: case 1 (steady, Re = 20), case 2 (periodic, Re = 100) and case 3 (the inflow rising and falling over 0 ≤ t ≤ 8): drag and lift coefficients, the pressure difference across the cylinder, the Strouhal number, MAC2 | FEATFLOW's reference values | on 20, 40 and 80 cells across the cylinder, case 1's drag within 1.39%, 0.47% and 0.12% of theirs, its lift within 1.6% and Δp within 0.54% from 40 cells on; on 80 cells, case 2's Strouhal number within 0.01%, its drag's extremes within 0.3% and its lift's within 2.3%, the lift's error falling about four times as the cells halve, and case 3's largest drag within 0.44% and its time within 0.0008, its largest lift within 3.2% and Δp at t = 8 within 0.6%. FEATFLOW's page for case 3 prints Δp(8) without its sign, which their time series give |
 | [Non-Newtonian cavity](examples/non_newtonian_cavity/) | Bingham plastics in creeping flow (Bn = 2) and at Re = 1000 (Bn = 10): centreline profiles; power-law fluids at Re = 100 and 500 (n = 0.5 to 1.5): the primary vortex | Syrakos, Georgiou & Alexandrou (2013, 2014); Neofytou (2005); Li et al. (2014) | at Re = 1000 on 256², the centreline within 6.4e-4 of Syrakos et al.'s 2048² solution, closer than their own 512² one; in creeping flow within 9.7e-4 of theirs on 256²; the power-law vortex centres within 0.0065 of Neofytou's and 0.0039 of Li et al.'s, about as far as those two lie apart |
 
 The full studies run from the `examples` environment:
@@ -632,6 +664,7 @@ julia --project=examples examples/rising_bubble/rising_bubble.jl             # b
 julia --project=examples examples/rayleigh_taylor/rayleigh_taylor.jl         # the growth rate against linear theory and the instability on 64 to 256 cells (about 10 minutes)
 julia --project=examples examples/interface_advection/interface_advection.jl   # the single vortex and Zalesak's disk on up to 256² and 400² cells, a volume fraction and a level set (about two minutes)
 julia --project=examples examples/dam_break/dam_break.jl                     # Martin & Moyce's collapse on 80 × 40 to 320 × 160 cells, a volume fraction and a level set (about 8 minutes)
+julia --project=examples examples/cylinder_channel/cylinder_channel.jl       # Schäfer & Turek's three cases on 20, 40 and 80 cells across the cylinder (about two hours)
 julia --project=examples examples/turbulent_tall_cavity/betts_bokhari.jl     # five models at both Rayleigh numbers on 32 × 256 cells (about 70 minutes)
 ```
 
@@ -1176,6 +1209,33 @@ viscosity, the settled projections, the default step, and that a step allocates 
 time scheme. Runs without a level set, volumes of fluid among them, repeat the earlier arithmetic
 bit for bit.
 
+**Immersed bodies (MAC2).** [test/test_bodies.jl](test/test_bodies.jl). Around a cylinder of
+radius R turning at ω in a fluid that turns rigidly at A far from it, u_θ = Ar + B/r with
+B = (ω − A)R² and p = A²r²/2 + 2AB ln r − B²/(2r²) is a steady solution of the Navier–Stokes
+equations at any viscosity, neither part of u_θ having a viscous term, and the torque of the fluid
+on the cylinder is −4πνB. With the cylinder at the centre of the unit box, R = 0.2, A = 1 and
+ν = 0.05, the box's sides taking the exact velocity, MAC2 converges at second order in the velocity
+outside the cylinder and in the torque from the forcing points' forces, at rest and turning at
+ω = 2 (RK3-CN to the steady state, the torque's error relative;
+[studies/turning_cylinder.jl](studies/turning_cylinder.jl)):
+
+| N | velocity, at rest | order | torque | velocity, turning | order | torque |
+|---|---|---|---|---|---|---|
+| 32 | 3.759e-3 | | +2.00% | 3.770e-3 | | +2.00% |
+| 64 | 1.594e-3 | 1.24 | +0.739% | 1.596e-3 | 1.24 | +0.740% |
+| 128 | 5.458e-4 | 1.55 | +0.219% | 5.465e-4 | 1.55 | +0.219% |
+| 256 | 1.305e-4 | 2.06 | +0.052% | 1.304e-4 | 2.07 | +0.052% |
+| 512 | 3.273e-5 | 2.00 | +0.012% | 3.277e-5 | 1.99 | +0.012% |
+
+The pressure in the fluid's cells converges more slowly, at orders from 0.5 to 1.0 (1.12e-3 on 512²
+cells), its largest error in the first cells outside the forcing points. The tests also check the
+bodies and the problems that carry them (the other features' wrappers keep them), what MAC2 refuses
+along with them, that every forcing point lies outside the bodies with a neighbour inside, that a
+random field projected is divergence-free to rounding and that a second projection changes nothing,
+that at the steady states above the forcing points miss their ties by less than 1e-6, that the
+steady state is the same with every time scheme (within 1e-8), and that a step allocates nothing
+with every time scheme. Runs without bodies repeat the earlier arithmetic bit for bit.
+
 **Stretched grids (MAC2).** The exact and manufactured flows above run again on three kinds of
 stretched cells, and on uniform ones for comparison: clustered toward both ends of each direction
 (β = 1.5, from 0.31 to 1.66 times the uniform width on 64 cells), toward the west and the north
@@ -1313,7 +1373,7 @@ The code separates what is solved, how space is discretized, and how time advanc
 
 | Role | Abstract type | Available | Where |
 |---|---|---|---|
-| Problem | `Problem` | `LidDrivenCavity`, `BackwardFacingStep`, `ManufacturedSolution`, and with exact solutions `TaylorGreenVortex`, `CouetteFlow`, `PoiseuilleFlow`, `KovasznayFlow`, `StokesSecondProblem`; driven by buoyancy, `DifferentiallyHeatedCavity`, `RayleighBenard`; with two fluids, `StaticDrop`, `CapillaryWave`, `RisingBubble`, `RayleighTaylor`, `DamBreak` | [src/problems.jl](src/problems.jl), [src/buoyant_flows.jl](src/buoyant_flows.jl), [src/phase_field.jl](src/phase_field.jl), [src/two_fluids.jl](src/two_fluids.jl), [src/volume_of_fluid.jl](src/volume_of_fluid.jl) |
+| Problem | `Problem` | `LidDrivenCavity`, `BackwardFacingStep`, `ManufacturedSolution`, and with exact solutions `TaylorGreenVortex`, `CouetteFlow`, `PoiseuilleFlow`, `KovasznayFlow`, `StokesSecondProblem`; driven by buoyancy, `DifferentiallyHeatedCavity`, `RayleighBenard`; with two fluids, `StaticDrop`, `CapillaryWave`, `RisingBubble`, `RayleighTaylor`, `DamBreak`; with an immersed body, `CylinderInChannel` | [src/problems.jl](src/problems.jl), [src/buoyant_flows.jl](src/buoyant_flows.jl), [src/phase_field.jl](src/phase_field.jl), [src/two_fluids.jl](src/two_fluids.jl), [src/volume_of_fluid.jl](src/volume_of_fluid.jl), [src/bodies.jl](src/bodies.jl) |
 | Boundary condition | `BoundaryCondition` | `NoSlip`, `FreeSlip`, `Periodic`, `Inflow`, `Outflow`, one per side | [src/boundary_conditions.jl](src/boundary_conditions.jl) |
 | Transported scalar | `Scalar`, its conditions `ScalarCondition` | `Dirichlet` and `Neumann`, or `Periodic` where the flow is, one per side; a `Buoyancy`, through which it pushes the flow; a `CahnHilliard`, which makes it a phase field (`PhaseField`), or a `VolumeTracking`, which makes it a volume fraction (`VolumeOfFluid`, `PLIC()`) or a conservative level set (`ConservativeLevelSet`, `LevelSet()`), either with `TwoFluids` of their own densities and viscosities; `WithScalars` adds scalars to any problem | [src/scalars.jl](src/scalars.jl) |
 | Viscosity model | `ViscosityModel` | `PrescribedViscosity`, `PowerLaw`, `Bingham`, `Carreau`; `WithViscosity` gives any problem one | [src/viscosity.jl](src/viscosity.jl) |
@@ -1504,6 +1564,7 @@ element, and takes only `DenseLine` and `FastDiag` from the solver layer.
    | `supports_buoyancy(d, pb)` and `add_buoyancy!(F, d, ws, st, pb, t)` | optional, for scalars that push the flow: F += −β(c − c₀)g of every such scalar; without them, problems whose scalars have a buoyancy are refused | at the faces, the mean of the two cells either side | at the nodes, where the scalars are |
    | `supports_phase_field(d, pb)`, `phase_field_terms!(N, B, d, ws, st, pb, t)`, `implicit_phase_field!(d, ws, st, h, a, pb, t)` and `add_capillary_force!(F, d, ws, st, pb, t)` | optional, for phase fields: N = M∇²(λφ³/ε²), returning its largest diffusivity, and B = ∇⁴φ; φ ← (I − h(a − Mλ/ε²)∇² + hMλ∇⁴)⁻¹φ; F += μ∇φ; without them, problems with a phase field are refused | the five-point Laplacian twice, the implicit part one solve by fast transforms; the force on the faces, μ the mean of the two cells either side | refused |
    | `supports_volume_of_fluid(d, pb)` and `advect_interface!(d, ws, st, pb, dt, half)` | optional, for a volume fraction: c advected over dt/2 with the state's velocity, at the step's start (`half = 1`) and end (`half = 2`); its surface tension through `add_capillary_force!`; without them, problems with a volume fraction are refused | PLIC segments with the mixed Youngs-centred normal, Weymouth & Yue's split sweeps, x then y and y then x; height-function curvature and balanced-force tension at the faces; a level set in flux form by SSP Runge–Kutta, reinitialized, its curvature from the inverted profile | refused |
+   | `supports_bodies(d, pb)` | optional: true if it immerses `bodies(pb)`; without it, problems with bodies are refused | forcing points next to the surfaces, tied to them by interpolation along the normals, their forces found with the pressure in the projection (`project!`, `add_pressure_gradient!` and `update_pressure!` carry them) | refused |
    | `supports_variable_viscosity(d, pb)`, `stress_divergence!(S, d, ws, st, pb, t)` and `update_pressure_variable!(d, ws, st, pb)` | optional, for a `viscosity_model(pb)`: S = ∇·[2ν S(u)] with ν from the model, returning the largest ν; RK3CN's p += ρ0(φ − (θ/2)∇·u*), θ = 2ν/ρ where p lives (ρ = ρ0 = 1 without a density); without them, problems with a model are refused | normal stresses at the cell centres, shear stresses at the nodes, each with the model's viscosity there; θ at the cell centres | the default, constant viscosity |
    | `supports_turbulence(d, pb)`, `advance_turbulence!(d, ws, st, pb, t, dt)` and `turbulence_error(d, st, pb, t)` | optional, for a `TurbulenceModel`, which is also a viscosity model and so needs the variable viscosity's methods: the model's fields advanced from t − dt to t after the flow's step, returning their residual U max\|Δf\|/(dt max\|f\|); their max errors against exact fields; without them, problems with a turbulence model are refused | k and ε at the cell centres with a ghost layer, explicit in substeps but for their point-implicit destruction, wall functions on no-slip walls; the low-Reynolds-number models' diffusion across y implicit | refused |
    | `supports_variable_density(d, pb)`, `update_density!(d, ws, st, pb, t)`, `divide_by_density!(F, d, ws, st)`, `add_pressure_acceleration!(d, ws, st, c)`, `settle_pressure!(d, ws, st, dt, pb, t; rtol)` and `update_pressure_variable!(d, ws, st, pb)` | optional, for a `density_model(pb)`: the density at t, keeping the one before, returning the least; F ./= ρ; u += c(1/ρ)∇p with the pressure term's density; the run's first projection, and with a volume fraction every one, repeated until it is the one with the coefficient 1/ρ, to the relative tolerance `rtol`; RK3CN's p += ρ0(φ − (θ/2)∇·u*), θ = ν/ρ where p lives (2ν/ρ with a viscosity model); without them, problems with a model are refused | ρ at the cell centres, a face taking the mean of the two cells either side, and the pressure term the mean of the (sub)step's start and end | the default, constant density |
@@ -1595,6 +1656,7 @@ Useful references: Kopriva, *Implementing Spectral Methods for Partial Different
 | [src/problems.jl](src/problems.jl) | `LidDrivenCavity`, the flows with exact solutions, `ManufacturedSolution`, the problem contract (domain, data) |
 | [src/boundary_conditions.jl](src/boundary_conditions.jl) | the boundary conditions, one per side, and the cavity's walls as every problem's default |
 | [src/solids.jl](src/solids.jl) | solid blocks: `SolidBlock`, `WithSolids`, `solids` |
+| [src/bodies.jl](src/bodies.jl) | immersed bodies: `ImmersedBody`, `Cylinder` (its signed distance, nearest surface point and velocity), `WithBodies`, `bodies`, `CylinderInChannel` |
 | [src/scalars.jl](src/scalars.jl) | transported scalars: `Scalar` (with its turbulent Prandtl number), their conditions (`Dirichlet`, `Neumann`), `Buoyancy`, `WithScalars`, `manufactured_scalar`, `manufactured_buoyancy` |
 | [src/buoyant_flows.jl](src/buoyant_flows.jl) | natural convection in free-fall units: `DifferentiallyHeatedCavity`, `RayleighBenard` |
 | [src/viscosity.jl](src/viscosity.jl) | variable viscosity: the models (`PrescribedViscosity`, `PowerLaw`, `Bingham`, `Carreau`), `WithViscosity`, `manufactured_viscosity` |
@@ -1610,6 +1672,7 @@ Useful references: Kopriva, *Implementing Spectral Methods for Partial Different
 | [src/mac/mac2.jl](src/mac/mac2.jl) | `MAC2`: the interface on the staggered grid, and the methods it shares with `MAC4` |
 | [src/mac/grid.jl](src/mac/grid.jl) | MAC grid on a rectangle (`Grid`), its cells uniform or stretched along each direction (the spacings, and the axes that hold the faces, cell centres, widths and gaps), how each side ends it (closed, open or wrapped around), `Params`, `Fields` (the state and its grid) |
 | [src/mac/solids.jl](src/mac/solids.jl) | solid blocks on the MAC grid: their cells and faces, the ghosts that make their sides walls, the capacitance-matrix correction of the pressure solve, the k-ε fields' ghosts inside them, and what MAC2 takes along with them |
+| [src/mac/bodies.jl](src/mac/bodies.jl) | immersed bodies on the MAC grid: the forcing points and their ties to the surfaces, the capacitance matrix of their forces and its pseudo-inverse, the projection that holds them, the forces in the momentum, `body_force` |
 | [src/mac/boundary.jl](src/mac/boundary.jl) | each side's condition on the grid: which faces are unknowns, where stencils find values beyond the arrays, and `apply_bc!` (known faces, ghost cells, periodic copies) |
 | [src/mac/convection.jl](src/mac/convection.jl) | convective fluxes (central / blend / TVD limiters) |
 | [src/mac/diffusion.jl](src/mac/diffusion.jl) | viscous Laplacian, on uniform and on stretched cells |
@@ -1723,11 +1786,14 @@ with every kind of end, convection conserving kinetic energy and, with an inflow
 the default step, the viscous solve and the projection inverting their operators under ten
 combinations of sides, its operators commuting with translations and with the exchange of x and
 y, steps that allocate nothing, runs equal to their transposes, point evaluation, and its orders
-in space and time, on the unit square, on rectangles and through each kind of side), and solid
+in space and time, on the unit square, on rectangles and through each kind of side), solid
 blocks (the blocks and the problems that carry them, their cells, faces and ghosts on uniform and
 clustered grids, what MAC2 refuses along with them, a channel beside a block repeating the channel
 without it to rounding after a projection and after steps, laminar and with the k-ε model, and
-steps that allocate nothing).
+steps that allocate nothing), and immersed bodies (the bodies and the problems that carry them, what
+MAC2 refuses along with them, the forcing points, the projection divergence-free and unchanged by
+a second one, second order around a cylinder at rest and turning, the steady state the same with
+every time scheme, and steps that allocate nothing).
 The suite then runs every example's check, `examples/<case>/test.jl`: for the cavity, Ghia et al.
 at Re = 100 (MAC2, MAC4 and the DGSEM) and, against Botella & Peyret at Re = 1000, an accuracy and
 convergence-order gate for MAC2 and accuracy checks for MAC4 and the DGSEM; for the flows with exact solutions,
@@ -1744,7 +1810,8 @@ each low-Reynolds-number model on 4 × 64 cells against Moser, Kim & Mansour's; 
 backward-facing step, the coarsest of its grids, 134 × 30 cells, against Driver & Seegmiller's
 measurements; for the turbulent tall cavity, its helpers on known fields and the first 100 time
 units on 16 × 128 cells with Launder & Sharma's model and SST, which keep the cavity's symmetry
-about its centre to rounding. CI runs it on Julia
+about its centre to rounding; for the cylinder in a channel, its helpers on known fields and case 1
+on 20 cells across the cylinder against FEATFLOW's values. CI runs it on Julia
 LTS and stable: on Linux in a job for each group, and on macOS, whose runners are scarce, in one
 job for each version. The three jobs on Linux with Julia stable upload the coverage of `src/` to Codecov, whose
 project and patch checks ([codecov.yml](codecov.yml)) report on pull requests once all three have.

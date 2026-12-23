@@ -746,6 +746,51 @@ merge, and each phase is released as a new minor version once all its steps have
     densities 1 and 0.1 they grow to 0.038. The bubbles need finer grids than with a volume
     fraction.
   - **Other discretizations.** MAC4 and the DGSEM refuse level sets, as volumes of fluid.
+- Step 20, immersed boundaries: bodies whose surfaces need not follow the grid (`Cylinder`, an
+  `ImmersedBody` at rest or turning; `WithBodies`, `bodies(pb)`), held by a sharp-interface
+  immersed boundary method whose forces are found with the pressure, validated on Schäfer &
+  Turek's (1996) cylinder in a channel (`CylinderInChannel`), its three cases.
+  - **How MAC2 applies them.** [src/bodies.jl](src/bodies.jl),
+    [src/mac/bodies.jl](src/mac/bodies.jl). The fluid fills the whole rectangle, the bodies'
+    insides too. A velocity point outside the bodies with one of its four neighbours of the same
+    component inside one is a forcing point, tied to the surface as Fadlun et al. (2000) and
+    Balaras (2004) tie theirs: u = a u(x_i) + (1 − a) u_b, x_i the image point one diagonal of a
+    cell further out along the normal through it, where u is bilinear in the four points around it,
+    u_b the surface's velocity at the nearest point and a = d/(d + δ). The forces that hold the
+    forcing points are Lagrange multipliers of these ties, found with the pressure in the
+    projection, as Taira & Colonius (2007) find theirs at points spread by a smoothed delta
+    function: after the plain projection, the capacitance matrix B P H of the forcing points, built
+    from one fast pressure solve per point and factorized at the start, gives the forces that meet
+    the ties, and one more fast solve keeps the velocity divergence-free. Where a body's forcing
+    points close a fence around its inside, as around the cylinders of the tests and the benchmark,
+    the matrix is singular and the ties one too many, a solenoidal velocity carrying no net flux
+    through the fence: its pseudo-inverse meets them in the least-squares sense, missing them by
+    far less than the discretization's error (7.4e-9 on 128² cells around a turning cylinder). The
+    forces enter the momentum incrementally, as the pressure does, so a steady state does not
+    depend on the step or the time scheme, RK3-CN's implicit viscosity over the whole rectangle
+    included. The force on a body is minus the sum of its forcing points' forces times their cells.
+  - **Verification.** [test/test_bodies.jl](test/test_bodies.jl). Around a cylinder at rest or
+    turning in a fluid that turns rigidly far from it, an exact steady solution at any viscosity,
+    the velocity outside the cylinder converges at second order (3.27e-5 on 512² cells), and so
+    does the torque from the forcing points' forces (within 0.012%), the pressure in the fluid's
+    cells at orders from 0.5 to 1.0 ([studies/turning_cylinder.jl](studies/turning_cylinder.jl)); a
+    random field projected is divergence-free to rounding and a second projection changes nothing;
+    the steady state is the same with every time scheme; and a step allocates nothing. Runs without
+    bodies repeat step 19's bit for bit.
+  - **Validation.** [examples/cylinder_channel/](examples/cylinder_channel/): Schäfer & Turek's
+    three cases against FEATFLOW's reference values on 20, 40 and 80 cells across the cylinder.
+    Case 1's drag within 1.39%, 0.47% and 0.12%, at close to second order, its lift within 1.6%
+    and Δp within 0.54% from 40 cells on; on 80 cells, case 2's Strouhal number within 0.01%, its
+    drag's extremes within 0.3% and its lift's within 2.3%, the lift converging at about second
+    order, and case 3's largest drag within 0.44% and its time within 0.0008, its largest lift
+    within 3.2% and Δp at t = 8 within 0.6%. FEATFLOW's page for case 3 prints Δp(8) without its
+    sign, which their time series of the two pressures give.
+  - **Limits.** Uniform cells and the direct pressure solver; bodies at rest or turning steadily,
+    at least three cells from the domain's sides and apart; no solid blocks, scalars, variable
+    viscosity or density, or turbulence model. Next to a body the pressure converges at orders
+    below 1; inside it, and in the cells next to its surface behind its forcing points, the
+    pressure is the body's own.
+  - **Other discretizations.** MAC4 and the DGSEM refuse bodies.
 
 ## DGSEM phase (before Phase 4)
 
@@ -771,9 +816,8 @@ v0.8.0.
 
 ## Phase 6: geometry, high Reynolds number, performance, 3D
 
-20. **Immersed boundaries.** *Validate:* flow past a cylinder in a channel, the DFG benchmarks of
-    Schäfer & Turek (1996): 2D-1 (steady, Re = 20: C_D = 5.5795, C_L = 0.010619), 2D-2 (periodic,
-    Re = 100: Strouhal number ≈ 0.30), 2D-3 (time-dependent inflow); reference data from FEATFLOW.
+Step 20, immersed boundaries, is [done](#done).
+
 21. **2D high-Re benchmarks**, needing no new physics: the cavity's first Hopf bifurcation near
     Re = 8018 (Auteri, Parolini & Quartapelle 2002; Bruneau & Saad 2006) and the dipole–wall
     collision (Clercx & Bruneau 2006, Re = 625–5000).
