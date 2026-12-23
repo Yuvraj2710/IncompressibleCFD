@@ -766,7 +766,8 @@ convection in a tall cavity, are [done](#done). The phase is released as v0.7.0.
 ## Phase 5: multiphase
 
 Steps 16 to 19, the phase field with equal densities and with a density and viscosity contrast,
-the volume of fluid and the conservative level set, are [done](#done).
+the volume of fluid and the conservative level set, are [done](#done). The phase is released as
+v0.8.0.
 
 ## Phase 6: geometry, high Reynolds number, performance, 3D
 
