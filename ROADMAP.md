@@ -697,6 +697,56 @@ merge, and each phase is released as a new minor version once all its steps have
   - **Other discretizations.** MAC4 and the DGSEM refuse volumes of fluid
     (`supports_volume_of_fluid`).
 
+- Step 19, conservative level sets: the fluids told apart by Olsson & Kreiss's (2005) profile
+  ψ = ½(1 + tanh(d/(2ε))) of the signed distance, a volume fraction smoothed across the interface
+  (`ConservativeLevelSet`, a `VolumeTracking` with `method = LevelSet(; width)`), validated on the
+  volume of fluid's cases; `level_set = true` for `StaticDrop`, `RisingBubble` and `DamBreak`.
+  - **How MAC2 applies them.** [src/level_set.jl](src/level_set.jl),
+    [src/mac/level_set.jl](src/mac/level_set.jl). Each half-step that advects a volume fraction
+    carries ψ in flux form instead, through the scalars' van Leer fluxes with the face velocities
+    held fixed, by Shu & Osher's three-stage Runge–Kutta scheme in parts of Courant number
+    (|u| + |v|)h/Δ ≤ 1/2, which keep ψ within [0, 1] and each fluid's volume to rounding. Then
+    Olsson & Kreiss's reinitialization ψ_τ + ∇·(ψ(1 − ψ)n) = ε∇²ψ, by forward Euler in steps of at
+    most Δ/8, over the pseudo-time of half the largest distance the fluids moved in the half-step,
+    so that fluids at rest are left alone; the normals n come from ψ smoothed twice by the 4-2-1
+    filter: with normals from ψ itself the compression leaves droplets behind the interface
+    (flotsam, which Desjardins, Moureau & Pitsch 2008 found too). The curvature comes from the
+    profile inverted to the signed distance, d = ε ln(ψ/(1 − ψ)), by central differences, brought to
+    the interface as κ/(1 + dκ), and the surface tension σκ∇ψ acts at the faces as a volume
+    fraction's does. With `TwoFluids` the density is linear in ψ itself, the viscosity harmonic and
+    every projection settled, as for a volume fraction. The interface is the 0.5-contour, by
+    marching squares in d.
+  - **Verification.** [test/test_level_set.jl](test/test_level_set.jl). The contour is exact
+    across a flat interface and second order around a circle; the curvature of circles of radius
+    10, 20 and 40 cells converges at second order (the largest |κR − 1| within two cells of the
+    circle 3.09e-3, 6.89e-4 and 1.64e-4); the advection keeps each fluid's volume to rounding and
+    ψ within [0, 1], between walls and across periodic sides; the reinitialization brings a flat
+    profile twice as wide back to within 0.0102 of the profile, keeping the volume; a drop's
+    pressure jump converges faster than at second order and its currents fall fourfold per
+    refinement; and a step allocates nothing. Runs without a level set, volumes of fluid among
+    them, repeat step 18's bit for bit.
+  - **Validation.** On the same cases as the volume of fluid.
+    [examples/interface_advection/](examples/interface_advection/): the single vortex back within
+    0.147, 0.0457 and 0.0174 of the circle on 64, 128 and 256 cells, 1.7 to 2.8 times the volume
+    fraction's error, and Zalesak's disk within 1.5 to 2.6 cells of its shape after a turn.
+    [examples/static_drop/](examples/static_drop/): the pressure jump within 0.126%, 0.0124% and
+    0.0032% of σ/R on 32, 64 and 128 cells, 6 to 15 times nearer than the volume fraction's, but
+    the currents, though they fall fourfold per refinement, do not vanish: 3.0e-7 at t = 2 on 128
+    cells. [examples/rising_bubble/](examples/rising_bubble/): the bubbles near TP2D's as the
+    grid, and the profile with it, is refined: case 1 within 2.2% on 64 × 128 cells and 0.21% on
+    256 × 512; case 2 its first peak 6.8%, 3.2% and 1.1% below TP2D's on 64, 128 and 256 cells,
+    following the profile's width rather than the grid, and its centre of mass at t = 3 0.17%
+    below on 256 × 512, with the second peak of the rise velocity on every grid.
+    [examples/dam_break/](examples/dam_break/): the residual column within 0.019 of Martin &
+    Moyce's at every time they give and the front 0.01 to 0.03 in their time ahead of the volume
+    fraction's on 320 × 160 cells.
+  - **Limits.** A volume fraction's: uniform square cells, walls or periodic sides, one volume
+    fraction or level set, no turbulence model or solid blocks. The currents around a drop at rest
+    remain, and with a profile half as wide (width = 0.5) they do not settle: on 128² cells with
+    densities 1 and 0.1 they grow to 0.038. The bubbles need finer grids than with a volume
+    fraction.
+  - **Other discretizations.** MAC4 and the DGSEM refuse level sets, as volumes of fluid.
+
 ## DGSEM phase (before Phase 4)
 
 In this phase the DGSEM caught up with MAC2 one step at a time, each step verified and validated
@@ -715,10 +765,8 @@ convection in a tall cavity, are [done](#done). The phase is released as v0.7.0.
 
 ## Phase 5: multiphase
 
-Steps 16 to 18, the phase field with equal densities and with a density and viscosity contrast,
-and the volume of fluid, are [done](#done).
-
-19. **Conservative level set** (Olsson & Kreiss 2005) on the same cases (optional).
+Steps 16 to 19, the phase field with equal densities and with a density and viscosity contrast,
+the volume of fluid and the conservative level set, are [done](#done).
 
 ## Phase 6: geometry, high Reynolds number, performance, 3D
 

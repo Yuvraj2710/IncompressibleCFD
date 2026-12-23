@@ -88,6 +88,27 @@ the release notes.
   cells: the residual column within 0.019 of their heights at every time they give, and the front
   ahead of theirs by 0.27 in their time where their records were normalized, of the size of the
   uncertainty in their time origin, and by 0.11 to 0.21 later.
+- Conservative level sets (roadmap step 19): `ConservativeLevelSet(; shape, tension, fluids, bcs,
+  width)`, a `Scalar` whose `VolumeTracking` has `method = LevelSet(; width)` (a volume fraction's
+  is `PLIC()`), tells the fluids apart by Olsson & Kreiss's (2005) profile ψ = ½(1 + tanh(d/(2ε)))
+  of the signed distance, ε = h by default. MAC2 carries ψ in flux form by van Leer's fluxes and
+  Shu & Osher's three-stage Runge–Kutta scheme, which keep each fluid's volume to rounding and ψ
+  within [0, 1], and after each half-step reinitializes it by Olsson & Kreiss's compression and
+  diffusion over half the distance the fluids moved, the normals from ψ smoothed twice. The
+  curvature comes from the profile inverted to the signed distance, at second order, and the
+  surface tension, the density and the viscosity are a volume fraction's, the density without
+  smoothing. `StaticDrop`, `RisingBubble` and `DamBreak` take `level_set = true`, `advect_fraction`
+  takes `method`, and `interface_segments` and `interface_curvature` give a level set's
+  0.5-contour and curvature. Runs without one, volumes of fluid among them, are unchanged, bit for
+  bit.
+- The interface advection, static drop, rising bubble and dam break examples with a level set. The
+  drop's pressure jump is within 0.126%, 0.0124% and 0.0032% of σ/R on 32, 64 and 128 cells, 6 to
+  15 times nearer than the volume fraction's, but its currents, falling fourfold per refinement, do
+  not vanish. The single vortex comes back within 0.147, 0.0457 and 0.0174 of the circle on 64, 128
+  and 256 cells, 1.7 to 2.8 times the volume fraction's error. The bubbles near TP2D's more slowly:
+  on 256 × 512 cells case 1 is within 0.21% of its benchmark quantities and case 2 has its first
+  peak 1.1% below and its centre of mass at t = 3 0.17% below. The dam break's residual column is
+  within 0.019 of Martin & Moyce's, as the volume fraction's is.
 
 ### Changed
 
