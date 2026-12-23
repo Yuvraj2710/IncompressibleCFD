@@ -39,8 +39,9 @@ interface_profile(n, ε) = tanh(n / (sqrt(2) * ε))
 # the profile across the interface that of a flat one. The walls are no-slip and at rest, or with
 # periodic = true the box is periodic. The fluids' kinematic viscosity is ν; their density 1, or with
 # fluids = TwoFluids(; densities, viscosities) the drop's (φ = 1) and the fluid around it's. With
-# vof = true the drop is the volume fraction c = 1 instead (volume_of_fluid.jl), and width and
-# mobility play no part.
+# vof = true the drop is the volume fraction c = 1 instead (volume_of_fluid.jl), and with
+# level_set = true the conservative level set ψ = 1 (level_set.jl); width and mobility then play no
+# part.
 struct StaticDrop{P, S<:NamedTuple} <: Problem
     R::Float64
     L::Float64
@@ -56,14 +57,16 @@ end
 (f::DropShape)(x, y) = interface_profile(f.R - hypot(x - f.x0, y - f.y0), f.ε)
 function StaticDrop(; R::Real = 0.25, L::Real = 1.0, viscosity::Real = 0.1, tension::Real = 1.0, width::Real = 0.01,
                     mobility::Real = 1e-3, periodic::Bool = false, fluids::Union{Nothing, TwoFluids} = nothing,
-                    vof::Bool = false)
+                    vof::Bool = false, level_set::Bool = false)
     all(x -> isfinite(x) && x > 0, (R, L, viscosity)) ||
         throw(ArgumentError("the radius, the box and the viscosity must be positive and finite; got $R, $L and $viscosity"))
     2R < L || throw(ArgumentError("the drop must fit in the box; got R = $R in a box $L wide"))
+    vof && level_set && throw(ArgumentError("the drop is a volume fraction or a level set, not both"))
     side = periodic ? Periodic() : Neumann()
     bcs = (south = side, east = side, north = side, west = side)
     sc = vof ? (; c = VolumeOfFluid(; shape = Disk(L / 2, L / 2, R), tension, fluids, bcs)) :
-               (; φ = PhaseField(; mobility, width, tension, bcs, initial = DropShape(L / 2, L / 2, R, width), fluids))
+         level_set ? (; ψ = ConservativeLevelSet(; shape = Disk(L / 2, L / 2, R), tension, fluids, bcs)) :
+                     (; φ = PhaseField(; mobility, width, tension, bcs, initial = DropShape(L / 2, L / 2, R, width), fluids))
     return StaticDrop{periodic, typeof(sc)}(Float64(R), Float64(L), Float64(viscosity), sc)
 end
 domain(pb::StaticDrop) = (pb.L, pb.L)

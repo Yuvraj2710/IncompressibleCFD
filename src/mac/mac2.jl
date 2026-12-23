@@ -57,7 +57,7 @@ struct MACWorkspace{G, S, H, BC, SC, SH, VF, DF, TF, PF, VA}
     dens::DF                    # DensityFields for a variable density, otherwise nothing
     turb::TF                    # TurbulenceFields for a turbulence model, otherwise nothing
     phase::PF                   # the phase fields' work arrays (phase_field_arrays), otherwise nothing
-    vof::VA                     # the volume fraction's VOFArrays (mac/volume_of_fluid.jl), otherwise nothing
+    vof::VA                     # the volume fraction's VOFArrays (mac/volume_of_fluid.jl) or LevelSetArrays (mac/level_set.jl), otherwise nothing
 end
 
 function workspace(d::MAC2, pb::Problem, ts::TimeScheme)
@@ -81,7 +81,7 @@ function workspace(d::MAC2, pb::Problem, ts::TimeScheme)
     has_volume_of_fluid(pb) && check_volume_of_fluid(d, pb, g)
     return MACWorkspace(g, solver, hz, zeros(g.Nx, g.Ny), bcs, sc, shz, implicit ? zeros(g.Nx, g.Ny) : zeros(0, 0), visc,
                         dens, turb, has_phase_field(pb) ? phase_field_arrays(g) : nothing,
-                        has_volume_of_fluid(pb) ? VOFArrays(g) : nothing)
+                        has_volume_of_fluid(pb) ? interface_arrays(g, sc) : nothing)
 end
 
 velocity(f::Fields) = (f.U, f.V)
@@ -110,9 +110,9 @@ function initial_state(d::AbstractMAC, pb::Problem)
             for j in 2:g.Ny+1, i in 2:g.Nx+1
                 C[i, j] = s.initial(centre(g, i, j)...)
             end
-        else                                        # a volume fraction: each cell's share of the shape
+        else                                        # a volume fraction: each cell's share of the shape, or a level set's profile
             check_vof_grid(g)
-            initial_fractions!(C, g, s.initial.f)
+            initial_fraction!(C, g, s.initial.f, s.volume_tracking.method)
         end
     end
     has_turbulence(pb) && initial_turbulence!(f, pb)

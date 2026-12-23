@@ -392,7 +392,7 @@ end
 @inline face_curvature(k1, k2) = isnan(k1) ? (isnan(k2) ? 0.0 : k2) : isnan(k2) ? k1 : (k1 + k2) / 2
 
 # σκ ∂c/∂x and σκ ∂c/∂y at the unknown faces, from c and κ with their ghosts.
-function surface_tension_force!(A::VOFArrays, C, g::Grid, σ)
+function surface_tension_force!(A, C, g::Grid, σ)
     @inbounds for j in 2:g.Ny+1, i in u_unknowns(g)
         A.fu[i, j] = σ * face_curvature(A.κ[i, j], A.κ[i+1, j]) * (C[i+1, j] - C[i, j]) / g.dx
     end
@@ -402,7 +402,7 @@ function surface_tension_force!(A::VOFArrays, C, g::Grid, σ)
     return nothing
 end
 
-function add_surface_tension!(Fu, Fv, A::VOFArrays, g::Grid, dens)
+function add_surface_tension!(Fu, Fv, A, g::Grid, dens)
     @inbounds for j in 2:g.Ny+1, i in u_unknowns(g)
         Fu[i, j] += A.fu[i, j] / face_density(dens, :u, i, j)
     end
@@ -455,13 +455,21 @@ function initial_fractions!(C, g::Grid, f)
     return nothing
 end
 
-# The interface (interface.jl). One volume fraction at most, whose arrays the workspace holds.
+# The interface (interface.jl). One volume fraction at most, whose arrays the workspace holds: a
+# PLIC one's VOFArrays or a level set's LevelSetArrays (mac/level_set.jl).
 supports_volume_of_fluid(::MAC2, pb) = true
+interface_arrays(g::Grid, sc::NamedTuple) = interface_arrays(g, map(s -> s.volume_tracking, values(sc))...)
+interface_arrays(g::Grid, vt::VolumeTracking, rest...) = interface_arrays(g, vt.method)
+interface_arrays(g::Grid, ::Nothing, rest...) = interface_arrays(g, rest...)
+interface_arrays(g::Grid) = nothing
+interface_arrays(g::Grid, ::PLIC) = VOFArrays(g)
+initial_fraction!(C, g::Grid, f, ::PLIC) = initial_fractions!(C, g, f)
+advect_interface_half!(C, A::VOFArrays, U, V, g::Grid, bcs, h, half, ::PLIC) = advect_half!(C, A, U, V, g, bcs, h, half == 1)
 advect_interface!(d::MAC2, ws::MACWorkspace, st::Fields, pb::Problem, dt, half) =
     (map((C, s) -> advect_scalar_interface!(C, ws.vof, st, s, dt, half), st.C, ws.scalars); nothing)
 advect_scalar_interface!(C, A, st::Fields, s::Scalar, dt, half) =
-    s.volume_tracking === nothing ? nothing : advect_volume_fraction!(C, A, st, s, dt, half)
-function advect_volume_fraction!(C, A::VOFArrays, st::Fields, s::Scalar, dt, half)
+    s.volume_tracking === nothing ? nothing : advect_volume_fraction!(C, A, st, s, s.volume_tracking.method, dt, half)
+function advect_volume_fraction!(C, A::VOFArrays, st::Fields, s::Scalar, ::PLIC, dt, half)
     g = st.grid
     advect_half!(C, A, st.U, st.V, g, s.bcs, dt / 2, half == 1)
     σ = s.volume_tracking.tension
@@ -488,7 +496,7 @@ end
 # its smoothing is off, the others as they are.
 density_scalars(ws::MACWorkspace, st::Fields) =
     ws.vof === nothing ? st.C : map((C, s) -> density_fraction(C, ws.vof, st.grid, s), st.C, ws.scalars)
-density_fraction(C, A::VOFArrays, g::Grid, s::Scalar) =
+density_fraction(C, A, g::Grid, s::Scalar) =
     s.volume_tracking === nothing || !s.volume_tracking.smoothing ? C : smoothed_fraction!(A.S, C, g, s.bcs)
 
 # The volume fraction's surface tension, kept from the step's first half-step.
@@ -500,8 +508,9 @@ surface_tension!(F, ws, st, pb, vt::VolumeTracking) =
 
 # The segments of the interface of the volume fraction C (cell array with ghosts) on the grid g with
 # the scalar sides bcs, one for each cell that it crosses, as ((x₁, y₁), (x₂, y₂)) in the domain's
-# coordinates; or of the state's volume fraction `name`.
-function interface_segments(C::AbstractMatrix, g::Grid, bcs)
+# coordinates; a level set's 0.5-contour with method = LevelSet (mac/level_set.jl); or of the
+# state's volume fraction `name`, by default the problem's.
+function interface_segments(C::AbstractMatrix, g::Grid, bcs, ::PLIC = PLIC())
     check_vof_grid(g)
     C = copy(C)
     vof_ghosts!(C, g, bcs)
@@ -516,10 +525,13 @@ function interface_segments(C::AbstractMatrix, g::Grid, bcs)
     end
     return segs
 end
-interface_segments(st::Fields, pb::Problem, name::Symbol = :c) = interface_segments(st.C[name], st.grid, scalars(pb)[name].bcs)
+interface_segments(st::Fields, pb::Problem, name::Symbol = volume_fraction_name(pb)) =
+    interface_segments(st.C[name], st.grid, scalars(pb)[name].bcs, scalars(pb)[name].volume_tracking.method)
+volume_fraction_name(pb) = first(n for (n, s) in pairs(scalars(pb)) if s.volume_tracking !== nothing)
 
-# The interface's curvature at the cells inside, NaN where it does not cross them, as above.
-function interface_curvature(C::AbstractMatrix, g::Grid, bcs)
+# The interface's curvature at the cells inside, NaN where it does not cross them, as above (a level
+# set's in its band).
+function interface_curvature(C::AbstractMatrix, g::Grid, bcs, ::PLIC = PLIC())
     check_vof_grid(g)
     C = copy(C)
     vof_ghosts!(C, g, bcs)
@@ -527,7 +539,8 @@ function interface_curvature(C::AbstractMatrix, g::Grid, bcs)
     curvature!(A, C, g, bcs)
     return A.κ[2:g.Nx+1, 2:g.Ny+1]
 end
-interface_curvature(st::Fields, pb::Problem, name::Symbol = :c) = interface_curvature(st.C[name], st.grid, scalars(pb)[name].bcs)
+interface_curvature(st::Fields, pb::Problem, name::Symbol = volume_fraction_name(pb)) =
+    interface_curvature(st.C[name], st.grid, scalars(pb)[name].bcs, scalars(pb)[name].volume_tracking.method)
 
 # Volume-fraction advection alone, for the tests of the scheme: fluid 1 fills {shape > 0} at first
 # in the box [0, Lx] × [0, Ly] of Nx × Ny square cells, between walls through which nothing flows
@@ -535,10 +548,12 @@ interface_curvature(st::Fields, pb::Problem, name::Symbol = :c) = interface_curv
 # velocity of the stream function ψ(x, y, t), u = ∂ψ/∂y and v = -∂ψ/∂x, at the faces from ψ's
 # differences between the nodes, which makes it solenoidal to rounding error. Each of the `steps`
 # steps of tend/steps advects c over half the step with the velocity at its start, x then y, and
-# over the other half with the velocity at its end, y then x, as a coupled run does. Returns the
-# grid, the scalar sides and the volume fractions at t = 0 and at tend, cell arrays with ghosts.
+# over the other half with the velocity at its end, y then x, as a coupled run does; with
+# method = LevelSet, a conservative level set (mac/level_set.jl), shape being the signed distance.
+# Returns the grid, the scalar sides, the method and the volume fractions at t = 0 and at tend, cell
+# arrays with ghosts.
 function advect_fraction(shape, ψ; domain = (1.0, 1.0), N::Integer = 64, Nx::Integer = N, Ny::Integer = N,
-                         tend::Real, steps::Integer, periodic::Bool = false)
+                         tend::Real, steps::Integer, periodic::Bool = false, method::Union{PLIC, LevelSet} = PLIC())
     isfinite(tend) && tend > 0 && steps >= 1 ||
         throw(ArgumentError("tend must be positive and finite and steps at least 1; got $tend and $steps"))
     side = periodic ? Periodic() : NoSlip()
@@ -547,19 +562,19 @@ function advect_fraction(shape, ψ; domain = (1.0, 1.0), N::Integer = 64, Nx::In
     g = Grid(Nx, Ny, domain..., grid_ends(flow))
     check_vof_grid(g)
     C = zeros(Nx + 2, Ny + 2)
-    initial_fractions!(C, g, shape)
+    initial_fraction!(C, g, shape, method)
     vof_ghosts!(C, g, bcs)
     C0 = copy(C)
-    A = VOFArrays(g)
+    A = interface_arrays(g, method)
     U, V = zeros(Nx + 1, Ny + 2), zeros(Nx + 2, Ny + 1)
     dt = tend / steps
     for n in 1:steps
         stream_velocity!(U, V, g, ψ, (n - 1) * dt, periodic)
-        advect_half!(C, A, U, V, g, bcs, dt / 2, true)
+        advect_interface_half!(C, A, U, V, g, bcs, dt / 2, 1, method)
         stream_velocity!(U, V, g, ψ, n * dt, periodic)
-        advect_half!(C, A, U, V, g, bcs, dt / 2, false)
+        advect_interface_half!(C, A, U, V, g, bcs, dt / 2, 2, method)
     end
-    return (; grid = g, bcs, initial = C0, final = C)
+    return (; grid = g, bcs, method, initial = C0, final = C)
 end
 
 # U and V at the unknown faces from ψ at the nodes, the walls' faces left at zero.

@@ -88,20 +88,34 @@ end
 # free energy per unit length is σ (phase_field.jl).
 mixing_energy(ch::CahnHilliard) = 3 * ch.tension * ch.width / (2 * sqrt(2))
 
+# How the flow carries a volume fraction: with a sharp interface, reconstructed in each cell that it
+# crosses (PLIC, volume_of_fluid.jl), or as a conservative level set, the fraction smoothed across
+# the interface over a width of `width` cells (LevelSet, level_set.jl).
+struct PLIC end
+struct LevelSet
+    width::Float64                      # ε, in cells
+end
+function LevelSet(; width::Real = 1.0)
+    isfinite(width) && width > 0 || throw(ArgumentError("a level set's width must be positive and finite; got $width"))
+    return LevelSet(Float64(width))
+end
+
 # A volume fraction's dynamics (volume_of_fluid.jl): the scalar c, the fraction of each cell that
-# fluid 1 fills, tells two immiscible fluids apart, and the flow carries it with a sharp interface,
+# fluid 1 fills, tells two immiscible fluids apart, and the flow carries it as `method` says,
 # through which the surface tension σ pushes the flow. The fluids have the problem's density 1 and
 # viscosity, or with `fluids`, a TwoFluids whose first fluid is fluid 1, their own; with smoothing,
-# the default, their density follows c smoothed over the cells around each cell.
-struct VolumeTracking{F<:Union{Nothing, TwoFluids}}
+# the default with PLIC, their density follows c smoothed over the cells around each cell.
+struct VolumeTracking{F<:Union{Nothing, TwoFluids}, M<:Union{PLIC, LevelSet}}
     tension::Float64                    # σ
     fluids::F                           # TwoFluids, or nothing
     smoothing::Bool                     # whether the fluids' density follows the smoothed c
+    method::M                           # PLIC() or LevelSet
 end
-function VolumeTracking(; tension::Real = 0.0, fluids::Union{Nothing, TwoFluids} = nothing, smoothing::Bool = true)
+function VolumeTracking(; tension::Real = 0.0, fluids::Union{Nothing, TwoFluids} = nothing, method::Union{PLIC, LevelSet} = PLIC(),
+                        smoothing::Bool = method isa PLIC)
     isfinite(tension) && tension >= 0 ||
         throw(ArgumentError("a volume fraction's surface tension must be finite and nonnegative; got $tension"))
-    return VolumeTracking(Float64(tension), fluids, smoothing)
+    return VolumeTracking(Float64(tension), fluids, smoothing, method)
 end
 
 # In a turbulent flow (turbulence.jl) the scalar diffuses with κ + ν_t/σ_t, ν_t the model's eddy
