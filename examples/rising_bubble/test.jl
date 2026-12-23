@@ -33,6 +33,13 @@ include(joinpath(@__DIR__, "helpers.jl"))
     q = vof_quantities(st, pb, N)
     @test isapprox(q.yc, 0.5 + 0.7h; rtol = 1e-4)
     @test q.circ ≈ 1 rtol = 3e-3
+    # the same circle as a level set, whose volume ∫ (1 - ψ) exceeds the circle's area by the
+    # profile's π³ε²/3, 5.1% here, raising the circularity to 1.026 (the 0.5-contour's segments fall
+    # short of the circle's perimeter by 0.1%)
+    pb = RisingBubble(case = 1, level_set = true)
+    st = IncompressibleCFD.initial_state(MAC2(N, 2N), pb)
+    q = vof_quantities(st, pb, N, :ψ)
+    @test isapprox(q.yc, 0.5; atol = 1e-5) && q.vc == 0 && 1.025 < q.circ < 1.028
 end
 
 # Both cases on 64 × 128 cells from rest to t = 3 (a few seconds each), against TP2D's finest
@@ -63,4 +70,18 @@ end
     b2 = benchmark(run_bubble(2, 64; vof = true).series)
     @test abs(b2.v1 / 0.2524 - 1) < 0.02
     @test abs(b2.yc / 1.1380 - 1) < 0.01
+end
+
+# The same with a conservative level set (about ten seconds each): case 1 has its peak rise velocity
+# within 3% of 0.2417 (observed 2.2% below), its centre of mass at t = 3 within 1.5% of 1.0813
+# (0.89% below) and its least circularity within 1.5% of 0.9012 (1.0% below); case 2 its first peak
+# within 8% of 0.2524 (6.8% below) and its centre of mass within 9% of 1.1380 (8.1% below).
+@testset "the bubbles as a level set on 64 × 128 cells" begin
+    b1 = benchmark(run_bubble(1, 64; level_set = true).series)
+    @test abs(b1.v1 / 0.2417 - 1) < 0.03
+    @test abs(b1.yc / 1.0813 - 1) < 0.015
+    @test abs(b1.c_min / 0.9012 - 1) < 0.015
+    b2 = benchmark(run_bubble(2, 64; level_set = true).series)
+    @test abs(b2.v1 / 0.2524 - 1) < 0.08
+    @test abs(b2.yc / 1.1380 - 1) < 0.09
 end
