@@ -29,14 +29,15 @@ allocs(f::F, args::Vararg{Any,N}) where {F,N} = (f(args...); @allocated f(args..
 # compilation, which a group repeats for itself, so the files that run the same code share one: the
 # scalars with buoyancy and the turbulence model, whose fields are convected as the scalars are, the
 # boundary conditions with the variable viscosity and density and the two fluids, of a phase field,
-# a volume fraction or a level set, and the DGSEM and the solid blocks with the examples.
+# a volume fraction or a level set, and the DGSEM, the solid blocks and the immersed bodies with the
+# examples.
 const FILES = ["test_pressure.jl" => 3, "test_solvers.jl" => 3, "test_convection.jl" => 3, "test_timestepping.jl" => 3,
                "test_cavity.jl" => 3, "test_interface.jl" => 2, "test_rectangles.jl" => 2,
                "test_boundary_conditions.jl" => 2, "test_scalars.jl" => 1, "test_buoyancy.jl" => 1,
                "test_viscosity.jl" => 2, "test_density.jl" => 2, "test_turbulence.jl" => 1, "test_komega_sa.jl" => 1,
                "test_buoyant_turbulence.jl" => 1, "test_phase_field.jl" => 1, "test_two_fluids.jl" => 2,
                "test_volume_of_fluid.jl" => 2, "test_level_set.jl" => 2, "test_stretched.jl" => 2, "test_mac4.jl" => 2,
-               "test_dgsem.jl" => 3, "test_solids.jl" => 3]
+               "test_dgsem.jl" => 3, "test_solids.jl" => 3, "test_bodies.jl" => 3]
 const EXAMPLES_GROUP = 3
 const GROUP = get(ENV, "TEST_GROUP", "")
 GROUP in ("", "1", "2", "3") || error("TEST_GROUP is \"$GROUP\": the groups are 1, 2 and 3")

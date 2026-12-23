@@ -44,7 +44,7 @@ supports_variable_viscosity(::MAC2, pb) = true
 supports_variable_density(::MAC2, pb) = true
 supports_solids(::MAC2, pb) = true
 
-struct MACWorkspace{G, S, H, BC, SC, SH, VF, DF, TF, PF, VA}
+struct MACWorkspace{G, S, H, BC, SC, SH, VF, DF, TF, PF, VA, BA}
     grid::G                     # the run's grid, for the methods that take no state
     solver::S                   # FFTSolver or PressureWS; project! leaves div(u*) in solver.D
     hz::H                       # Helmholtz for implicit viscosity, otherwise nothing
@@ -58,6 +58,7 @@ struct MACWorkspace{G, S, H, BC, SC, SH, VF, DF, TF, PF, VA}
     turb::TF                    # TurbulenceFields for a turbulence model, otherwise nothing
     phase::PF                   # the phase fields' work arrays (phase_field_arrays), otherwise nothing
     vof::VA                     # the volume fraction's VOFArrays (mac/volume_of_fluid.jl) or LevelSetArrays (mac/level_set.jl), otherwise nothing
+    bodies::BA                  # the immersed bodies' BodyArrays (mac/bodies.jl), otherwise nothing
 end
 
 function workspace(d::MAC2, pb::Problem, ts::TimeScheme)
@@ -68,6 +69,8 @@ function workspace(d::MAC2, pb::Problem, ts::TimeScheme)
     check_density(d, pb)
     check_solids(d, pb)
     has_solids(pb) && check_solid_options(d, pb, ts)
+    check_bodies(d, pb)
+    has_bodies(pb) && check_body_options(d, pb, ts)
     g = grid(d, pb)
     bcs = boundary_conditions(pb)
     solver = d.psolver === :fft ? FFTSolver(g) : PressureWS(g)
@@ -81,7 +84,8 @@ function workspace(d::MAC2, pb::Problem, ts::TimeScheme)
     has_volume_of_fluid(pb) && check_volume_of_fluid(d, pb, g)
     return MACWorkspace(g, solver, hz, zeros(g.Nx, g.Ny), bcs, sc, shz, implicit ? zeros(g.Nx, g.Ny) : zeros(0, 0), visc,
                         dens, turb, has_phase_field(pb) ? phase_field_arrays(g) : nothing,
-                        has_volume_of_fluid(pb) ? interface_arrays(g, sc) : nothing)
+                        has_volume_of_fluid(pb) ? interface_arrays(g, sc) : nothing,
+                        has_bodies(pb) ? body_arrays(g, bodies(pb), solver.fd) : nothing)
 end
 
 velocity(f::Fields) = (f.U, f.V)
@@ -95,7 +99,8 @@ centre(g::Grid, i, j) = (cell_at(g.xaxis, i), cell_at(g.yaxis, j))    # position
 function initial_state(d::AbstractMAC, pb::Problem)
     g = grid(d, pb)
     sc = scalars(pb)
-    f = Fields(g, sc, has_turbulence(pb) ? turbulence_arrays(g, viscosity_model(pb)) : nothing)
+    f = Fields(g, sc, has_turbulence(pb) ? turbulence_arrays(g, viscosity_model(pb)) : nothing,
+               has_bodies(pb) ? body_forces(g, bodies(pb)) : nothing)
     if has_initial_velocity(pb)
         for j in 2:g.Ny+1, i in u_unknowns(g)
             f.U[i, j] = initial_velocity(pb, uface(g, i, j)...)[1]
@@ -146,7 +151,12 @@ function add_forcing!(F::Tuple, g::Grid, pb::Problem, t)
     return nothing
 end
 
-add_pressure_gradient!(d::MAC2, st::Fields, c) = add_pressure_gradient!(st.U, st.V, st.P, st.grid, c)
+# The predictor's pressure term, and the immersed bodies' forces with it (mac/bodies.jl).
+function add_pressure_gradient!(d::MAC2, st::Fields, c)
+    add_pressure_gradient!(st.U, st.V, st.P, st.grid, c)
+    add_body_forces!(st.U, st.V, st.B, -c)
+    return nothing
+end
 
 update_density!(d::MAC2, ws::MACWorkspace, st::Fields, pb::Problem, t) =
     update_density!(ws.dens, st.grid, density_model(pb), t, density_scalars(ws, st))
@@ -155,7 +165,11 @@ add_pressure_acceleration!(d::MAC2, ws::MACWorkspace, st::Fields, c) =
     add_pressure_gradient!(st.U, st.V, st.P, st.grid, c, ws.dens.iu, ws.dens.iv)
 
 function project!(d::MAC2, ws::MACWorkspace, st::Fields, dt, pb::Problem, t)
-    project!(st.U, st.V, ws.Φ, ws.solver, st.grid, dt, ws.bcs, t)
+    if ws.bodies === nothing
+        project!(st.U, st.V, ws.Φ, ws.solver, st.grid, dt, ws.bcs, t)
+    else
+        project_bodies!(st.U, st.V, ws.Φ, ws.solver, ws.bodies, st.grid, dt, ws.bcs, t)
+    end
     return nothing
 end
 
@@ -172,6 +186,7 @@ function update_pressure!(d::MAC2, ws::MACWorkspace, st::Fields, nu_cn)
     else
         @. st.P += ws.Φ - 0.5 * nu_cn * ws.solver.D
     end
+    ws.bodies === nothing || (st.B.F .+= ws.bodies.δF)
     return nothing
 end
 

@@ -6,6 +6,7 @@ include("interface.jl")          # Problem / Discretization / TimeScheme and the
 include("boundary_conditions.jl") # NoSlip, FreeSlip, Periodic, Inflow, Outflow
 include("problems.jl")           # the cavity, the backward-facing step, exact and manufactured solutions
 include("solids.jl")             # solid blocks: SolidBlock, WithSolids
+include("bodies.jl")             # immersed bodies: Cylinder, WithBodies, CylinderInChannel
 include("scalars.jl")            # transported scalars: Scalar, Dirichlet, Neumann, WithScalars, Buoyancy
 include("buoyant_flows.jl")      # natural convection: DifferentiallyHeatedCavity, RayleighBenard
 include("phase_field.jl")        # two immiscible fluids: PhaseField, StaticDrop, CapillaryWave
@@ -33,6 +34,7 @@ include("mac/poisson_fft.jl")
 include("mac/helmholtz.jl")
 include("mac/stepsize.jl")
 include("mac/mac2.jl")
+include("mac/bodies.jl")
 include("mac/scalar_transport.jl")
 include("mac/phase_field.jl")
 include("mac/two_fluids.jl")
@@ -59,6 +61,7 @@ export Problem, LidDrivenCavity, BackwardFacingStep
 export TaylorGreenVortex, CouetteFlow, PoiseuilleFlow, KovasznayFlow, StokesSecondProblem
 export ManufacturedSolution
 export SolidBlock, WithSolids, solids
+export ImmersedBody, Cylinder, WithBodies, CylinderInChannel, bodies, body_force
 export BoundaryCondition, NoSlip, FreeSlip, Periodic, Inflow, Outflow
 export Scalar, ScalarCondition, Dirichlet, Neumann, WithScalars, manufactured_scalar
 export Buoyancy, DifferentiallyHeatedCavity, RayleighBenard, manufactured_buoyancy, wall_gradient

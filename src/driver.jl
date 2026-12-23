@@ -13,6 +13,7 @@ function simulate(pb::Problem, d::Discretization, ts::TimeScheme = AB2();
     check_viscosity(d, pb)
     check_density(d, pb)
     check_solids(d, pb)
+    check_bodies(d, pb)
     st = initial_state(d, pb)
     all(map(===, velocity(st), velocity(st))) ||
         error("velocity(state) must return the state's own arrays (or views of them), not copies: ",

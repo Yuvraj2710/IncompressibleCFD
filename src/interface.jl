@@ -62,6 +62,8 @@ supports_boundary_conditions(d::Discretization, pb) = has_cavity_walls(pb)
 supports_scalars(d::Discretization, pb) = !has_scalars(pb)
 # Optional: solid blocks (solids.jl), called only for a problem that has them.
 supports_solids(d::Discretization, pb) = !has_solids(pb)
+# Optional: immersed bodies (bodies.jl), called only for a problem that has them.
+supports_bodies(d::Discretization, pb) = !has_bodies(pb)
 scalar_fields(st) = ()
 # Impose each scalar's boundary conditions at time t.
 apply_scalar_bc!(d::Discretization, ws, st, pb, t) = missing_method(:apply_scalar_bc!, d)
@@ -193,6 +195,13 @@ function check_solids(d::Discretization, pb)
     supports_solids(d, pb) ||
         error("$(nameof(typeof(d))) does not support solid blocks, but $(nameof(typeof(pb))) has some: a discretization ",
               "supports them only if it extends IncompressibleCFD.supports_solids (MAC2 does)")
+    return nothing
+end
+
+function check_bodies(d::Discretization, pb)
+    supports_bodies(d, pb) ||
+        error("$(nameof(typeof(d))) does not immerse bodies, but $(nameof(typeof(pb))) has some: a discretization ",
+              "immerses them only if it extends IncompressibleCFD.supports_bodies (MAC2 does)")
     return nothing
 end
 
