@@ -346,6 +346,7 @@ function advance!(st, tw::TimeWorkspace, ws, d::Discretization, pb::Problem, ts:
             ρmin = has_variable_density(pb) ? update_density!(d, ws, st, pb, t) : 1.0
             ν0 = IMPLICIT_FRACTION * variable_viscous!(tw, d, ws, st, pb, t)
             has_variable_density(pb) && (ν0 /= ρmin)
+            two_fluids(pb) && (ν0 = IMPLICIT_FRACTION * largest_kinematic_viscosity(d, ws, st))
             implicit && laplacian!(tw.L, d, ws, st, pb, t)
         else
             laplacian!(tw.L, d, ws, st, pb, t)

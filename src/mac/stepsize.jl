@@ -95,6 +95,7 @@ function phase_field_stable_dt(g::Grid, s, U, ν, ts::TimeScheme, cs::Convection
     ch, κ = s.cahn_hilliard, s.diffusivity
     Mλ, ε = ch.mobility * mixing_energy(ch), ch.width
     k = π / min(min_width(g.xaxis), min_width(g.yaxis))
-    return min(phase_convection_dt(g, U, κ, κ + 2Mλ / ε^2, ts, cs), capillary_dt(sqrt(ch.tension * k^3 / 2), ν * k^2, ts),
+    ω = sqrt(ch.tension * k^3 / capillary_density(ch))
+    return min(phase_convection_dt(g, U, κ, κ + 2Mλ / ε^2, ts, cs), capillary_dt(ω, capillary_viscosity(ch, ν) * k^2, ts),
                cahn_hilliard_dt(ε, Mλ, ts))
 end
