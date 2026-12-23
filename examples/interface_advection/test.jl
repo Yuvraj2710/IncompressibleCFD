@@ -30,3 +30,22 @@ end
     @test abs(r.volume) < 1e-14 && r.cmin == 0 && r.cmax == 1
     @test r.error0 < 0.004 && r.error < 0.0105
 end
+
+# The same as a conservative level set: the single vortex on 64² and 128² cells, each fluid's volume
+# kept to rounding error, ψ within [0, 1], and the interface back within 0.15 and 0.047 of the
+# circle (observed 0.147 and 0.0457), the error falling faster than at order 1.6 between them
+# (observed 1.69); Zalesak's disk on 100² cells within 0.0026 of its boundary at the start and 0.027
+# after one turn (observed 0.0025 and 0.0260).
+@testset "the single vortex and Zalesak's disk as a level set" begin
+    method = LevelSet()
+    errors = map((64, 128)) do N
+        r = run_shape(:vortex, N; method)
+        @test abs(r.volume) < 1e-13 && 0 <= r.cmin && r.cmax <= 1
+        r.error
+    end
+    @test errors[1] < 0.15 && errors[2] < 0.047
+    @test log2(errors[1] / errors[2]) > 1.6
+    r = run_shape(:zalesak, 100; method)
+    @test abs(r.volume) < 1e-13 && 0 <= r.cmin && r.cmax <= 1
+    @test r.error0 < 0.0026 && r.error < 0.027
+end
