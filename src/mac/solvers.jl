@@ -171,11 +171,12 @@ end
 scale(l::FFTLine) = l.scale
 scale(::DenseLine) = 1.0
 
-struct FastDiag{X, Y, PF, PB}
+struct FastDiag{X, Y, PF, PB, BP}
     x::X                        # line solver along dimension 1 (x)
     y::Y                        # and along dimension 2 (y)
     fwd::PF                     # FFTW plan of the forward fast transforms (nothing for two dense lines)
     bwd::PB                     # and of the inverse ones
+    passes::BP                  # the fast transforms cut into blocks for the threads (Pass); nothing for two dense lines
     Λ::Matrix{Float64}          # eigenvalues of L, λx_i + λy_j
     S::Matrix{Float64}          # coefficients of the right-hand side
     T::Matrix{Float64}          # intermediate products
@@ -185,10 +186,10 @@ end
 
 function FastDiag(x, y)
     nx, ny = length(x.λ), length(y.λ)
-    S = zeros(nx, ny)
+    S, T = zeros(nx, ny), zeros(nx, ny)
     fwd, bwd = plans(x, y, S)
     null = x.null > 0 && y.null > 0 ? LinearIndices(S)[x.null, y.null] : 0
-    return FastDiag(x, y, fwd, bwd, [x.λ[i] + y.λ[j] for i in 1:nx, j in 1:ny], S, zero(S),
+    return FastDiag(x, y, fwd, bwd, block_passes(x, y, S, T), [x.λ[i] + y.λ[j] for i in 1:nx, j in 1:ny], S, T,
                     1 / (scale(x) * scale(y)), null)
 end
 
@@ -197,18 +198,137 @@ plans(x::FFTLine, ::DenseLine, A) = (FFTW.plan_r2r(A, x.fwd, 1), FFTW.plan_r2r(A
 plans(::DenseLine, y::FFTLine, A) = (FFTW.plan_r2r(A, y.fwd, 2), FFTW.plan_r2r(A, y.bwd, 2))
 plans(::DenseLine, ::DenseLine, _) = (nothing, nothing)
 
+# On several threads (threads.jl) the fast transforms are cut into blocks, one per thread: the
+# transforms along x (D = 1) of a block of consecutive columns of a matrix A, or along y (D = 2) of
+# a block of rows, each block in place with a plan of its own, made for that block of A. A 2D
+# transform is then two parallel loops, along x and then along y. FFTW's own threaded plans split
+# some kinds and sizes into hundreds of parallel loops per transform (a thousand and more on 440 ×
+# 82 cells), each a round trip to the threads, which costs more than the transform. The passes give
+# the bits of the plans above whatever the blocks: FFTW's 2D plans transform along x first, and the
+# arithmetic of each line does not depend on which others it is done with (test_solvers.jl).
+struct Pass{D, P}
+    blocks::Vector{UnitRange{Int}}
+    plans::Vector{P}
+end
+
+function Pass(A, kind, ::Val{D}, m) where {D}
+    n = size(A, 3 - D)                          # the columns (D = 1) or the rows (D = 2)
+    m = min(m, n)
+    blocks = [div((b - 1) * n, m)+1:div(b * n, m) for b in 1:m]
+    plans = [FFTW.plan_r2r!(block(A, Val(D), r), kind, D) for r in blocks]
+    return Pass{D, eltype(plans)}(blocks, plans)
+end
+
+block(A, ::Val{1}, r) = view(A, :, r)
+block(A, ::Val{2}, r) = view(A, r, :)
+
+# Block b of the pass p on A, the matrix its plans were made for.
+@inline function transform_block!(A, p::Pass{D}, b) where {D}
+    v = block(A, Val(D), p.blocks[b])
+    mul!(v, p.plans[b], v)
+    return nothing
+end
+
+# The passes of each fast transform, on the arrays the solves apply them to, a block per thread. They
+# are made on one thread too, where the plans above do the work, so that the solver's type, and the
+# workspace's, does not depend on the threads (Julia 1.10 would call a step dynamically).
+block_passes(x::FFTLine, y::FFTLine, S, T, m = Threads.nthreads()) =
+    (fx = Pass(S, x.fwd, Val(1), m), fy = Pass(S, y.fwd, Val(2), m), bx = Pass(S, x.bwd, Val(1), m), by = Pass(S, y.bwd, Val(2), m))
+block_passes(x::FFTLine, ::DenseLine, S, T, m = Threads.nthreads()) = (fx = Pass(T, x.fwd, Val(1), m), bx = Pass(T, x.bwd, Val(1), m))
+block_passes(::DenseLine, y::FFTLine, S, T, m = Threads.nthreads()) = (fy = Pass(S, y.fwd, Val(2), m), by = Pass(T, y.bwd, Val(2), m))
+block_passes(::DenseLine, ::DenseLine, S, T, m = Threads.nthreads()) = nothing
+
+in_blocks(fd::FastDiag) = threaded(length(fd.S))
+
 # fd.S = (S_x⁻¹ ⊗ S_y⁻¹) R up to the scaling. An FFTW plan applies only to arrays with the strides it was
 # made for, here contiguous ones, so with a fast transform R must be contiguous (dense lines take any
-# strided matrix, views included); likewise X below.
-analyze!(fd::FastDiag{FFTLine, FFTLine}, R) = mul!(fd.S, fd.fwd, R)
-analyze!(fd::FastDiag{FFTLine, DenseLine}, R) = mul!(fd.S, mul!(fd.T, fd.fwd, R), transpose(fd.y.Si))
-analyze!(fd::FastDiag{DenseLine, FFTLine}, R) = mul!(fd.S, fd.fwd, mul!(fd.T, fd.x.Si, R))
+# strided matrix, views included); likewise X below. On the threads the fast transforms go block by
+# block (Pass), each block copied in and transformed in place.
+function analyze!(fd::FastDiag{FFTLine, FFTLine}, R)
+    in_blocks(fd) || return mul!(fd.S, fd.fwd, R)
+    S, (; fx, fy) = fd.S, fd.passes
+    threaded_for(eachindex(fx.blocks), length(S)) do b
+        c = fx.blocks[b]
+        copyto!(view(S, :, c), view(R, :, c))
+        transform_block!(S, fx, b)
+    end
+    threaded_for(eachindex(fy.blocks), length(S)) do b
+        transform_block!(S, fy, b)
+    end
+    return S
+end
+
+function analyze!(fd::FastDiag{FFTLine, DenseLine}, R)
+    if in_blocks(fd)
+        T, fx = fd.T, fd.passes.fx
+        threaded_for(eachindex(fx.blocks), length(T)) do b
+            c = fx.blocks[b]
+            copyto!(view(T, :, c), view(R, :, c))
+            transform_block!(T, fx, b)
+        end
+    else
+        mul!(fd.T, fd.fwd, R)
+    end
+    return mul!(fd.S, fd.T, transpose(fd.y.Si))
+end
+
+function analyze!(fd::FastDiag{DenseLine, FFTLine}, R)
+    mul!(fd.T, fd.x.Si, R)
+    in_blocks(fd) || return mul!(fd.S, fd.fwd, fd.T)
+    S, T, fy = fd.S, fd.T, fd.passes.fy
+    threaded_for(eachindex(fy.blocks), length(S)) do b
+        r = fy.blocks[b]
+        copyto!(view(S, r, :), view(T, r, :))
+        transform_block!(S, fy, b)
+    end
+    return S
+end
+
 analyze!(fd::FastDiag{DenseLine, DenseLine}, R) = mul!(fd.S, mul!(fd.T, fd.x.Si, R), transpose(fd.y.Si))
 
 # X = (S_x ⊗ S_y) fd.S with the scaling undone; fd.S and fd.T are overwritten.
-synthesize!(X, fd::FastDiag{FFTLine, FFTLine}) = (mul!(X, fd.bwd, fd.S); X .*= fd.norm)
-synthesize!(X, fd::FastDiag{FFTLine, DenseLine}) = mul!(X, mul!(fd.T, fd.bwd, fd.S), transpose(fd.y.S), fd.norm, false)
-synthesize!(X, fd::FastDiag{DenseLine, FFTLine}) = (mul!(X, fd.bwd, mul!(fd.T, fd.x.S, fd.S)); X .*= fd.norm)
+function synthesize!(X, fd::FastDiag{FFTLine, FFTLine})
+    in_blocks(fd) || return scale!(mul!(X, fd.bwd, fd.S), fd.norm)
+    S, (; bx, by), a = fd.S, fd.passes, fd.norm
+    threaded_for(eachindex(bx.blocks), length(S)) do b
+        transform_block!(S, bx, b)
+    end
+    threaded_for(eachindex(by.blocks), length(S)) do b
+        transform_block!(S, by, b)
+        @inbounds for j in axes(S, 2), i in by.blocks[b]
+            X[i, j] = S[i, j] * a
+        end
+    end
+    return X
+end
+
+function synthesize!(X, fd::FastDiag{FFTLine, DenseLine})
+    if in_blocks(fd)
+        S, T, bx = fd.S, fd.T, fd.passes.bx
+        threaded_for(eachindex(bx.blocks), length(T)) do b
+            c = bx.blocks[b]
+            copyto!(view(T, :, c), view(S, :, c))
+            transform_block!(T, bx, b)
+        end
+    else
+        mul!(fd.T, fd.bwd, fd.S)
+    end
+    return mul!(X, fd.T, transpose(fd.y.S), fd.norm, false)
+end
+
+function synthesize!(X, fd::FastDiag{DenseLine, FFTLine})
+    mul!(fd.T, fd.x.S, fd.S)
+    in_blocks(fd) || return scale!(mul!(X, fd.bwd, fd.T), fd.norm)
+    T, by, a = fd.T, fd.passes.by, fd.norm
+    threaded_for(eachindex(by.blocks), length(T)) do b
+        transform_block!(T, by, b)
+        @inbounds for j in axes(T, 2), i in by.blocks[b]
+            X[i, j] = T[i, j] * a
+        end
+    end
+    return X
+end
+
 synthesize!(X, fd::FastDiag{DenseLine, DenseLine}) = mul!(X, mul!(fd.T, fd.x.S, fd.S), transpose(fd.y.S))
 
 # X solves L X = R (X may be R itself). If L is singular, the component of R along the null mode is
@@ -216,7 +336,10 @@ synthesize!(X, fd::FastDiag{DenseLine, DenseLine}) = mul!(X, mul!(fd.T, fd.x.S, 
 # whatever the mean of R.
 function solve_poisson!(X, R, fd::FastDiag)
     analyze!(fd, R)
-    fd.S ./= fd.Λ
+    S, Λ = fd.S, fd.Λ
+    threaded_entries(length(S)) do k
+        @inbounds S[k] /= Λ[k]
+    end
     fd.null > 0 && (fd.S[fd.null] = 0.0)
     return synthesize!(X, fd)
 end
@@ -224,8 +347,19 @@ end
 # X solves (I - c L) X = R (X may be R itself).
 function solve_helmholtz!(X, R, fd::FastDiag, c)
     analyze!(fd, R)
-    @. fd.S /= 1 - c * fd.Λ
+    S, Λ = fd.S, fd.Λ
+    threaded_entries(length(S)) do k
+        @inbounds S[k] /= 1 - c * Λ[k]
+    end
     return synthesize!(X, fd)
+end
+
+# X .*= a, on the threads in use.
+function scale!(X, a)
+    threaded_entries(length(X)) do k
+        @inbounds X[k] *= a
+    end
+    return X
 end
 
 # X solves (I - a L + b L²) X = R (X may be R itself), L² being L applied twice, each time ending as

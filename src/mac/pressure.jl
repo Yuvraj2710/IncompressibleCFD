@@ -11,10 +11,12 @@ PressureWS(g::Grid) = PressureWS(ntuple(_ -> zeros(g.Nx, g.Ny), 5)...)
 # Cell divergence, as (u_e - u_w + r v_n - r v_s) / Δx with Δx and Δy the cell's widths, r = Δx / Δy.
 function divergence!(D, U, V, g::Grid)
     Nx, Ny, ax, ay = g.Nx, g.Ny, g.xaxis, g.yaxis
-    @inbounds for cj in 1:Ny, ci in 1:Nx
-        dx = width(ax, ci + 1)
-        r = dx / width(ay, cj + 1)
-        D[ci, cj] = (U[ci+1, cj+1] - U[ci, cj+1] + r * V[ci+1, cj+1] - r * V[ci+1, cj]) / dx
+    threaded_for(1:Ny, Nx * Ny) do cj
+        @inbounds for ci in 1:Nx
+            dx = width(ax, ci + 1)
+            r = dx / width(ay, cj + 1)
+            D[ci, cj] = (U[ci+1, cj+1] - U[ci, cj+1] + r * V[ci+1, cj+1] - r * V[ci+1, cj]) / dx
+        end
     end
     return nothing
 end
@@ -65,11 +67,15 @@ end
 # wrapped one. Each difference spans the gap between the centres either side of its face.
 function add_pressure_gradient!(U, V, P, g::Grid, c)
     Nx, Ny, ax, ay = g.Nx, g.Ny, g.xaxis, g.yaxis
-    @inbounds for j in 2:Ny+1, i in 2:Nx
-        U[i, j] += c * (P[i, j-1] - P[i-1, j-1]) / gap(ax, i)
+    threaded_for(2:Ny+1, Nx * Ny) do j
+        @inbounds for i in 2:Nx
+            U[i, j] += c * (P[i, j-1] - P[i-1, j-1]) / gap(ax, i)
+        end
     end
-    @inbounds for j in 2:Ny, i in 2:Nx+1
-        V[i, j] += c * (P[i-1, j] - P[i-1, j-1]) / gap(ay, j)
+    threaded_for(2:Ny, Nx * Ny) do j
+        @inbounds for i in 2:Nx+1
+            V[i, j] += c * (P[i-1, j] - P[i-1, j-1]) / gap(ay, j)
+        end
     end
     (; west, east, south, north) = g.ends
     @inbounds for j in 2:Ny+1

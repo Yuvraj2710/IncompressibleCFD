@@ -2,6 +2,7 @@ module IncompressibleCFD
 using LinearAlgebra
 using FFTW
 
+include("threads.jl")            # multithreaded loops, on when Julia has several threads
 include("interface.jl")          # Problem / Discretization / TimeScheme and the interface contract
 include("boundary_conditions.jl") # NoSlip, FreeSlip, Periodic, Inflow, Outflow
 include("problems.jl")           # the cavity, the backward-facing step, exact and manufactured solutions

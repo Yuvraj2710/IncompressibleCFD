@@ -97,11 +97,15 @@ end
 # gradient of add_pressure_gradient! (pressure.jl), face by face over the density there.
 function add_pressure_gradient!(U, V, P, g::Grid, c, iu, iv)
     Nx, Ny, ax, ay = g.Nx, g.Ny, g.xaxis, g.yaxis
-    @inbounds for j in 2:Ny+1, i in 2:Nx
-        U[i, j] += c * iu[i, j] * (P[i, j-1] - P[i-1, j-1]) / gap(ax, i)
+    threaded_for(2:Ny+1, Nx * Ny) do j
+        @inbounds for i in 2:Nx
+            U[i, j] += c * iu[i, j] * (P[i, j-1] - P[i-1, j-1]) / gap(ax, i)
+        end
     end
-    @inbounds for j in 2:Ny, i in 2:Nx+1
-        V[i, j] += c * iv[i, j] * (P[i-1, j] - P[i-1, j-1]) / gap(ay, j)
+    threaded_for(2:Ny, Nx * Ny) do j
+        @inbounds for i in 2:Nx+1
+            V[i, j] += c * iv[i, j] * (P[i-1, j] - P[i-1, j-1]) / gap(ay, j)
+        end
     end
     (; west, east, south, north) = g.ends
     @inbounds for j in 2:Ny+1
@@ -153,11 +157,10 @@ function settle_pressure_cg!(ws, st, dt, t; rtol = 1e-11, maxit = 5000)
         m += 1
         settle_operator!(Ap, p, Wu, Wv, g, iu, iv)
         α = rz / weighted_dot(area, p, Ap)
-        @. e += α * p
-        @. r -= α * Ap
+        cg_update!(e, r, p, Ap, α)
         settle_precondition!(z, r, b, s, ρ0)
         rz_new = weighted_dot(area, r, z)
-        @. p = z + (rz_new / rz) * p
+        cg_direction!(p, z, rz_new / rz)
         rz = rz_new
     end
     m == maxit && @warn "a projection did not settle in $maxit conjugate-gradient iterations"
@@ -188,7 +191,24 @@ end
 function settle_precondition!(out, x, b, s, ρ0)
     b .= x
     solve_pressure!(out, b, s.fd, s.cap)
-    out .*= -ρ0
+    scale!(out, -ρ0)
+    return nothing
+end
+
+# The conjugate gradients' update of the solution e and the residual r along the direction p, and
+# their next direction, z + βp: the entries on the threads (threads.jl), the sums on one.
+function cg_update!(e, r, p, Ap, α)
+    threaded_entries(length(e)) do k
+        @inbounds e[k] += α * p[k]
+        @inbounds r[k] -= α * Ap[k]
+    end
+    return nothing
+end
+
+function cg_direction!(p, z, β)
+    threaded_entries(length(p)) do k
+        @inbounds p[k] = z[k] + β * p[k]
+    end
     return nothing
 end
 

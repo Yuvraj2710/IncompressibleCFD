@@ -28,29 +28,33 @@ end
 function convection!(Cu::AbstractMatrix, Cv::AbstractMatrix, U, V, g::Grid, s::ConvectionScheme)
     Nx, Ny, ax, ay = g.Nx, g.Ny, g.xaxis, g.yaxis
     (; west, east, south, north) = g.ends
-    @inbounds for j in 2:Ny+1, i in unknown_faces(west, east, Nx)
-        Ue, Uw = convected_u(U, g, i + 1, j), convected_u(U, g, i - 1, j)
-        ue = 0.5 * (U[i, j] + Ue);   uw = 0.5 * (Uw + U[i, j])
-        vn = flux_mean(ax, i, V[i, j], V[i+1, j]);   vs = flux_mean(ax, i, V[i, j-1], V[i+1, j-1])
-        fe = ue * face(s, U[i, j],  Ue, ue)
-        fw = uw * face(s, Uw, U[i, j],  uw)
-        fn = vn * face(s, U[i, j],   U[i, j+1], vn)
-        fs = vs * face(s, U[i, j-1], U[i, j],   vs)
-        dx = gap(ax, i)
-        r = dx / width(ay, j)
-        Cu[i, j] = (fe - fw + r * fn - r * fs) / dx
+    threaded_for(2:Ny+1, Nx * Ny) do j
+        @inbounds for i in unknown_faces(west, east, Nx)
+            Ue, Uw = convected_u(U, g, i + 1, j), convected_u(U, g, i - 1, j)
+            ue = 0.5 * (U[i, j] + Ue);   uw = 0.5 * (Uw + U[i, j])
+            vn = flux_mean(ax, i, V[i, j], V[i+1, j]);   vs = flux_mean(ax, i, V[i, j-1], V[i+1, j-1])
+            fe = ue * face(s, U[i, j],  Ue, ue)
+            fw = uw * face(s, Uw, U[i, j],  uw)
+            fn = vn * face(s, U[i, j],   U[i, j+1], vn)
+            fs = vs * face(s, U[i, j-1], U[i, j],   vs)
+            dx = gap(ax, i)
+            r = dx / width(ay, j)
+            Cu[i, j] = (fe - fw + r * fn - r * fs) / dx
+        end
     end
-    @inbounds for j in unknown_faces(south, north, Ny), i in 2:Nx+1
-        Vn, Vs = convected_v(V, g, i, j + 1), convected_v(V, g, i, j - 1)
-        ue = flux_mean(ay, j, U[i, j], U[i, j+1]);   uw = flux_mean(ay, j, U[i-1, j], U[i-1, j+1])
-        vn = 0.5 * (V[i, j] + Vn);   vs = 0.5 * (Vs + V[i, j])
-        fe = ue * face(s, V[i, j],   V[i+1, j], ue)
-        fw = uw * face(s, V[i-1, j], V[i, j],   uw)
-        fn = vn * face(s, V[i, j],  Vn, vn)
-        fs = vs * face(s, Vs, V[i, j],  vs)
-        dx = width(ax, i)
-        r = dx / gap(ay, j)
-        Cv[i, j] = (fe - fw + r * fn - r * fs) / dx
+    threaded_for(unknown_faces(south, north, Ny), Nx * Ny) do j
+        @inbounds for i in 2:Nx+1
+            Vn, Vs = convected_v(V, g, i, j + 1), convected_v(V, g, i, j - 1)
+            ue = flux_mean(ay, j, U[i, j], U[i, j+1]);   uw = flux_mean(ay, j, U[i-1, j], U[i-1, j+1])
+            vn = 0.5 * (V[i, j] + Vn);   vs = 0.5 * (Vs + V[i, j])
+            fe = ue * face(s, V[i, j],   V[i+1, j], ue)
+            fw = uw * face(s, V[i-1, j], V[i, j],   uw)
+            fn = vn * face(s, V[i, j],  Vn, vn)
+            fs = vs * face(s, Vs, V[i, j],  vs)
+            dx = width(ax, i)
+            r = dx / gap(ay, j)
+            Cv[i, j] = (fe - fw + r * fn - r * fs) / dx
+        end
     end
     return nothing
 end
@@ -104,29 +108,33 @@ function convection!(Cu::AbstractMatrix, Cv::AbstractMatrix, U, V, g::Grid, s::L
     (; west, east, south, north) = g.ends
     cx(i) = cell_index(west, east, Nx, i)       # V along x, U along y: cells
     cy(j) = cell_index(south, north, Ny, j)
-    @inbounds for j in 2:Ny+1, i in unknown_faces(west, east, Nx)
-        Ue, Uw = convected_u(U, g, i + 1, j), convected_u(U, g, i - 1, j)
-        ue = 0.5 * (U[i, j] + Ue);   uw = 0.5 * (Uw + U[i, j])
-        vn = flux_mean(ax, i, V[i, j], V[i+1, j]);   vs = flux_mean(ax, i, V[i, j-1], V[i+1, j-1])
-        fe = ue * facelim(s, Uw, U[i, j], Ue, convected_u(U, g, i + 2, j), ue)
-        fw = uw * facelim(s, convected_u(U, g, i - 2, j), Uw, U[i, j], Ue, uw)
-        fn = vn * facelim(s, U[i, j-1], U[i, j], U[i, j+1], nanread(U, i, cy(j + 2)), vn)
-        fs = vs * facelim(s, nanread(U, i, cy(j - 2)), U[i, j-1], U[i, j], U[i, j+1], vs)
-        dx = gap(ax, i)
-        r = dx / width(ay, j)
-        Cu[i, j] = (fe - fw + r * fn - r * fs) / dx
+    threaded_for(2:Ny+1, Nx * Ny) do j
+        @inbounds for i in unknown_faces(west, east, Nx)
+            Ue, Uw = convected_u(U, g, i + 1, j), convected_u(U, g, i - 1, j)
+            ue = 0.5 * (U[i, j] + Ue);   uw = 0.5 * (Uw + U[i, j])
+            vn = flux_mean(ax, i, V[i, j], V[i+1, j]);   vs = flux_mean(ax, i, V[i, j-1], V[i+1, j-1])
+            fe = ue * facelim(s, Uw, U[i, j], Ue, convected_u(U, g, i + 2, j), ue)
+            fw = uw * facelim(s, convected_u(U, g, i - 2, j), Uw, U[i, j], Ue, uw)
+            fn = vn * facelim(s, U[i, j-1], U[i, j], U[i, j+1], nanread(U, i, cy(j + 2)), vn)
+            fs = vs * facelim(s, nanread(U, i, cy(j - 2)), U[i, j-1], U[i, j], U[i, j+1], vs)
+            dx = gap(ax, i)
+            r = dx / width(ay, j)
+            Cu[i, j] = (fe - fw + r * fn - r * fs) / dx
+        end
     end
-    @inbounds for j in unknown_faces(south, north, Ny), i in 2:Nx+1
-        Vn, Vs = convected_v(V, g, i, j + 1), convected_v(V, g, i, j - 1)
-        ue = flux_mean(ay, j, U[i, j], U[i, j+1]);   uw = flux_mean(ay, j, U[i-1, j], U[i-1, j+1])
-        vn = 0.5 * (V[i, j] + Vn);   vs = 0.5 * (Vs + V[i, j])
-        fe = ue * facelim(s, V[i-1, j], V[i, j], V[i+1, j], nanread(V, cx(i + 2), j), ue)
-        fw = uw * facelim(s, nanread(V, cx(i - 2), j), V[i-1, j], V[i, j], V[i+1, j], uw)
-        fn = vn * facelim(s, Vs, V[i, j], Vn, convected_v(V, g, i, j + 2), vn)
-        fs = vs * facelim(s, convected_v(V, g, i, j - 2), Vs, V[i, j], Vn, vs)
-        dx = width(ax, i)
-        r = dx / gap(ay, j)
-        Cv[i, j] = (fe - fw + r * fn - r * fs) / dx
+    threaded_for(unknown_faces(south, north, Ny), Nx * Ny) do j
+        @inbounds for i in 2:Nx+1
+            Vn, Vs = convected_v(V, g, i, j + 1), convected_v(V, g, i, j - 1)
+            ue = flux_mean(ay, j, U[i, j], U[i, j+1]);   uw = flux_mean(ay, j, U[i-1, j], U[i-1, j+1])
+            vn = 0.5 * (V[i, j] + Vn);   vs = 0.5 * (Vs + V[i, j])
+            fe = ue * facelim(s, V[i-1, j], V[i, j], V[i+1, j], nanread(V, cx(i + 2), j), ue)
+            fw = uw * facelim(s, nanread(V, cx(i - 2), j), V[i-1, j], V[i, j], V[i+1, j], uw)
+            fn = vn * facelim(s, Vs, V[i, j], Vn, convected_v(V, g, i, j + 2), vn)
+            fs = vs * facelim(s, convected_v(V, g, i, j - 2), Vs, V[i, j], Vn, vs)
+            dx = width(ax, i)
+            r = dx / gap(ay, j)
+            Cv[i, j] = (fe - fw + r * fn - r * fs) / dx
+        end
     end
     return nothing
 end

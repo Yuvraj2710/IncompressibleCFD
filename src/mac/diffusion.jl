@@ -6,13 +6,17 @@ function laplacian!(Lu, Lv, U, V, g::UniformGrid)
     r2 = (g.dx / g.dy)^2
     c0 = 2 + 2r2
     (; west, east, south, north) = g.ends
-    @inbounds for j in 2:Ny+1, i in unknown_faces(west, east, Nx)
-        ie, iw = face_index(west, east, Nx, i + 1), face_index(west, east, Nx, i - 1)
-        Lu[i, j] = (U[ie, j] + U[iw, j] + r2 * U[i, j+1] + r2 * U[i, j-1] - c0 * U[i, j]) * ih2
+    threaded_for(2:Ny+1, Nx * Ny) do j
+        @inbounds for i in unknown_faces(west, east, Nx)
+            ie, iw = face_index(west, east, Nx, i + 1), face_index(west, east, Nx, i - 1)
+            Lu[i, j] = (U[ie, j] + U[iw, j] + r2 * U[i, j+1] + r2 * U[i, j-1] - c0 * U[i, j]) * ih2
+        end
     end
-    @inbounds for j in unknown_faces(south, north, Ny), i in 2:Nx+1
+    threaded_for(unknown_faces(south, north, Ny), Nx * Ny) do j
         jn, js = face_index(south, north, Ny, j + 1), face_index(south, north, Ny, j - 1)
-        Lv[i, j] = (V[i+1, j] + V[i-1, j] + r2 * V[i, jn] + r2 * V[i, js] - c0 * V[i, j]) * ih2
+        @inbounds for i in 2:Nx+1
+            Lv[i, j] = (V[i+1, j] + V[i-1, j] + r2 * V[i, jn] + r2 * V[i, js] - c0 * V[i, j]) * ih2
+        end
     end
     return nothing
 end
@@ -25,17 +29,21 @@ end
 function laplacian!(Lu, Lv, U, V, g::Grid)
     Nx, Ny, ax, ay = g.Nx, g.Ny, g.xaxis, g.yaxis
     (; west, east, south, north) = g.ends
-    @inbounds for j in 2:Ny+1, i in unknown_faces(west, east, Nx)
-        ie, iw = face_index(west, east, Nx, i + 1), face_index(west, east, Nx, i - 1)
-        lx = ((U[ie, j] - U[i, j]) / width(ax, i + 1) - (U[i, j] - U[iw, j]) / width(ax, i)) / gap(ax, i)
-        ly = ((U[i, j+1] - U[i, j]) / gap(ay, j) - (U[i, j] - U[i, j-1]) / gap(ay, j - 1)) / width(ay, j)
-        Lu[i, j] = lx + ly
+    threaded_for(2:Ny+1, Nx * Ny) do j
+        @inbounds for i in unknown_faces(west, east, Nx)
+            ie, iw = face_index(west, east, Nx, i + 1), face_index(west, east, Nx, i - 1)
+            lx = ((U[ie, j] - U[i, j]) / width(ax, i + 1) - (U[i, j] - U[iw, j]) / width(ax, i)) / gap(ax, i)
+            ly = ((U[i, j+1] - U[i, j]) / gap(ay, j) - (U[i, j] - U[i, j-1]) / gap(ay, j - 1)) / width(ay, j)
+            Lu[i, j] = lx + ly
+        end
     end
-    @inbounds for j in unknown_faces(south, north, Ny), i in 2:Nx+1
+    threaded_for(unknown_faces(south, north, Ny), Nx * Ny) do j
         jn, js = face_index(south, north, Ny, j + 1), face_index(south, north, Ny, j - 1)
-        lx = ((V[i+1, j] - V[i, j]) / gap(ax, i) - (V[i, j] - V[i-1, j]) / gap(ax, i - 1)) / width(ax, i)
-        ly = ((V[i, jn] - V[i, j]) / width(ay, j + 1) - (V[i, j] - V[i, js]) / width(ay, j)) / gap(ay, j)
-        Lv[i, j] = lx + ly
+        @inbounds for i in 2:Nx+1
+            lx = ((V[i+1, j] - V[i, j]) / gap(ax, i) - (V[i, j] - V[i-1, j]) / gap(ax, i - 1)) / width(ax, i)
+            ly = ((V[i, jn] - V[i, j]) / width(ay, j + 1) - (V[i, j] - V[i, js]) / width(ay, j)) / gap(ay, j)
+            Lv[i, j] = lx + ly
+        end
     end
     return nothing
 end

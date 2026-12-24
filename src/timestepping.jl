@@ -238,7 +238,9 @@ function explicit_rhs!(tw, nu, pb)
         end
     else
         for (F, C, L) in zip(tw.F, tw.C, tw.L)
-            @. F = -C + nu * L
+            threaded_entries(length(F)) do e
+                @inbounds F[e] = -C[e] + nu * L[e]
+            end
         end
     end
     return nothing
@@ -373,7 +375,9 @@ function advance!(st, tw::TimeWorkspace, ws, d::Discretization, pb::Problem, ts:
         Ds = has_phase_field(pb) ? phase_field_terms!(tw.Ns, tw.Bs, d, ws, st, pb, t) : nothing
         if implicit                               # F holds the explicit terms only
             for (F, C) in zip(tw.F, tw.C)
-                @. F = -C
+                threaded_entries(length(F)) do e
+                    @inbounds F[e] = -C[e]
+                end
             end
             has_forcing(pb) && add_forcing!(tw.F, d, ws, pb, t)
             has_buoyancy(pb) && add_buoyancy!(tw.F, d, ws, st, pb, t)
@@ -384,7 +388,9 @@ function advance!(st, tw::TimeWorkspace, ws, d::Discretization, pb::Problem, ts:
                 end
             else
                 for (X, F, Fp, L) in zip(u, tw.F, tw.Fprev, tw.L)
-                    @. X += dt * (γ * F + ρ * Fp + α * nu * L)
+                    threaded_entries(length(X)) do e
+                        @inbounds X[e] += dt * (γ * F[e] + ρ * Fp[e] + α * nu * L[e])
+                    end
                 end
             end
         else
@@ -393,11 +399,15 @@ function advance!(st, tw::TimeWorkspace, ws, d::Discretization, pb::Problem, ts:
             has_buoyancy(pb) && add_buoyancy!(tw.F, d, ws, st, pb, t)
             has_capillary_force(pb) && add_capillary_force!(tw.F, d, ws, st, pb, t)
             for (X, F, Fp) in zip(u, tw.F, tw.Fprev)
-                @. X += dt * (γ * F + ρ * Fp)
+                threaded_entries(length(X)) do e
+                    @inbounds X[e] += dt * (γ * F[e] + ρ * Fp[e])
+                end
             end
         end
         for (Fp, F) in zip(tw.Fprev, tw.F)
-            Fp .= F
+            threaded_entries(length(Fp)) do e
+                @inbounds Fp[e] = F[e]
+            end
         end
         if !isempty(cs)
             scalar_rhs!(tw, d, ws, pb, t, implicit)
