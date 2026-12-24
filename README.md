@@ -64,11 +64,15 @@ puts a drop's pressure jump within 0.14% of Laplace's on 32 cells, and it is val
 cases. **Immersed bodies** need not follow the grid: forces at the velocity points next to a body's
 surface, found with the pressure in one projection, hold the flow there to the surface's velocity,
 at second order on an exact flow around a turning cylinder, and they are validated on Schäfer &
-Turek's (1996) **cylinder in a channel** against FEATFLOW's benchmark values.
+Turek's (1996) **cylinder in a channel** against FEATFLOW's benchmark values. At high Reynolds
+numbers, Clercx & Bruneau's (2006) **dipole–wall collision** tests the thin boundary layers on a
+no-slip wall up to Re = 5000 against their enstrophy maxima, and the lid-driven cavity's **first
+Hopf bifurcation**, near Re = 8000, is found from the decay of its oscillation, against the
+literature's critical Reynolds number and frequency.
 Problems, spatial discretizations and time schemes are separate modules behind a small interface,
 so a new discretization plugs into the existing time schemes and verification, as the DGSEM did
 ([Architecture](#architecture)). [ROADMAP.md](ROADMAP.md) sets out what comes next, step by step:
-higher Reynolds numbers, performance and 3D, each with its validation cases.
+performance, and 3D with large-eddy simulation, each with its validation cases.
 
 The scheme is a **projection (fractional-step) method** on a **staggered MAC grid**:
 
@@ -297,7 +301,14 @@ nodes along it, where a wall's mean is the integral by the side's quadrature
 DGSEM the diffusive fluxes through a closed box's walls add up to the rate of change of the
 scalar's total, to rounding, so they balance as closely as the run is steady. To follow a run as
 it goes, `simulate` takes a `callback`, called as `callback(state, t, it)` after every step (a
-probe, a time series); it must leave the state as it is.
+probe, a time series); it must leave the state as it is. `DipoleWallCollision(Re = 625)` is Clercx
+& Bruneau's (2006) vortex dipole driven against a no-slip wall, a flow to follow in time:
+
+```julia
+umax = Float64[]                                                 # the largest |u| after each step
+d = simulate(DipoleWallCollision(Re = 625.0), MAC2(256), RK3CN(); tend = 1.0,
+             callback = (st, t, it) -> push!(umax, maximum(abs, st.U)))   # both collisions, in about 15 s
+```
 
 A fluid can have a **variable viscosity**: the viscous term is then ∇·[2ν S(u)], S = (∇u + ∇uᵀ)/2
 being the rate of strain, with ν from a model of the position, the time and the strain rate
@@ -637,6 +648,8 @@ of its own under [examples/](examples/):
 | [Interface advection](examples/interface_advection/) | a volume fraction, or a conservative level set, carried by a prescribed flow that brings it back: Rider & Kothe's (1998) single vortex, a disk wound into a spiral and unwound, and Zalesak's (1979) slotted disk turned once round, MAC2 | the shapes at the start | each fluid's volume kept to rounding and c within [0, 1]; the single vortex's interface back within 0.087, 0.019 and 0.0061 of the circle on 64, 128 and 256 cells, at second order once the spiral's arm spans some cells; Zalesak's disk within 1.0 to 1.7 cells of its shape after the turn, at the slot's corners, which one segment per cell cuts. The level set's volume kept to rounding too, its vortex back within 0.147, 0.0457 and 0.0174, 1.7 to 2.8 times the volume fraction's, and Zalesak's disk within 1.5 to 2.6 cells |
 | [Dam break](examples/dam_break/) | the collapse of a water column 2¼ inches wide and twice as high in air, a volume fraction or a conservative level set with densities 998.2 and 1.204: the surge front and the residual column's height against time, MAC2 | Martin & Moyce (1952) | on 80 × 40 to 320 × 160 cells the residual column within 0.019 of theirs at every time they give; the front ahead of theirs from Z = 1.22 on, by 0.27 to 0.28 in T at Z = 1.44, where their records' times were normalized, and by 0.11 to 0.21 later, their time origin uncertain by up to 0.23 in T; the grids agree to 0.028 in T and 0.008 in H. The level set's column within 0.019 of theirs too, and its front 0.01 to 0.03 in T ahead of the volume fraction's on 320 × 160 cells |
 | [Cylinder in a channel](examples/cylinder_channel/) | Schäfer & Turek's (1996) flow past a cylinder in a channel, the cylinder an immersed body: case 1 (steady, Re = 20), case 2 (periodic, Re = 100) and case 3 (the inflow rising and falling over 0 ≤ t ≤ 8): drag and lift coefficients, the pressure difference across the cylinder, the Strouhal number, MAC2 | FEATFLOW's reference values | on 20, 40 and 80 cells across the cylinder, case 1's drag within 1.39%, 0.47% and 0.12% of theirs, its lift within 1.6% and Δp within 0.54% from 40 cells on; on 80 cells, case 2's Strouhal number within 0.01%, its drag's extremes within 0.3% and its lift's within 2.3%, the lift's error falling about four times as the cells halve, and case 3's largest drag within 0.44% and its time within 0.0008, its largest lift within 3.2% and Δp at t = 8 within 0.6%. FEATFLOW's page for case 3 prints Δp(8) without its sign, which their time series give |
+| [Dipole–wall collision](examples/dipole_wall/) | Clercx & Bruneau's (2006) vortex dipole driven against a no-slip wall, the normal collision at Re = 625, 1250, 2500 and 5000 to t = 1: the times and values of the enstrophy's first two maxima, and at Re = 2500 the kinetic energy and the enstrophy at three times, MAC2 | Clercx & Bruneau (2006), as Lam (2018) quotes them | at Re = 625 the maxima at second order, extrapolated within 0.03% of theirs; on 2048² cells at Re = 1250 within 0.3% and 0.14%, at Re = 2500 within 0.8% and 1.0%, and at Re = 5000 2.5% and 3.7% above theirs |
+| [The cavity's Hopf bifurcation](examples/cavity_hopf/) | where the lid-driven cavity's steady flow loses its stability to an oscillation, near Re = 8000, from the rate at which the oscillation decays at two Re below it on 256² and 512² cells: the critical Reynolds number and the angular frequency there, MAC2 | King et al. (2026), who quote Auteri, Parolini & Quartapelle (2002) and Bruneau & Saad (2006) | Re_c = 8228 on 256² cells and 8073 on 512², the error falling as at second order; extrapolated, 8020.9, within 0.03% of Auteri et al.'s, and ω_c = 2.827, 0.12% below King et al.'s |
 | [Non-Newtonian cavity](examples/non_newtonian_cavity/) | Bingham plastics in creeping flow (Bn = 2) and at Re = 1000 (Bn = 10): centreline profiles; power-law fluids at Re = 100 and 500 (n = 0.5 to 1.5): the primary vortex | Syrakos, Georgiou & Alexandrou (2013, 2014); Neofytou (2005); Li et al. (2014) | at Re = 1000 on 256², the centreline within 6.4e-4 of Syrakos et al.'s 2048² solution, closer than their own 512² one; in creeping flow within 9.7e-4 of theirs on 256²; the power-law vortex centres within 0.0065 of Neofytou's and 0.0039 of Li et al.'s, about as far as those two lie apart |
 
 The full studies run from the `examples` environment:
@@ -665,6 +678,8 @@ julia --project=examples examples/rayleigh_taylor/rayleigh_taylor.jl         # t
 julia --project=examples examples/interface_advection/interface_advection.jl   # the single vortex and Zalesak's disk on up to 256² and 400² cells, a volume fraction and a level set (about two minutes)
 julia --project=examples examples/dam_break/dam_break.jl                     # Martin & Moyce's collapse on 80 × 40 to 320 × 160 cells, a volume fraction and a level set (about 8 minutes)
 julia --project=examples examples/cylinder_channel/cylinder_channel.jl       # Schäfer & Turek's three cases on 20, 40 and 80 cells across the cylinder (about two hours)
+julia --project=examples examples/dipole_wall/dipole_wall.jl                 # Clercx & Bruneau's collision at four Re on up to 2048² cells (about 12 hours; 1024 for up to 1024², an hour and a half)
+julia --project=examples examples/cavity_hopf/cavity_hopf.jl                 # the Hopf bifurcation from runs on 256² and 512² cells (about 6 hours)
 julia --project=examples examples/turbulent_tall_cavity/betts_bokhari.jl     # five models at both Rayleigh numbers on 32 × 256 cells (about 70 minutes)
 ```
 
@@ -1373,7 +1388,7 @@ The code separates what is solved, how space is discretized, and how time advanc
 
 | Role | Abstract type | Available | Where |
 |---|---|---|---|
-| Problem | `Problem` | `LidDrivenCavity`, `BackwardFacingStep`, `ManufacturedSolution`, and with exact solutions `TaylorGreenVortex`, `CouetteFlow`, `PoiseuilleFlow`, `KovasznayFlow`, `StokesSecondProblem`; driven by buoyancy, `DifferentiallyHeatedCavity`, `RayleighBenard`; with two fluids, `StaticDrop`, `CapillaryWave`, `RisingBubble`, `RayleighTaylor`, `DamBreak`; with an immersed body, `CylinderInChannel` | [src/problems.jl](src/problems.jl), [src/buoyant_flows.jl](src/buoyant_flows.jl), [src/phase_field.jl](src/phase_field.jl), [src/two_fluids.jl](src/two_fluids.jl), [src/volume_of_fluid.jl](src/volume_of_fluid.jl), [src/bodies.jl](src/bodies.jl) |
+| Problem | `Problem` | `LidDrivenCavity`, `BackwardFacingStep`, `DipoleWallCollision`, `ManufacturedSolution`, and with exact solutions `TaylorGreenVortex`, `CouetteFlow`, `PoiseuilleFlow`, `KovasznayFlow`, `StokesSecondProblem`; driven by buoyancy, `DifferentiallyHeatedCavity`, `RayleighBenard`; with two fluids, `StaticDrop`, `CapillaryWave`, `RisingBubble`, `RayleighTaylor`, `DamBreak`; with an immersed body, `CylinderInChannel` | [src/problems.jl](src/problems.jl), [src/buoyant_flows.jl](src/buoyant_flows.jl), [src/phase_field.jl](src/phase_field.jl), [src/two_fluids.jl](src/two_fluids.jl), [src/volume_of_fluid.jl](src/volume_of_fluid.jl), [src/bodies.jl](src/bodies.jl) |
 | Boundary condition | `BoundaryCondition` | `NoSlip`, `FreeSlip`, `Periodic`, `Inflow`, `Outflow`, one per side | [src/boundary_conditions.jl](src/boundary_conditions.jl) |
 | Transported scalar | `Scalar`, its conditions `ScalarCondition` | `Dirichlet` and `Neumann`, or `Periodic` where the flow is, one per side; a `Buoyancy`, through which it pushes the flow; a `CahnHilliard`, which makes it a phase field (`PhaseField`), or a `VolumeTracking`, which makes it a volume fraction (`VolumeOfFluid`, `PLIC()`) or a conservative level set (`ConservativeLevelSet`, `LevelSet()`), either with `TwoFluids` of their own densities and viscosities; `WithScalars` adds scalars to any problem | [src/scalars.jl](src/scalars.jl) |
 | Viscosity model | `ViscosityModel` | `PrescribedViscosity`, `PowerLaw`, `Bingham`, `Carreau`; `WithViscosity` gives any problem one | [src/viscosity.jl](src/viscosity.jl) |
@@ -1653,7 +1668,7 @@ Useful references: Kopriva, *Implementing Spectral Methods for Partial Different
 |------|------|
 | [src/IncompressibleCFD.jl](src/IncompressibleCFD.jl) | module: includes and exports |
 | [src/interface.jl](src/interface.jl) | `Problem` / `Discretization` / `TimeScheme` and the interface contract |
-| [src/problems.jl](src/problems.jl) | `LidDrivenCavity`, the flows with exact solutions, `ManufacturedSolution`, the problem contract (domain, data) |
+| [src/problems.jl](src/problems.jl) | `LidDrivenCavity`, `BackwardFacingStep`, `DipoleWallCollision`, the flows with exact solutions, `ManufacturedSolution`, the problem contract (domain, data) |
 | [src/boundary_conditions.jl](src/boundary_conditions.jl) | the boundary conditions, one per side, and the cavity's walls as every problem's default |
 | [src/solids.jl](src/solids.jl) | solid blocks: `SolidBlock`, `WithSolids`, `solids` |
 | [src/bodies.jl](src/bodies.jl) | immersed bodies: `ImmersedBody`, `Cylinder` (its signed distance, nearest surface point and velocity), `WithBodies`, `bodies`, `CylinderInChannel` |
@@ -1811,7 +1826,11 @@ backward-facing step, the coarsest of its grids, 134 × 30 cells, against Driver
 measurements; for the turbulent tall cavity, its helpers on known fields and the first 100 time
 units on 16 × 128 cells with Launder & Sharma's model and SST, which keep the cavity's symmetry
 about its centre to rounding; for the cylinder in a channel, its helpers on known fields and case 1
-on 20 cells across the cylinder against FEATFLOW's values. CI runs it on Julia
-LTS and stable: on Linux in a job for each group, and on macOS, whose runners are scarce, in one
-job for each version. The three jobs on Linux with Julia stable upload the coverage of `src/` to Codecov, whose
-project and patch checks ([codecov.yml](codecov.yml)) report on pull requests once all three have.
+on 20 cells across the cylinder against FEATFLOW's values; for the cavity's Hopf bifurcation, the
+oscillation's rate and frequency on known signals and a run at Re = 1000 on 32 × 32 cells
+continued from another's state; for the dipole–wall collision, its helpers on known series, the
+dipole's energy and enstrophy at the start, and Re = 625 on 128 × 128 cells past the enstrophy's
+first maximum. CI runs it on Julia LTS and stable: on Linux in a job for each group, and on macOS,
+whose runners are scarce, in one job for each version. The three jobs on Linux with Julia stable
+upload the coverage of `src/` to Codecov, whose project and patch checks
+([codecov.yml](codecov.yml)) report on pull requests once all three have.
