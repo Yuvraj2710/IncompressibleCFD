@@ -57,7 +57,7 @@ include("dgsem/scalars.jl")
 include("driver.jl")             # simulate, solve_cavity
 include("verification.jl")       # manufactured-solution checks for any discretization
 
-export Problem, LidDrivenCavity, BackwardFacingStep
+export Problem, LidDrivenCavity, BackwardFacingStep, DipoleWallCollision
 export TaylorGreenVortex, CouetteFlow, PoiseuilleFlow, KovasznayFlow, StokesSecondProblem
 export ManufacturedSolution
 export SolidBlock, WithSolids, solids
