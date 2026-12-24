@@ -6,5 +6,6 @@ results/*.png
 !results/temporal_order.png
 /Manifest.toml
 /test/Manifest.toml
+/benchmark/results.json
 examples/turbulent_tall_cavity/data/
 examples/rising_bubble/data/
