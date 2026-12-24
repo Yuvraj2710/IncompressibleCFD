@@ -65,3 +65,20 @@ jobs:
           files: lcov.info
           disable_search: true
           token: ${{ secrets.CODECOV_TOKEN }}
+
+  # Each benchmark of benchmark/benchmarks.jl once, so that the suite keeps working; its timings on
+  # CI's shared runners are not recorded. The Julia version is the one benchmark/Manifest.toml was
+  # resolved with.
+  benchmarks:
+    name: Benchmark suite
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1.12'
+      - uses: julia-actions/cache@v3
+      - name: Install benchmark environment
+        run: julia --project=benchmark -e 'using Pkg; Pkg.instantiate()'
+      - name: Run each benchmark once
+        run: julia --project=benchmark benchmark/run.jl --check
