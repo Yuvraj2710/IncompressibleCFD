@@ -791,6 +791,24 @@ merge, and each phase is released as a new minor version once all its steps have
     below 1; inside it, and in the cells next to its surface behind its forcing points, the
     pressure is the body's own.
   - **Other discretizations.** MAC4 and the DGSEM refuse bodies.
+- Step 21, 2D high-Re benchmarks, needing no new physics: the lid-driven cavity's first Hopf
+  bifurcation, and Clercx & Bruneau's (2006) dipole driven against a no-slip wall
+  (`DipoleWallCollision`).
+  - **Validation.** [examples/cavity_hopf/](examples/cavity_hopf/): the bifurcation from the rate at
+    which the oscillation decays at two Re below it on each grid, Re_c = 8228 on 256² cells and 8073
+    on 512², the error falling by a factor of 3.8 to 3.9 against Auteri, Parolini & Quartapelle's
+    (2002) 8017.6 to 8018.8; extrapolated at second order, Re_c = 8020.9, within 0.03% of theirs,
+    and ω_c = 2.8267, 0.12% below King et al.'s (2026) 2.83.
+    [examples/dipole_wall/](examples/dipole_wall/): the times and values of the enstrophy's first
+    two maxima at Re = 625 to 5000 on up to 2048² cells against Clercx & Bruneau's spectral runs: at
+    Re = 625 at second order, extrapolated within 0.03% of theirs; at Re = 1250 at orders 2.4 and
+    2.8, extrapolated within 0.1%; at Re = 2500 the first maximum at second order, extrapolated
+    within 0.1%, the second 1.0% below theirs on 2048² cells; at Re = 5000 the first 2.5% above on
+    2048² cells and the second converging at second order to 6.2% above.
+  - **Limits.** The cavity's runs must stay below the bifurcation, where the oscillation stays
+    small, and the cavity's second order is the error's against Auteri et al.'s, not observed on a
+    third grid, which would take about eight times as long as the 512² runs. The dipole's maxima at
+    Re = 5000 are not settled on 2048² cells, a run on which takes about 3.6 hours.
 
 ## DGSEM phase (before Phase 4)
 
@@ -816,11 +834,8 @@ v0.8.0.
 
 ## Phase 6: geometry, high Reynolds number, performance, 3D
 
-Step 20, immersed boundaries, is [done](#done).
+Steps 20 and 21, immersed boundaries and the 2D high-Re benchmarks, are [done](#done).
 
-21. **2D high-Re benchmarks**, needing no new physics: the cavity's first Hopf bifurcation near
-    Re = 8018 (Auteri, Parolini & Quartapelle 2002; Bruneau & Saad 2006) and the dipole–wall
-    collision (Clercx & Bruneau 2006, Re = 625–5000).
 22. **Performance:** multithreaded kernels, GPUs through KernelAbstractions.jl, a BenchmarkTools
     baseline.
 23. **3D and LES:** MAC2 in 3D, then Smagorinsky, WALE, Vreman and dynamic models on the
@@ -998,3 +1013,7 @@ cells: the general 1/(4ν(1/Δx² + 1/Δy²)) differs from it in the last bit fo
   https://wwwold.mathematik.tu-dortmund.de/~featflow/
 - ERCOFTAC classic database (tall cavity, case 79): licensed CC BY-NC-SA 4.0, so the script
   downloads it rather than the repository storing it.
+- Dipole–wall collision: Clercx & Bruneau's (2006) values as Lam (2018) quotes them,
+  https://arxiv.org/abs/1804.09640
+- The cavity's Hopf bifurcation: King, Kaszás, Buza, Jussiau & Haller (2026, §4.2),
+  https://arxiv.org/abs/2603.19079

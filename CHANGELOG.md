@@ -40,6 +40,20 @@ the release notes.
   within 0.54% from 40 cells on; on 80 cells, case 2's Strouhal number within 0.01%, its drag's
   extremes within 0.3% and its lift's within 2.3%, and case 3's largest drag within 0.44%, its
   largest lift within 3.2% and Δp at t = 8 within 0.6%.
+- `DipoleWallCollision(; Re)`: Clercx & Bruneau's (2006) vortex dipole driven against a no-slip
+  wall, two shielded monopoles in the square [0, 2]² whose walls are at rest, for Re = 625 to 5000
+  (roadmap step 21).
+- The dipole–wall collision example: the times and values of the enstrophy's first two maxima
+  against Clercx & Bruneau's at Re = 625, 1250, 2500 and 5000, on up to 2048² cells: at Re = 625
+  they converge at second order, their extrapolation within 0.03% of Clercx & Bruneau's; at
+  Re = 1250 they converge too, at orders 2.4 and 2.8, their extrapolation within 0.1%; at Re = 2500
+  the first maximum converges too, within 0.1%, and the second is 1.0% below theirs on 2048² cells;
+  at Re = 5000, 2048² cells give the first 2.5% and the second 3.7% above theirs.
+- The cavity's Hopf bifurcation example (roadmap step 21): where the lid-driven cavity's steady flow
+  loses its stability to an oscillation, from the rate at which the oscillation decays below it, on
+  256² and 512² cells: the critical Reynolds number 8228 and 8073, extrapolated at second order to
+  8020.9, within 0.03% of Auteri, Parolini & Quartapelle's (2002), and the angular frequency there
+  to 2.827, 0.12% below King et al.'s (2026).
 
 ## [0.8.0] - 2026-12-23
 
