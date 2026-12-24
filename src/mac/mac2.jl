@@ -195,12 +195,24 @@ function update_pressure!(d::MAC2, ws::MACWorkspace, st::Fields, nu_cn)
         else
             @. st.P += ρ0 * (ws.Φ - 0.5 * nu_cn * ws.solver.D)
         end
-    elseif iszero(nu_cn)
-        st.P .+= ws.Φ
     else
-        @. st.P += ws.Φ - 0.5 * nu_cn * ws.solver.D
+        add_pressure_increment!(st.P, ws.Φ, ws.solver.D, 0.5 * nu_cn)
     end
     ws.bodies === nothing || (st.B.F .+= ws.bodies.δF)
+    return nothing
+end
+
+# P += Φ - c D entry by entry, on the threads in use; with c = 0, P += Φ.
+function add_pressure_increment!(P, Φ, D, c)
+    if iszero(c)
+        threaded_entries(length(P)) do k
+            @inbounds P[k] += Φ[k]
+        end
+    else
+        threaded_entries(length(P)) do k
+            @inbounds P[k] += Φ[k] - c * D[k]
+        end
+    end
     return nothing
 end
 

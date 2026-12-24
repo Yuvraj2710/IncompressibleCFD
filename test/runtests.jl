@@ -18,10 +18,19 @@ Test.finish(ts::CountingTestSet) = Test.finish(ts.inner)
 # The cavity's walls with the north one sliding at ulid, for the MAC2 kernels.
 walls(ulid = 0.0) = (south = NoSlip(), east = NoSlip(), north = NoSlip(ulid), west = NoSlip())
 
-# Bytes allocated by f(args...) once compiled. The time loop must not allocate (interface.jl).
-# F and N make Julia compile this for f's and the arguments' types: Julia 1.10 would otherwise
-# call f dynamically, which boxes a result such as a Float64 (16 bytes).
-allocs(f::F, args::Vararg{Any,N}) where {F,N} = (f(args...); @allocated f(args...))
+# Bytes allocated by f(args...) once compiled, on one thread. The time loop must not allocate
+# (interface.jl), but a loop spread over threads allocates its tasks (threads.jl). F and N make
+# Julia compile this for f's and the arguments' types: Julia 1.10 would otherwise call f
+# dynamically, which boxes a result such as a Float64 (16 bytes).
+function allocs(f::F, args::Vararg{Any,N}) where {F,N}
+    IncompressibleCFD.threading(false)
+    try
+        f(args...)
+        return @allocated f(args...)
+    finally
+        IncompressibleCFD.threading(true)
+    end
+end
 
 # The test files in the order they run, each free to use what the files before it define, and the
 # group each belongs to. CI runs the three groups as parallel jobs on Linux, each naming its group
@@ -37,7 +46,7 @@ const FILES = ["test_pressure.jl" => 3, "test_solvers.jl" => 3, "test_convection
                "test_viscosity.jl" => 2, "test_density.jl" => 2, "test_turbulence.jl" => 1, "test_komega_sa.jl" => 1,
                "test_buoyant_turbulence.jl" => 1, "test_phase_field.jl" => 1, "test_two_fluids.jl" => 2,
                "test_volume_of_fluid.jl" => 2, "test_level_set.jl" => 2, "test_stretched.jl" => 2, "test_mac4.jl" => 2,
-               "test_dgsem.jl" => 3, "test_solids.jl" => 3, "test_bodies.jl" => 3, "test_3d.jl" => 1]
+               "test_threads.jl" => 2, "test_dgsem.jl" => 3, "test_solids.jl" => 3, "test_bodies.jl" => 3, "test_3d.jl" => 1]
 const EXAMPLES_GROUP = 3
 const GROUP = get(ENV, "TEST_GROUP", "")
 GROUP in ("", "1", "2", "3") || error("TEST_GROUP is \"$GROUP\": the groups are 1, 2 and 3")

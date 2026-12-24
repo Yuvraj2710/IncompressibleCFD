@@ -111,6 +111,30 @@ end
     end
 end
 
+# On several threads the fast transforms go block by block (Pass, solvers.jl): along x over blocks
+# of columns, then along y over blocks of rows, each block in place with a plan of its own. Whatever
+# the blocks, that gives the bits of FFTW's 2D plans, and a pass alone those of its 1D plan, for
+# every kind; the passes run here one block after another, so this holds on one thread too.
+@testset "fast transforms in blocks give the bits of whole ones" begin
+    F = IncompressibleCFD.FFTW
+    kinds = (F.REDFT10, F.REDFT01, F.RODFT10, F.RODFT01, F.REDFT11, F.RODFT11, F.RODFT00, F.REDFT00, F.R2HC, F.HC2R)
+    pass!(A, p) = foreach(b -> IncompressibleCFD.transform_block!(A, p, b), eachindex(p.blocks))
+    rng = MersenneTwister(4)
+    same2 = same1 = true
+    for (nx, ny) in ((12, 10), (41, 82)), kx in kinds, ky in kinds, m in (1, 3, 7)
+        X = randn(rng, nx, ny)
+        A, B, C = copy(X), copy(X), copy(X)
+        pass!(A, IncompressibleCFD.Pass(A, kx, Val(1), m))
+        pass!(A, IncompressibleCFD.Pass(A, ky, Val(2), m))
+        same2 &= isequal(A, F.plan_r2r(X, (kx, ky)) * X)
+        pass!(B, IncompressibleCFD.Pass(B, kx, Val(1), m))
+        pass!(C, IncompressibleCFD.Pass(C, ky, Val(2), m))
+        same1 &= isequal(B, F.plan_r2r(X, kx, 1) * X) && isequal(C, F.plan_r2r(X, ky, 2) * X)
+    end
+    @test same2
+    @test same1
+end
+
 @testset "line solvers refuse what they cannot solve" begin
     F = IncompressibleCFD.FFTLine
     @test_throws ArgumentError F(1, 1.0, :cell, :neumann, :neumann)               # fewer than 2 cells

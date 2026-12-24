@@ -29,6 +29,8 @@ jobs:
     env:
       THOROUGH: ${{ !matrix.coverage && (github.event_name == 'push' || github.event_name == 'schedule' || inputs.thorough) && '1' || '' }}
       TEST_GROUP: ${{ matrix.group }}   # empty on macOS, where every group runs
+      # Linux runs the tests on two threads and macOS on one, so that both paths of src/threads.jl run
+      JULIA_NUM_THREADS: ${{ matrix.os == 'ubuntu-latest' && '2' || '1' }}
     strategy:
       fail-fast: false
       matrix:

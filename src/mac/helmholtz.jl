@@ -42,26 +42,29 @@ end
 
 function extract_and_solve_u!(U, hz, g, c, bcs, t)
     ru, u_xr, u_yr = hz.ru, hz.u_xr, hz.u_yr
-    @inbounds for (jj, j) in enumerate(u_yr), (ii, i) in enumerate(u_xr)
-        ru[ii, jj] = U[i, j]
-    end
+    copy_block!(ru, axes(ru)..., U, u_xr, u_yr)
     add_wall_source_u!(ru, hz, g, c, bcs, t)
     solve_helmholtz!(ru, ru, hz.u, c)
-    @inbounds for (jj, j) in enumerate(u_yr), (ii, i) in enumerate(u_xr)
-        U[i, j] = ru[ii, jj]
-    end
+    copy_block!(U, u_xr, u_yr, ru, axes(ru)...)
 end
 
 function extract_and_solve_v!(V, hz, g, c, bcs, t)
     rv, v_xr, v_yr = hz.rv, hz.v_xr, hz.v_yr
-    @inbounds for (jj, j) in enumerate(v_yr), (ii, i) in enumerate(v_xr)
-        rv[ii, jj] = V[i, j]
-    end
+    copy_block!(rv, axes(rv)..., V, v_xr, v_yr)
     add_wall_source_v!(rv, hz, g, c, bcs, t)
     solve_helmholtz!(rv, rv, hz.v, c)
-    @inbounds for (jj, j) in enumerate(v_yr), (ii, i) in enumerate(v_xr)
-        V[i, j] = rv[ii, jj]
+    copy_block!(V, v_xr, v_yr, rv, axes(rv)...)
+end
+
+# A[ia, ja] = B[ib, jb] for ranges of the same lengths, on the threads in use.
+function copy_block!(A, ia, ja, B, ib, jb)
+    threaded_for(eachindex(ja), length(ia) * length(ja)) do k
+        j, l = ja[k], jb[k]
+        @inbounds for m in eachindex(ia)
+            A[ia[m], j] = B[ib[m], l]
+        end
     end
+    return nothing
 end
 
 # U's sources: a ghost below a south (above a north) side of tangential velocity u_b holds
