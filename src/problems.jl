@@ -63,6 +63,37 @@ step_inflow(y, t) = (y > 0.5 ? 24 * (y - 0.5) * (1 - y) : 0.0, 0.0)
 boundary_conditions(::BackwardFacingStep) = (south = NoSlip(), east = Outflow(), north = NoSlip(), west = Inflow(step_inflow))
 solids(pb::BackwardFacingStep) = pb.blocks
 
+# Clercx & Bruneau's (2006) normal collision of a dipole with a no-slip wall, in their square
+# [-1, 1]² shifted to [0, 2]²: two shielded monopoles of opposite signs,
+#   ω = ±ω_e (1 - r²/r₀²) exp(-r²/r₀²),  u_θ = ±(ω_e r/2) exp(-r²/r₀²),
+# r₀ = 0.1 and r the distance to a monopole's centre, the positive one at (1, 1.1) and the negative
+# one at (1, 0.9), drive each other toward the wall x = 2. ω_e = √(32/(π r₀⁴ (1 + e⁻²))), about
+# 299.528, makes their kinetic energy ½∫|u|² over the plane 2, a root-mean-square velocity of 1 over
+# the square; their velocity at the walls is below rounding. The walls are at rest: the cavity's,
+# with a lid that does not move. Re = U W / ν, U = 1 the root-mean-square velocity and W = 1 the
+# square's half-width, so ν = 1/Re; the benchmark's Re are 625 to 5000. The default step takes the
+# velocity scale 17.5: |u| is at most 11.0 at the start and 13.9 later, but in the collision |u| + |v|
+# reaches 18.4 (Re = 5000, 1024² cells), and central convection by RK3 is stable while
+# (|u| + |v|)Δt/h <= √3, which the step keeps below 1.37. Runs at 1.4 times it, the velocity scale
+# 12.5, stay stable on up to 2048² cells; one at 1.96 times it blows up (Re = 5000, 1024² cells).
+struct DipoleWallCollision <: Problem
+    Re::Float64
+end
+DipoleWallCollision(; Re = 625.0) = DipoleWallCollision(Float64(Re))
+const DIPOLE_RADIUS = 0.1
+const DIPOLE_VORTICITY = sqrt(32 / (π * DIPOLE_RADIUS^4 * (1 + exp(-2))))
+domain(::DipoleWallCollision) = (2.0, 2.0)
+viscosity(pb::DipoleWallCollision) = 1 / pb.Re
+velocity_scale(::DipoleWallCollision) = 17.5
+lid_speed(::DipoleWallCollision, t) = 0.0
+has_initial_velocity(::DipoleWallCollision) = true
+function initial_velocity(::DipoleWallCollision, x, y)
+    r₀, ωe = DIPOLE_RADIUS, DIPOLE_VORTICITY
+    a = 0.5ωe * exp(-((x - 1)^2 + (y - 1.1)^2) / r₀^2)        # u_θ/r of the positive monopole
+    b = 0.5ωe * exp(-((x - 1)^2 + (y - 0.9)^2) / r₀^2)        # and of the negative one
+    return (-a * (y - 1.1) + b * (y - 0.9), (a - b) * (x - 1))
+end
+
 # Taylor–Green vortex on [0, L]² (L = π by default) with free-slip walls: the decaying cellular flow
 #   u = a sin(kx) cos(ky),  v = -a cos(kx) sin(ky),  p = (a²/4)(cos 2kx + cos 2ky),
 # with k = π/L and a = U0 exp(-2νk²t). Its convective term is a gradient, balanced by the pressure,
