@@ -11,6 +11,7 @@ include("scalars.jl")            # transported scalars: Scalar, Dirichlet, Neuma
 include("buoyant_flows.jl")      # natural convection: DifferentiallyHeatedCavity, RayleighBenard
 include("phase_field.jl")        # two immiscible fluids: PhaseField, StaticDrop, CapillaryWave
 include("viscosity.jl")          # variable viscosity: PowerLaw, Bingham, Carreau, WithViscosity
+include("problems3.jl")          # problems in 3D: LidDrivenCavity3D, BeltramiFlow, ManufacturedSolution3D, Extruded
 include("density.jl")            # variable density: PrescribedDensity, ScalarDensity, WithDensity
 include("two_fluids.jl")         # two fluids of their own densities and viscosities: TwoFluids
 include("volume_of_fluid.jl")    # two fluids with a sharp interface: VolumeOfFluid, DamBreak
@@ -22,8 +23,10 @@ include("resolved_manufactured.jl") # manufactured solutions for the k-ω models
 include("timestepping.jl")       # Euler, AB2, RK3, RK3CN, written against the interface
 
 include("mac/grid.jl")           # MAC2: second-order staggered finite volumes
+include("mac/grid3.jl")          # and its grid in 3D
 include("mac/solids.jl")
 include("mac/boundary.jl")
+include("mac/boundary3.jl")
 include("mac/convection.jl")
 include("mac/diffusion.jl")
 include("mac/stress.jl")
@@ -32,8 +35,11 @@ include("mac/pressure.jl")
 include("mac/solvers.jl")        # the solver layer: line solvers and fast diagonalization
 include("mac/poisson_fft.jl")
 include("mac/helmholtz.jl")
+include("mac/operators3.jl")     # MAC2 in 3D: its operators and solvers
+include("mac/solvers3.jl")
 include("mac/stepsize.jl")
 include("mac/mac2.jl")
+include("mac/mac2_3d.jl")
 include("mac/bodies.jl")
 include("mac/scalar_transport.jl")
 include("mac/phase_field.jl")
@@ -60,6 +66,7 @@ include("verification.jl")       # manufactured-solution checks for any discreti
 export Problem, LidDrivenCavity, BackwardFacingStep, DipoleWallCollision
 export TaylorGreenVortex, CouetteFlow, PoiseuilleFlow, KovasznayFlow, StokesSecondProblem
 export ManufacturedSolution
+export Problem3D, LidDrivenCavity3D, BeltramiFlow, ManufacturedSolution3D, Extruded
 export SolidBlock, WithSolids, solids
 export ImmersedBody, Cylinder, WithBodies, CylinderInChannel, bodies, body_force
 export BoundaryCondition, NoSlip, FreeSlip, Periodic, Inflow, Outflow
@@ -76,7 +83,7 @@ export Discretization, MAC2, MAC4, DGSEM
 export TimeScheme, Euler, AB2, RK3, RK3CN
 export ConvectionScheme, Central, Blend
 export Limiter, VanLeer, Koren, Minmod, Superbee, MC
-export Grid, Params, Fields, Spacing, UniformSpacing, ClusteredSpacing, MappedSpacing, cell_centres, cell_faces
+export Grid, Grid3, Params, Fields, Fields3, Spacing, UniformSpacing, ClusteredSpacing, MappedSpacing, cell_centres, cell_faces
 export simulate, solve_cavity, mms_convergence, mms_temporal_order
 
 end

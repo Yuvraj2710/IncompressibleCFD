@@ -12,37 +12,47 @@ abstract type AbstractMAC <: Discretization end
 # scalar_transport.jl). The scalars are convected with scalar_scheme, by default the velocity's
 # scheme, and those with a buoyancy push the flow at its faces (scalar_transport.jl). A variable
 # viscosity enters through the stresses of stress.jl, and a variable density through density.jl.
-struct MAC2{S<:ConvectionScheme, T<:ConvectionScheme, X<:Spacing, Y<:Spacing} <: AbstractMAC
+# On a problem in 3D (problems3.jl) MAC2 covers the box with Nx x Ny x Nz cells (mac2_3d.jl):
+# MAC2(N) is N³ cells there, MAC2(Nx, Ny, Nz) any count, spaced along z as z says; MAC2(Nx, Ny)
+# leaves Nz = 0, for problems in 2D only.
+struct MAC2{S<:ConvectionScheme, T<:ConvectionScheme, X<:Spacing, Y<:Spacing, Z<:Spacing} <: AbstractMAC
     Nx::Int                     # cells along x
     Ny::Int                     # cells along y
+    Nz::Int                     # and along z, in 3D (0 if not given)
     scheme::S
     scalar_scheme::T
     psolver::Symbol             # :fft (direct solve) or :cg
     x::X                        # spacing of the cells along x
-    y::Y                        # and along y
+    y::Y                        # along y
+    z::Z                        # and along z
 end
 
 function MAC2(Nx::Int, Ny::Int; scheme::ConvectionScheme = Central(), scalar_scheme::ConvectionScheme = scheme,
-              psolver::Symbol = :fft, x::Spacing = UniformSpacing(), y::Spacing = UniformSpacing())
+              psolver::Symbol = :fft, x::Spacing = UniformSpacing(), y::Spacing = UniformSpacing(), z::Spacing = UniformSpacing(),
+              Nz::Int = 0)
     psolver in (:fft, :cg) || throw(ArgumentError("psolver must be :fft (direct) or :cg (conjugate gradient)"))
     psolver === :fft || x isa UniformSpacing && y isa UniformSpacing ||
         throw(ArgumentError("the conjugate-gradient pressure solver (psolver = :cg) takes uniform cells only"))
     Grid(Nx, Ny; x, y)          # checks the cell counts and the spacings
-    return MAC2(Nx, Ny, scheme, scalar_scheme, psolver, x, y)
+    Nz == 0 || Grid3(Nx, Ny, Nz; x, y, z)
+    return MAC2(Nx, Ny, Nz, scheme, scalar_scheme, psolver, x, y, z)
 end
-MAC2(N::Int; kw...) = MAC2(N, N; kw...)
+MAC2(N::Int; kw...) = MAC2(N, N; Nz = N, kw...)
+MAC2(Nx::Int, Ny::Int, Nz::Int; kw...) = MAC2(Nx, Ny; Nz, kw...)
 
 grid(d::MAC2, pb::Problem) =
     Grid(d.Nx, d.Ny, domain(pb)..., grid_ends(boundary_conditions(pb)); x = d.x, y = d.y, solids = solids(pb))
 supports_domain(::MAC2, Lx, Ly) = true
+supports_3d(::MAC2) = true
 # Every condition, but the conjugate-gradient solver's operator (neglap!) has a Neumann end on every
-# side, so with it walls and inflow only.
-supports_boundary_conditions(d::MAC2, pb) = d.psolver === :fft || all(e -> e isa Closed, grid_ends(boundary_conditions(pb)))
-supports_scalars(::MAC2, pb) = true
-supports_buoyancy(::MAC2, pb) = true
+# side, so with it walls and inflow only; in 3D, walls and periodic sides (boundary_conditions.jl).
+supports_boundary_conditions(d::MAC2, pb) =
+    is3d(pb) || d.psolver === :fft || all(e -> e isa Closed, grid_ends(boundary_conditions(pb)))
+supports_scalars(::MAC2, pb) = !is3d(pb) || !has_scalars(pb)
+supports_buoyancy(::MAC2, pb) = !is3d(pb) || !has_buoyancy(pb)
 supports_variable_viscosity(::MAC2, pb) = true
-supports_variable_density(::MAC2, pb) = true
-supports_solids(::MAC2, pb) = true
+supports_variable_density(::MAC2, pb) = !is3d(pb) || !has_variable_density(pb)
+supports_solids(::MAC2, pb) = !is3d(pb) || !has_solids(pb)
 
 struct MACWorkspace{G, S, H, BC, SC, SH, VF, DF, TF, PF, VA, BA}
     grid::G                     # the run's grid, for the methods that take no state
@@ -62,6 +72,7 @@ struct MACWorkspace{G, S, H, BC, SC, SH, VF, DF, TF, PF, VA, BA}
 end
 
 function workspace(d::MAC2, pb::Problem, ts::TimeScheme)
+    is3d(pb) && return workspace3(d, pb, ts)
     check_boundary_conditions(d, pb)
     check_scalars(d, pb)
     check_turbulence(d, pb)                         # before the viscosity's: a turbulence model is one
@@ -96,7 +107,10 @@ uface(g::Grid, i, j) = (face_at(g.xaxis, i), cell_at(g.yaxis, j))     # position
 vface(g::Grid, i, j) = (cell_at(g.xaxis, i), face_at(g.yaxis, j))     # position of V[i, j]
 centre(g::Grid, i, j) = (cell_at(g.xaxis, i), cell_at(g.yaxis, j))    # position of C[i, j], a scalar
 
-function initial_state(d::AbstractMAC, pb::Problem)
+initial_state(d::AbstractMAC, pb::Problem) = mac_initial_state(d, pb)
+initial_state(d::MAC2, pb::Problem) = is3d(pb) ? initial_state3(d, pb) : mac_initial_state(d, pb)
+
+function mac_initial_state(d::AbstractMAC, pb::Problem)
     g = grid(d, pb)
     sc = scalars(pb)
     f = Fields(g, sc, has_turbulence(pb) ? turbulence_arrays(g, viscosity_model(pb)) : nothing,
@@ -251,6 +265,7 @@ implicit_viscous!(d::MAC2, ws::MACWorkspace, st::Fields, c, pb::Problem, t) =
 # has the coefficient ν/ρ, for the bounds of ν/ρ. A phase field's step is phase_field_stable_dt's,
 # a volume fraction's volume_fraction_dt's.
 function stable_dt(d::MAC2, pb::Problem, ts::TimeScheme)
+    is3d(pb) && return stable_dt3(d, pb, ts)
     U, (νlo, νhi) = velocity_scale(pb), viscosity_bounds(pb)
     if two_fluids(pb)
         νlo, νhi = kinematic_bounds(density_model(pb), viscosity_model(pb))

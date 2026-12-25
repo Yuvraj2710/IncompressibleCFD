@@ -20,11 +20,11 @@ end
 # Measured at Re = 1000 with van Leer they sit at least 48x (N = 32) to 6x (N = 128) below the
 # true AB2 limit (central: at least 64x to 12x), and that limit shrinks like h^1.5, so no fixed
 # CFL number is safe for AB2 on fine grids.
-stable_dt(g::Grid, p::Params, ::Euler; safety = 0.5) = safety * min(hconv(g) / abs(p.ulid), hvisc2(g) / (4p.nu), 2p.nu / p.ulid^2)
-stable_dt(g::Grid, p::Params, ::AB2; safety = 0.5) = safety * min(hconv(g) / abs(p.ulid), hvisc2(g) / (8p.nu), p.nu / p.ulid^2)
+stable_dt(g::Union{Grid, Grid3}, p::Params, ::Euler; safety = 0.5) = safety * min(hconv(g) / abs(p.ulid), hvisc2(g) / (4p.nu), 2p.nu / p.ulid^2)
+stable_dt(g::Union{Grid, Grid3}, p::Params, ::AB2; safety = 0.5) = safety * min(hconv(g) / abs(p.ulid), hvisc2(g) / (8p.nu), p.nu / p.ulid^2)
 
 # Schemes whose step does not depend on the convection scheme ignore it.
-stable_dt(g::Grid, p::Params, ts::TimeScheme, ::ConvectionScheme; kw...) = stable_dt(g, p, ts; kw...)
+stable_dt(g::Union{Grid, Grid3}, p::Params, ts::TimeScheme, ::ConvectionScheme; kw...) = stable_dt(g, p, ts; kw...)
 
 # A scalar's step (MAC2's stable_dt), p.nu being its diffusivity. Convected by a TVD limiter, a
 # scalar needs no diffusion to be stable with Euler or AB2, so its step drops their last limit,
@@ -51,9 +51,9 @@ rk_safety(::RK3,   ::ConvectionScheme) = 0.4
 rk_safety(::RK3CN, ::Central)          = 1.5
 rk_safety(::RK3CN, ::ConvectionScheme) = 0.8
 
-stable_dt(g::Grid, p::Params, ts::RK3, cs::ConvectionScheme; safety = rk_safety(ts, cs)) =
+stable_dt(g::Union{Grid, Grid3}, p::Params, ts::RK3, cs::ConvectionScheme; safety = rk_safety(ts, cs)) =
     safety * min(sqrt(3) * hconv(g) / (2abs(p.ulid)), 2.51 * hvisc2(g) / (8p.nu))
-stable_dt(g::Grid, p::Params, ts::RK3CN, cs::ConvectionScheme; safety = rk_safety(ts, cs)) =
+stable_dt(g::Union{Grid, Grid3}, p::Params, ts::RK3CN, cs::ConvectionScheme; safety = rk_safety(ts, cs)) =
     safety * sqrt(3) * hconv(g) / (2abs(p.ulid))
 
 # A phase field's step (MAC2's stable_dt). Its convection and its diffusivity κ limit it as a
