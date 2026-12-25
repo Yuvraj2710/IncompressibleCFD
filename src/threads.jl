@@ -8,7 +8,7 @@
 # with threads allocates where a step on one thread does not. `threading(false)` keeps every loop
 # on one thread, as with julia -t 1, and `threading(true)` restores the threads.
 const THREADING = Ref(true)
-const THREADED_ENTRIES = 1 << 14
+const THREADED_ENTRIES = 1 << 17
 
 threading(on::Bool) = (THREADING[] = on; on)
 threads_in_use() = THREADING[] ? Threads.nthreads() : 1
