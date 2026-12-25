@@ -1,7 +1,7 @@
 # MAC2 in 3D (src/problems3.jl, src/mac/*3*.jl) and large-eddy simulation (src/les.jl,
-# src/mac/stress3.jl): what a problem in 3D may ask for, a 2D flow extruded along z against MAC2 in
-# 2D, exact and manufactured solutions at second order, the solves, the models against their
-# definitions, the stress with an eddy viscosity, and steps that allocate nothing.
+# src/mac/stress3.jl): what a problem in 3D may ask for, the channel, a 2D flow extruded along z
+# against MAC2 in 2D, exact and manufactured solutions at second order, the solves, the models
+# against their definitions, the stress with an eddy viscosity, and steps that allocate nothing.
 const ICFD = IncompressibleCFD
 const LA = IncompressibleCFD.LinearAlgebra
 
@@ -66,6 +66,36 @@ end
     @test_throws ArgumentError DynamicSmagorinsky(average = (:x, :x))
     @test_throws ArgumentError DynamicSmagorinsky(average = (:r,))
     @test_throws ArgumentError WALE(constant = -1)
+end
+
+@testset "the channel in 3D" begin
+    @test_throws ArgumentError TurbulentChannel3D(Re_τ = 0)
+    @test_throws ArgumentError TurbulentChannel3D(Lz = Inf)
+    @test_throws ArgumentError TurbulentChannel3D(amplitude = -0.1)
+    pb, calm = TurbulentChannel3D(), TurbulentChannel3D(amplitude = 0)
+    @test ICFD.domain(pb) == (2π, 2.0, Float64(π)) && ICFD.viscosity(pb) == 1 / 180 && ICFD.forcing(pb, 0.1, 0.2, 0.3, 0.0) == (1.0, 0.0, 0.0)
+    ICFD.validate_bcs(ICFD.boundary_conditions(pb))
+    u0(p, x, y, z) = ICFD.initial_velocity(p, x, y, z)
+    # the perturbation vanishes at the walls, has no divergence, and is periodic along x and z
+    h, pts = 1e-4, [(x, y, z) for x in (0.0, 1.1, 4.0), y in (0.2, 0.9, 1.7), z in (0.0, 0.8, 2.9)]
+    @test all(p -> u0(pb, p[1], 0.0, p[3]) == (0.0, 0.0, 0.0) && u0(pb, p[1], 2.0, p[3]) == (0.0, 0.0, 0.0), pts)
+    divergence(x, y, z) = ((u0(pb, x + h, y, z)[1] - u0(pb, x - h, y, z)[1]) + (u0(pb, x, y + h, z)[2] - u0(pb, x, y - h, z)[2]) +
+                           (u0(pb, x, y, z + h)[3] - u0(pb, x, y, z - h)[3])) / 2h
+    @test maximum(p -> abs(divergence(p...)), pts) < 1e-6
+    @test all(p -> all(isapprox.(u0(pb, p[1] + 2π, p[2], p[3] - π), u0(pb, p...); atol = 1e-12)), pts)
+    # it has no mean over the planes along the walls, so the bulk velocity is the 1/7 law's, U_b
+    xs, zs = range(0, 2π, length = 25)[1:24], range(0, π, length = 25)[1:24]
+    @test maximum(c -> abs(sum(u0(pb, x, 0.4, z)[c] - u0(calm, x, 0.4, z)[c] for x in xs, z in zs)), 1:3) < 1e-12 * 24^2
+    @test u0(calm, 0.0, 1.0, 0.0)[1] ≈ 8 / 7 * ICFD.channel_bulk(180.0) && u0(calm, 0.0, 0.3, 0.0)[2:3] == (0.0, 0.0)
+    # with the dynamic model averaged over the planes along the walls, one coefficient for each plane
+    p = WithViscosity(pb, DynamicSmagorinsky(average = (:x, :z)))
+    d = MAC2(8, 12, 8; y = ClusteredSpacing(1.5))
+    s = simulate(p, d, RK3CN(); tend = 0.05, dt = 0.01)
+    w = ICFD.workspace(d, p, RK3CN())
+    ICFD.stress_divergence!(map(zero, ICFD.velocity(s.state)), d, w, s.state, p, s.t)
+    C = (w.visc.νc[2:end-1, 2:end-1, 2:end-1] .- ICFD.viscosity(p)) ./ w.visc.dyn.D[2:end-1, 2:end-1, 2:end-1]
+    @test any(c -> c > 0, filter(!isnan, C))
+    @test all(j -> (c = filter(!isnan, C[:, j, :]); isempty(c) || maximum(c) - minimum(c) < 1e-12), 1:12)
 end
 
 @testset "a 2D flow extruded along z repeats MAC2 in 2D" begin

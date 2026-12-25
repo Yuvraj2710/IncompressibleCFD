@@ -145,6 +145,63 @@ function forcing(pb::ManufacturedSolution3D, x, y, z, t)
     return ntuple(m -> Ut[m] + U[1] * G[m][1] + U[2] * G[m][2] + U[3] * G[m][3] + ∇p[m] - ν * lap[m], 3)
 end
 
+# Fully developed turbulent flow between two parallel walls in 3D, the channel: walls at y = 0 and
+# y = 2 (half height δ = 1), periodic along x over Lx and along z over Lz, driven by the body force
+# f = (1, 0, 0) for the mean pressure gradient, so that the walls' mean shear stress is u_τ² = 1 once
+# the flow is statistically steady: lengths are in δ, velocities in the friction velocity u_τ, times
+# in δ/u_τ, and ν = 1/Re_τ. A model of the small eddies comes with WithViscosity, as in
+# WithViscosity(TurbulentChannel3D(), WALE()). The flow starts as TurbulentChannel's does, from the
+# 1/7 power law at the bulk velocity of the log law U_b, to which a perturbation adds eddies that
+# set off the turbulence: the curl of f(y) (P(x, z), 0, Q(x, z)) with f = (y(2 - y))², which vanishes
+# at the walls with its derivative, so the perturbation u' = f'Q, v' = f(∂P/∂z - ∂Q/∂x), w' = -f'P
+# vanishes there too, and has no divergence. P and Q are each the amplitude times the sum of three
+# waves sin(kαx + lβz + θ) with α = 2π/Lx and β = 2π/Lz, CHANNEL_WAVES giving k, l and θ: the first
+# wave of Q, along z only, makes streaks of u near the walls, the others streamwise and oblique
+# vortices. In the default box the default amplitude makes the perturbation's largest speed about
+# 3.6, a quarter of U_b at Re_τ = 180.
+struct TurbulentChannel3D <: Problem3D
+    Re_τ::Float64
+    Lx::Float64
+    Lz::Float64
+    amplitude::Float64
+end
+function TurbulentChannel3D(; Re_τ::Real = 180.0, Lx::Real = 2π, Lz::Real = π, amplitude::Real = 0.25)
+    all(c -> isfinite(c) && c > 0, (Re_τ, Lx, Lz)) && isfinite(amplitude) && amplitude >= 0 ||
+        throw(ArgumentError("Re_τ and the lengths Lx and Lz must be positive and finite, and the amplitude finite " *
+                            "and at least 0; got $Re_τ, $Lx, $Lz and $amplitude"))
+    return TurbulentChannel3D(Float64(Re_τ), Float64(Lx), Float64(Lz), Float64(amplitude))
+end
+const CHANNEL_WAVES = (P = ((1, 2, 0.0), (2, 1, 1.3), (1, -3, 2.1)), Q = ((0, 3, 0.4), (1, 1, 2.7), (3, 2, 4.2)))
+domain(pb::TurbulentChannel3D) = (pb.Lx, 2.0, pb.Lz)
+viscosity(pb::TurbulentChannel3D) = 1 / pb.Re_τ
+# The turbulent flow's largest speeds exceed its bulk velocity by a quarter or so; 1.5 U_b bounds
+# them with a margin.
+velocity_scale(pb::TurbulentChannel3D) = 1.5 * channel_bulk(pb.Re_τ)
+boundary_conditions(::TurbulentChannel3D) = (west = Periodic(), east = Periodic(), south = NoSlip(), north = NoSlip(),
+                                             back = Periodic(), front = Periodic())
+has_forcing(::TurbulentChannel3D) = true
+forcing(::TurbulentChannel3D, x, y, z, t) = (1.0, 0.0, 0.0)
+has_initial_velocity(::TurbulentChannel3D) = true
+
+# A sum of waves sin(kαx + lβz + θ) and its derivatives along x and z.
+function channel_waves(waves, α, β, x, z)
+    s, sx, sz = 0.0, 0.0, 0.0
+    for (k, l, θ) in waves
+        a, c = sincos(k * α * x + l * β * z + θ)
+        s, sx, sz = s + a, sx + k * α * c, sz + l * β * c
+    end
+    return s, sx, sz
+end
+
+function initial_velocity(pb::TurbulentChannel3D, x, y, z)
+    α, β, A = 2π / pb.Lx, 2π / pb.Lz, pb.amplitude
+    P, _, Pz = channel_waves(CHANNEL_WAVES.P, α, β, x, z)
+    Q, Qx, _ = channel_waves(CHANNEL_WAVES.Q, α, β, x, z)
+    f, f1 = (y * (2 - y))^2, 4y * (2 - y) * (1 - y)
+    u = 8 / 7 * channel_bulk(pb.Re_τ) * max(1 - abs(1 - y), 0.0)^(1 / 7)
+    return (u + A * f1 * Q, A * f * (Pz - Qx), -A * f1 * P)
+end
+
 # A problem in 2D extruded along z over the length Lz, periodic along it: its sides, its viscosity,
 # its forcing, initial velocity and exact solution, with w = 0. A 2D flow solves the equations in 3D
 # so, and MAC2 in 3D then repeats MAC2 in 2D (but for rounding), each z-plane a copy. A wall's
