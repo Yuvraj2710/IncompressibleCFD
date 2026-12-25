@@ -71,10 +71,12 @@ at second order against the Arnold–Beltrami–Childress flow and manufactured 
 **large-eddy simulation** adds the eddy viscosity of the Smagorinsky, WALE, Vreman or dynamic
 Smagorinsky model, validated on the **turbulent channel** at Re_τ = 180 against Moser, Kim &
 Mansour's (1999) DNS and on the **cubic lid-driven cavity** at Re = 12 000 against Leriche &
-Gavrilakis's (2000) DNS and Bouffanais, Deville & Leriche's (2007) large-eddy simulations. Problems,
-spatial discretizations and time schemes are separate modules behind a small interface, so a new
+Gavrilakis's (2000) DNS and Bouffanais, Deville & Leriche's (2007) large-eddy simulations. With
+several threads, MAC2 spreads its kernels and fast transforms over them, a run giving the same bits
+on any number of threads, and a BenchmarkTools suite tracks the speed. Problems, spatial
+discretizations and time schemes are separate modules behind a small interface, so a new
 discretization plugs into the existing time schemes and verification, as the DGSEM did
-([Architecture](#architecture)). [ROADMAP.md](ROADMAP.md) sets out what comes next: performance.
+([Architecture](#architecture)). [ROADMAP.md](ROADMAP.md) lists what may come next.
 
 The scheme is a **projection (fractional-step) method** on a **staggered MAC grid**:
 
@@ -1462,6 +1464,38 @@ julia --project=studies studies/rk3_stability.jl   # stability margin of the RK3
 julia --project=studies studies/dgsem_stability.jl # stability margins of the DGSEM's default steps
 ```
 
+**Multithreading.** With several threads, `julia -t 4` or `JULIA_NUM_THREADS=4`, MAC2 spreads the
+loops of its kernels over them, a block of columns or of entries to each thread, and so do the fast
+transforms of its pressure and viscous solves, a block of lines to each
+([src/threads.jl](src/threads.jl)). Each entry is computed as on one thread, and the sums and
+largest values are taken on one, so a run gives the same bits on any number of threads. Loops over
+fewer than 131 072 entries (362² cells) stay on one thread, where the threads would cost more than
+they save (on an Apple M3 a lower threshold made steps on 128² to 256² cells slower on several
+threads than on one), and `IncompressibleCFD.threading(false)` keeps every loop on one thread
+(`threading(true)` brings the threads back). On one thread a step of MAC2 allocates nothing; on
+several, each loop that spreads allocates its tasks, a few hundred bytes. Threads pay only while
+they have cores to themselves: when other programs keep the cores busy, each loop waits for its
+threads, and a run can take longer than on one thread.
+
+The rest still runs on one thread: the scalars' transport, the turbulence models, a variable
+viscosity, the volume fraction's and the level set's advection, the bodies' and the solid blocks'
+corrections, MAC2 in 3D but for its time schemes' updates, MAC4 (whose matrix products use BLAS's
+own threads) and the DGSEM.
+
+A BenchmarkTools suite in [benchmark/](benchmark/) times MAC2's kernels on the cavity's flow at
+Re = 1000 on 128² and 512² cells, and one step of each kind of run: the time schemes, stretched
+cells, a scalar with buoyancy, a turbulence model, a volume of fluid, an immersed body, MAC2 in 3D
+alone and with the dynamic model, MAC4 and the DGSEM. [benchmark/run.jl](benchmark/run.jl) runs it,
+saves the medians and compares them with an earlier run's; CI runs each benchmark once, so that
+the suite keeps working:
+
+```bash
+julia --project=benchmark -e 'using Pkg; Pkg.instantiate()'   # once
+julia --project=benchmark benchmark/run.jl          # the medians in benchmark/results.json
+julia --project=benchmark benchmark/run.jl new.json benchmark/results.json   # and their ratios to an earlier run's
+julia -t 4 --project=benchmark benchmark/run.jl     # on four threads
+```
+
 ## Architecture
 
 The code separates what is solved, how space is discretized, and how time advances:
@@ -1769,6 +1803,7 @@ Useful references: Kopriva, *Implementing Spectral Methods for Partial Different
 | [src/timestepping.jl](src/timestepping.jl) | `Euler` / `AB2` / `RK3` / `RK3CN`, written against the interface |
 | [src/driver.jl](src/driver.jl) | `simulate` (with its `callback`), `solve_cavity` |
 | [src/verification.jl](src/verification.jl) | `mms_convergence`, `mms_temporal_order` |
+| [src/threads.jl](src/threads.jl) | multithreading: loops spread over Julia's threads, `threading` |
 | [src/mac/mac2.jl](src/mac/mac2.jl) | `MAC2`: the interface on the staggered grid, and the methods it shares with `MAC4` |
 | [src/mac/grid.jl](src/mac/grid.jl) | MAC grid on a rectangle (`Grid`), its cells uniform or stretched along each direction (the spacings, and the axes that hold the faces, cell centres, widths and gaps), how each side ends it (closed, open or wrapped around), `Params`, `Fields` (the state and its grid) |
 | [src/mac/solids.jl](src/mac/solids.jl) | solid blocks on the MAC grid: their cells and faces, the ghosts that make their sides walls, the capacitance-matrix correction of the pressure solve, the k-ε fields' ghosts inside them, and what MAC2 takes along with them |
@@ -1805,10 +1840,11 @@ Useful references: Kopriva, *Implementing Spectral Methods for Partial Different
 | [src/dgsem/scalars.jl](src/dgsem/scalars.jl) | DGSEM: transported scalars (their sides' data, the velocity that carries them, upwind convection, SIPG diffusion and its implicit solve, sources), buoyancy at the nodes, `wall_gradient` |
 | [examples/](examples/) | example flows, a folder each: README, scripts, reference data, CI check |
 | [studies/](studies/) | convergence, stability and cost studies of the discretizations |
+| [benchmark/](benchmark/) | the BenchmarkTools suite and the script that runs it and compares two runs |
 | [test/](test/) | the test suite, which also runs every example's check |
 | [ROADMAP.md](ROADMAP.md) | the plan, step by step |
 | [CHANGELOG.md](CHANGELOG.md) | the releases and their changes, how versions are numbered and released |
-| [.github/workflows/](.github/workflows/) | CI (tests and coverage) and the release workflow |
+| [.github/workflows/](.github/workflows/) | CI (tests, coverage and a run of each benchmark) and the release workflow |
 | [codecov.yml](codecov.yml) | coverage checks on pull requests |
 
 ## Tests
@@ -1834,6 +1870,10 @@ backward-facing step on the DGSEM, on 960 × 32 cells and with Erturk's inlet ch
 TEST_GROUP=1 julia --project=test test/runtests.jl     # one group: the scalars, buoyancy and turbulence
 THOROUGH=1 julia --project=test test/runtests.jl       # every group and the long validations
 ```
+
+CI runs the suite on two threads on Linux and on one on macOS, and
+[test/test_threads.jl](test/test_threads.jl) checks that runs on the threads give the bits of runs
+on one.
 
 Unit tests cover the solver layer (each fast line solver against the operator assembled from its
 closures, and every pair of lines, fast or dense, inverting the 2D Poisson and Helmholtz operators

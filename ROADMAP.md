@@ -875,6 +875,39 @@ merge, and each phase is released as a new minor version once all its steps have
     walls or periodic, and no scalars, variable density, solid blocks, bodies or RANS models. The
     dynamic model's test filter keeps its weights on stretched cells, whatever their widths.
   - **Other discretizations.** MAC4 and the DGSEM refuse problems in 3D.
+- Step 22, multithreading and a benchmark suite: MAC2's kernels and fast transforms on Julia's
+  threads, the same bits on any number of them, and a BenchmarkTools suite. GPUs, which the step
+  also named, wait under [Any time](#any-time).
+  - **How.** [src/threads.jl](src/threads.jl): with several threads, a loop over the columns of a
+    field, or over the entries of an array in blocks, goes to `Threads.@threads` once the array has
+    131 072 entries: the convection (central and TVD), the Laplacians, the divergence, the pressure
+    gradients (with a constant or a variable density), the time schemes' and the pressure's updates,
+    the implicit viscous step's copies, and the variable-density projection's conjugate gradients.
+    Each entry is computed as on one thread; the sums and maxima stay on one. The fast transforms go
+    in blocks ([src/mac/solvers.jl](src/mac/solvers.jl)), along x over blocks of columns and then
+    along y over blocks of rows, each block in place with a plan of its own. FFTW's own threaded
+    plans split some kinds and sizes into hundreds of parallel loops per transform (1321 for the
+    cosine transforms of 440 × 82 cells, against 2 for the cavity's on 128²), each a round trip to
+    the threads: with other programs running, 50 steps of the cylinder example took 275 s on two
+    threads against 1.7 s on one. In blocks a 2D transform is two parallel loops, and as FFTW's 2D
+    plans transform along x first and do each line's arithmetic whatever lines it is done with, the
+    blocks give their bits.
+  - **Verification.** [test/test_threads.jl](test/test_threads.jl): twelve runs that take every
+    threaded loop, two of them in 3D, give on the threads the bits they give on one, and
+    [test/test_solvers.jl](test/test_solvers.jl): the transforms in blocks give the bits of FFTW's
+    2D and 1D plans for every pair of kinds and any blocks. CI runs the suite on two threads on
+    Linux and on one on macOS. On one thread runs repeat step 23's bit for bit, and a step of MAC2
+    allocates nothing.
+  - **Speed.** Loops over fewer than 131 072 entries stay on one thread. On an Apple M3 with
+    nothing else running, a threshold of 16 384 made steps on 128² to 256² cells slower on several
+    threads than on one, while four threads took a step on 512² and 1024² cells 2.1 and 1.8 times
+    as fast as one.
+  - **Benchmarks.** [benchmark/](benchmark/): MAC2's kernels and one step of each kind of run, in 3D
+    too, a script that compares a run with an earlier one, and a CI job that runs each benchmark
+    once.
+  - **Limits.** Threads pay only while they have cores to themselves. The scalars, the turbulence
+    models, a variable viscosity, the interfaces' advection, bodies and solid blocks, MAC2 in 3D but
+    for its time schemes' updates, MAC4 and the DGSEM run on one thread.
 
 ## DGSEM phase (before Phase 4)
 
@@ -900,11 +933,8 @@ v0.8.0.
 
 ## Phase 6: geometry, high Reynolds number, performance, 3D
 
-Steps 20, 21 and 23, immersed boundaries, the 2D high-Re benchmarks, and 3D and large-eddy
-simulation, are [done](#done).
-
-22. **Performance:** multithreaded kernels, GPUs through KernelAbstractions.jl, a BenchmarkTools
-    baseline.
+Steps 20 to 23, immersed boundaries, the 2D high-Re benchmarks, multithreading with a benchmark
+suite, and 3D and large-eddy simulation, are [done](#done).
 
 ## Any time
 
@@ -917,6 +947,8 @@ simulation, are [done](#done).
 - Newton–Krylov steady solver and linear stability analysis: faster steady states, and the Hopf
   point of step 21 computed directly.
 - Documentation site (Documenter.jl), Aqua.jl checks, registration in Julia's General registry.
+- GPUs through KernelAbstractions.jl: generic array and float types (Apple's GPUs have no Float64),
+  and the fast solvers' cosine and sine transforms through complex FFTs, which cuFFT offers.
 
 ## Notes for implementers
 

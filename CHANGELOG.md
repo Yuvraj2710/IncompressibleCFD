@@ -98,6 +98,14 @@ the release notes.
   DNS's and the fluctuations' 8.0% above, and on 32³ cells, without a model and with each, the
   kinetic energy 5.6% to 9.5% below. The cells next to the walls set the energy more than the model:
   with the first ones three times as wide, it comes out 21% below on 48³ cells.
+- Multithreading (roadmap step 22): with several threads (`julia -t 4`), MAC2's kernels and the fast
+  transforms of its solves spread over them, and a run gives the same bits on any number of threads;
+  `IncompressibleCFD.threading(false)` keeps a run on one. Loops over fewer than 131 072 entries
+  stay on one thread, where the threads would cost more than they save. CI runs the tests on two
+  threads on Linux and on one on macOS.
+- A BenchmarkTools suite in `benchmark/`: MAC2's kernels and one step of each kind of run, in 3D
+  too, with a script that compares a run with an earlier one, and a CI job that runs each benchmark
+  once.
 
 ## [0.8.0] - 2026-12-23
 
