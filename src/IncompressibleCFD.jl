@@ -12,6 +12,7 @@ include("buoyant_flows.jl")      # natural convection: DifferentiallyHeatedCavit
 include("phase_field.jl")        # two immiscible fluids: PhaseField, StaticDrop, CapillaryWave
 include("viscosity.jl")          # variable viscosity: PowerLaw, Bingham, Carreau, WithViscosity
 include("problems3.jl")          # problems in 3D: LidDrivenCavity3D, BeltramiFlow, ManufacturedSolution3D, Extruded
+include("les.jl")                # eddy viscosities of large-eddy simulation, in 3D
 include("density.jl")            # variable density: PrescribedDensity, ScalarDensity, WithDensity
 include("two_fluids.jl")         # two fluids of their own densities and viscosities: TwoFluids
 include("volume_of_fluid.jl")    # two fluids with a sharp interface: VolumeOfFluid, DamBreak
@@ -37,6 +38,7 @@ include("mac/poisson_fft.jl")
 include("mac/helmholtz.jl")
 include("mac/operators3.jl")     # MAC2 in 3D: its operators and solvers
 include("mac/solvers3.jl")
+include("mac/stress3.jl")        # and its stresses with an eddy viscosity
 include("mac/stepsize.jl")
 include("mac/mac2.jl")
 include("mac/mac2_3d.jl")
@@ -76,6 +78,7 @@ export CahnHilliard, TwoFluids, RisingBubble, RayleighTaylor, PhaseField, Static
 export VolumeTracking, PLIC, LevelSet, VolumeOfFluid, ConservativeLevelSet, DamBreak, advect_fraction, interface_segments,
        interface_curvature
 export ViscosityModel, PrescribedViscosity, PowerLaw, Bingham, Carreau, WithViscosity, manufactured_viscosity
+export LESModel, Smagorinsky, WALE, Vreman, DynamicSmagorinsky
 export DensityModel, PrescribedDensity, ScalarDensity, WithDensity, manufactured_density
 export TurbulenceModel, KEpsilon, LaunderSharmaKEpsilon, ChienKEpsilon, KOmega, KOmegaSST, SpalartAllmaras,
        TurbulentChannel, TurbulentBackwardStep, manufactured_turbulence, wall_shear_stress

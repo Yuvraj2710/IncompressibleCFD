@@ -30,6 +30,8 @@ function validate_viscosity(pb)
     m = viscosity_model(pb)
     m === nothing || m isa ViscosityModel ||
         error("viscosity_model must return a ViscosityModel or nothing; got $(typeof(m))")
+    m isa LESModel && !is3d(pb) &&
+        throw(ArgumentError("$(nameof(typeof(m))) is a model of large-eddy simulation, for problems in 3D; $(nameof(typeof(pb))) is in 2D"))
     return m
 end
 
