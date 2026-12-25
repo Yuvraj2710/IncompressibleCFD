@@ -54,6 +54,50 @@ the release notes.
   256² and 512² cells: the critical Reynolds number 8228 and 8073, extrapolated at second order to
   8020.9, within 0.03% of Auteri, Parolini & Quartapelle's (2002), and the angular frequency there
   to 2.827, 0.12% below King et al.'s (2026).
+- MAC2 in 3D (roadmap step 23): `MAC2(Nx, Ny, Nz)` (`MAC2(N)` for N³ cells) covers a problem's
+  box `Lx × Ly × Lz` with cells uniform or stretched along each direction (`ClusteredSpacing` also
+  clusters toward `:back` and `:front`). A problem in 3D subtypes `Problem3D`: its domain is
+  `(Lx, Ly, Lz)`, its data take `(x, y, z)` and give `(u, v, w)`, and it names six sides, `west`,
+  `east`, `south`, `north`, `back` and `front`, each `NoSlip` (a wall moving along itself at
+  `(s1, s2, t) -> (a, b)`), `FreeSlip` or `Periodic`. MAC2's operators are the 2D ones along each
+  direction, central convection and the seven-point Laplacian, its pressure and RK3-CN's implicit
+  viscous step are solved directly by fast diagonalization of the box's three lines, and every time
+  scheme runs; the state's velocity is `(U, V, W)`. `supports_3d(d)` in the interface says which
+  discretizations solve problems in 3D: MAC2, while MAC4 and the DGSEM refuse them. In 3D MAC2
+  convects centrally, solves for the pressure directly, and refuses scalars, a variable density,
+  solid blocks, bodies and RANS models.
+- Problems in 3D: `LidDrivenCavity3D(; Re, ulid, tramp, Lx, Ly, Lz, regularized)`, the cavity whose
+  lid slides along x, uniformly or slowing to rest at its edges as the regularized lid of
+  Bouffanais, Deville & Leriche (2007); `BeltramiFlow`, the Arnold–Beltrami–Childress flow, an exact
+  solution in a periodic box; `ManufacturedSolution3D`, a manufactured solution between no-slip
+  walls, steady or transient; `TurbulentChannel3D(; Re_τ, Lx, Lz, amplitude)`, the channel in wall
+  units, from the 1/7 power law with eddies that set off the turbulence; and `Extruded(pb; Lz)`, a
+  2D problem extended along z.
+- Large-eddy simulation: an `LESModel` given to a problem in 3D by `WithViscosity` adds the eddy
+  viscosity ν_t, at the cell centres from the whole velocity gradient, Δ the cube root of the cell's
+  volume. `Smagorinsky(; constant = 0.18, damping)`, `WALE(; constant = 0.586)` (Ducros, Nicoud &
+  Poinsot 1998), `Vreman(; constant = 0.07)` (Vreman 2004) and `DynamicSmagorinsky(; average,
+  max_coefficient = 0.18^2)`, its coefficient from a test filter twice as wide as Bouffanais,
+  Deville & Leriche write it, averaged along the directions named and clipped. MAC2 takes the
+  stress ∇·[2(ν + ν_t)S] with its shear stresses at the cells' edges, through the variable
+  viscosity's predictor–corrector with RK3-CN. A model of large eddies given to a problem in 2D is
+  refused.
+- MAC2 in 3D repeats MAC2 in 2D to rounding on 2D flows extruded along z, and converges at second
+  order on the Beltrami flow and the manufactured solution, on uniform and clustered cells, on a
+  2:1:1.5 box and with a variable eddy viscosity: from 16³ to 32³ cells at orders 1.97 to 2.00 in
+  the velocity and 2.00 to 2.07 in the pressure ([studies/three_d_mms.jl](studies/three_d_mms.jl)).
+- The large-eddy simulation of the channel example, at Re_τ = 178.12 against Moser, Kim & Mansour's
+  (1999) DNS: on 32 × 48 × 32 cells WALE, Vreman's model and the dynamic model put the bulk velocity
+  8% to 11% above the DNS's and the peak of k⁺ 26% to 34% above it, without a model the bulk
+  velocity is 4.3% below, and Smagorinsky's model, whose eddy viscosity does not vanish at the
+  walls, carries 36% of their shear stress. On 64 × 48 × 64 cells the bulk velocity is 1.1% below
+  the DNS's without a model and 7.4% above with the dynamic model.
+- The cubic cavity example, at Re = 12 000 against Leriche & Gavrilakis's (2000) DNS and Bouffanais,
+  Deville & Leriche's (2007) large-eddy simulations, the cells clustered toward the walls: averaged
+  over t = 200 to 600 h/U₀, on 48³ cells with the dynamic model the kinetic energy 4.7% below the
+  DNS's and the fluctuations' 8.0% above, and on 32³ cells, without a model and with each, the
+  kinetic energy 5.6% to 9.5% below. The cells next to the walls set the energy more than the model:
+  with the first ones three times as wide, it comes out 21% below on 48³ cells.
 
 ## [0.8.0] - 2026-12-23
 

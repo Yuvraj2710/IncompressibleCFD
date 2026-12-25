@@ -1,8 +1,8 @@
 # Roadmap
 
-IncompressibleCFD.jl is growing from a validated lid-driven cavity solver into a framework for 2D
-incompressible flow: general domains and boundary conditions, heat transfer, turbulence models
-(RANS first, LES later) and multiphase models. Every model ships as an example with
+IncompressibleCFD.jl is growing from a validated lid-driven cavity solver into a framework for
+incompressible flow in 2D and 3D: general domains and boundary conditions, heat transfer, turbulence
+models (RANS first, LES later) and multiphase models. Every model ships as an example with
 **verification** (an exact or manufactured solution, and the observed order of accuracy) and
 **validation** (agreement with published benchmark data).
 
@@ -809,6 +809,72 @@ merge, and each phase is released as a new minor version once all its steps have
     small, and the cavity's second order is the error's against Auteri et al.'s, not observed on a
     third grid, which would take about eight times as long as the 512² runs. The dipole's maxima at
     Re = 5000 are not settled on 2048² cells, a run on which takes about 3.6 hours.
+- Step 23, 3D and large-eddy simulation: MAC2 on boxes (`MAC2(Nx, Ny, Nz)`, problems that
+  subtype `Problem3D`, six sides) and the models of large-eddy simulation, `Smagorinsky`, `WALE`,
+  `Vreman` and `DynamicSmagorinsky`, on the variable viscosity's stress, validated on the channel at
+  Re_τ = 178 against Moser, Kim & Mansour's (1999) DNS and on the cubic lid-driven cavity at
+  Re = 12 000 against Leriche & Gavrilakis's (2000) DNS.
+  - **MAC2 in 3D.** [src/problems3.jl](src/problems3.jl), [src/mac/grid3.jl](src/mac/grid3.jl),
+    [src/mac/boundary3.jl](src/mac/boundary3.jl), [src/mac/operators3.jl](src/mac/operators3.jl),
+    [src/mac/solvers3.jl](src/mac/solvers3.jl), [src/mac/mac2_3d.jl](src/mac/mac2_3d.jl). The MAC
+    grid on a box: u, v and w on the faces normal to x, y and z, the pressure at the cells'
+    centres, each direction uniform or stretched as in 2D. A problem in 3D says so by subtyping
+    `Problem3D` (`is3d(pb)`), with a domain `(Lx, Ly, Lz)`, data of `(x, y, z)` and six sides, each
+    `NoSlip` (moving along itself at `(s1, s2, t) -> (a, b)`), `FreeSlip` or `Periodic`. The
+    operators are the 2D ones along each direction: central convection, which conserves the kinetic
+    energy, and the seven-point Laplacian, on stretched cells as in 2D. The pressure's Poisson
+    equation and RK3-CN's Helmholtz equations are solved directly by fast diagonalization of the
+    box's three lines, each a fast transform or a dense eigendecomposition as in 2D. The time
+    schemes zip over the state's velocity, so `(U, V, W)` goes through them unchanged; the interface
+    gained `supports_3d`, and `simulate` checks the domain's length.
+  - **Large-eddy simulation.** [src/les.jl](src/les.jl), [src/mac/stress3.jl](src/mac/stress3.jl).
+    An `LESModel` is a viscosity model: ν + ν_t at the cell centres, ν_t from the velocity gradient
+    there (the diagonal from the faces either side, the rest the means of four differences across
+    the edges around) and the filter width Δ, the cube root of the cell's volume; the ghost cells
+    repeat the cells next to them, or wrap. The stress ∇·[2(ν + ν_t)S] takes its normal stresses at
+    the centres and its shear stresses at the edges, each with the mean viscosity of the four cells
+    around it, and RK3-CN its predictor–corrector as in 2D. Smagorinsky's constant is 0.18, the
+    value that Ducros, Nicoud & Poinsot (1998) and Bouffanais, Deville & Leriche (2007) take, and
+    WALE's √10.6 times it, as Ducros, Nicoud & Poinsot relate them; Vreman's is 0.07, the value he
+    gives for C_s = 0.17. The dynamic model's test filter weighs each cell and its two neighbours
+    (1/4, 1/2, 1/4) along each direction, twice the grid's width, and its coefficient is
+    C = (M:L^d)/(M:M) as Bouffanais, Deville & Leriche write it, the products averaged along the
+    directions named and C clipped to [0, 0.18²] as theirs.
+  - **Verification.** [test/test_3d.jl](test/test_3d.jl). Five 2D flows extruded along z repeat
+    MAC2 in 2D with every time scheme to rounding; the Beltrami flow and the manufactured solution
+    converge at second order on uniform and clustered cells and on a 2:1:1.5 box, from 16³ to 32³
+    cells at orders 1.97 to 2.00 in the velocity and 2.00 to 2.07 in the pressure, and so does the
+    manufactured solution with a prescribed eddy viscosity through the stress
+    ([studies/three_d_mms.jl](studies/three_d_mms.jl)); the models match their definitions and are
+    invariant under rotations; the solves invert the box's operators to rounding; and a step
+    allocates nothing.
+  - **Validation.** Two examples:
+    - [examples/les_channel/](examples/les_channel/): the channel at Re_τ = 178.12 against Moser,
+      Kim & Mansour's (1999) DNS, from the 1/7 power law with eddies that set off the turbulence to
+      t = 200 δ/u_τ, the statistics from t = 50 on, the first centres at y⁺ = 0.59. On 32 × 48 × 32
+      cells (Δx⁺ = 35, Δz⁺ = 17.5) WALE, Vreman's model and the dynamic model put the bulk velocity
+      8% to 11% above the DNS's and the peak of k⁺ 26% to 34% above it, at its height, and without a
+      model the bulk velocity is 4.3% below and the peak 9% above; Smagorinsky's model, whose eddy
+      viscosity does not vanish at the walls, carries 36% of their shear stress and damps the
+      turbulence next to them, the peak of k⁺ moving out to y⁺ = 29. On 64 × 48 × 64 cells
+      (Δx⁺ = 17.5, Δz⁺ = 8.7) the errors without a model fall three- to fivefold, the bulk
+      velocity's to 1.1% below and the peak's to 1.9% below, and with the dynamic model by a third
+      to a half, to 7.4% and 19% above.
+    - [examples/cubic_cavity/](examples/cubic_cavity/): the lid-driven cube at Re = 12 000 against
+      Leriche & Gavrilakis's (2000) DNS and Bouffanais, Deville & Leriche's (2007) large-eddy
+      simulations, on cells clustered toward the walls, from rest to t = 600 h/U₀. Averaged over
+      t = 200 to 600, on 48³ cells with the dynamic model the volume integral of the kinetic energy
+      is 4.7% below the DNS's and that of the fluctuations 8.0% above, where Bouffanais et al.'s
+      simulations put the latter 7.4% to 9.5% above; on 32³ cells the kinetic energy is 5.6% to 9.5%
+      below without a model and with each, and the models damp the fluctuations, whose energy is 15%
+      above the DNS's without a model and 4.1% to 20% below with one. The cells next to the walls
+      set the energy more than the model: with the first ones three times as wide it is 21% below on
+      48³ cells. Each run's averages over the last 400, 300 and 200 h/U₀ agree to 1.5 points in the
+      kinetic energy and to 10 in the fluctuations'.
+  - **Limits.** In 3D, central convection and the direct pressure solver only, sides that are
+    walls or periodic, and no scalars, variable density, solid blocks, bodies or RANS models. The
+    dynamic model's test filter keeps its weights on stretched cells, whatever their widths.
+  - **Other discretizations.** MAC4 and the DGSEM refuse problems in 3D.
 
 ## DGSEM phase (before Phase 4)
 
@@ -834,13 +900,11 @@ v0.8.0.
 
 ## Phase 6: geometry, high Reynolds number, performance, 3D
 
-Steps 20 and 21, immersed boundaries and the 2D high-Re benchmarks, are [done](#done).
+Steps 20, 21 and 23, immersed boundaries, the 2D high-Re benchmarks, and 3D and large-eddy
+simulation, are [done](#done).
 
 22. **Performance:** multithreaded kernels, GPUs through KernelAbstractions.jl, a BenchmarkTools
     baseline.
-23. **3D and LES:** MAC2 in 3D, then Smagorinsky, WALE, Vreman and dynamic models on the
-    variable-viscosity machinery of step 8. *Validate:* channel flow at Re_τ = 180; the cubic
-    lid-driven cavity at Re = 12 000 (Leriche & Gavrilakis 2000).
 
 ## Any time
 
@@ -929,8 +993,8 @@ of the pressure (below) made such errors grow, and RK3-CN diverged at its defaul
 corners reads V's ghosts beyond the west and east sides in the south and north rows, which an
 inflow on the south or north side used to leave stale; `apply_bc!` now sets them again. An eddy
 viscosity reuses the stress and RK3CN's split: k-ε's (step 11) comes from fields of its own in the
-state, Smagorinsky's (step 23) is a model of γ̇ as models are now, and WALE's needs the whole
-velocity gradient.
+state, and the models of large eddies (step 23) from the whole velocity gradient at the cell
+centres, in 3D.
 
 **Variable density** (step 9). Dodd & Ferrante's split writes (1/ρ)∇p = (1/ρ0)∇p +
 (1/ρ − 1/ρ0)∇p̂ and drops (1/ρ − 1/ρ0)∇(p − p̂), so p − p̂ sets the order. MAC2 extrapolates each

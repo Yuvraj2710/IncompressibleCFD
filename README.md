@@ -3,58 +3,56 @@
 [![CI](https://github.com/Yuvraj2710/IncompressibleCFD/actions/workflows/CI.yml/badge.svg?branch=master)](https://github.com/Yuvraj2710/IncompressibleCFD/actions/workflows/CI.yml)
 [![codecov](https://codecov.io/gh/Yuvraj2710/IncompressibleCFD/graph/badge.svg)](https://codecov.io/gh/Yuvraj2710/IncompressibleCFD)
 
-A Julia framework for 2D incompressible flow, growing from a lid-driven cavity solver into a
-collection of flow models (heat transfer, turbulence, multiphase) that each ship with
-verification and validation. So far it solves the **lid-driven cavity**, validated against
-Ghia, Ghia & Shin (1982) at Re = 100 and the spectral benchmark of Botella & Peyret (1998) at
-Re = 1000, and verified against a manufactured solution at second and fourth order in the unit
-square, at order p + 1 with discontinuous Galerkin spectral elements of degree p, and at second
-order on 2:1 rectangles in both orientations. Each side of the domain takes
-its own **boundary condition**: a no-slip wall (moving along itself, in time too), a free-slip
-wall, periodic, an inflow or an outflow. These are verified against seven flows with exact
-solutions (Taylor–Green, Couette, Poiseuille, Kovasznay, Stokes' second problem) and manufactured
-flows through each kind of side, and validated on the **backward-facing step** at Re = 800 against
-Gartling (1990). Any number of **transported scalars** (a temperature, a concentration) ride on
-the flow, each with its own diffusivity, sources and boundary conditions, verified against
-manufactured solutions through every kind of side, at second order on MAC2 and at order p + 1 on
-the DGSEM. A scalar can drive the flow by
-**Boussinesq buoyancy**, verified against coupled manufactured solutions and validated on natural
-convection in a square cavity heated from the side (de Vahl Davis 1983; Le Quéré 1991, up to
-Ra = 10⁸), the onset of Rayleigh–Bénard convection and a box heated from below (Ouertatani et al.
-2008), mixed convection in a lid-driven cavity (Iwatsu, Hyun & Kuwahara 1993) and the oscillating
-8:1 tall cavity (Christon, Gresho & Sutton 2002). The **viscosity** can vary in space and time and
-with the rate of strain (power-law, Bingham and Carreau fluids, or a model of one's own), verified
-against manufactured solutions with a prescribed and a shear-thinning viscosity through every kind
-of side, and validated on Bingham plastics (Syrakos, Georgiou & Alexandrou 2013, 2014) and
-power-law fluids (Neofytou 2005; Li et al. 2014) in the lid-driven cavity. The **density** can
-vary too, prescribed or carried by the flow, with a pressure equation that keeps its constant
-coefficient (Dodd & Ferrante 2014), verified at second order in space through every kind of side
-and in time. The cells can be **stretched**, clustered toward the sides or laid out by a map of
-one's own, keeping second order against manufactured solutions through every kind of side.
-**Turbulence** closes the Reynolds-averaged equations with the standard **k-ε model** and wall
-functions (Launder & Spalding 1974), or with models that resolve the viscous sublayer on grids
-clustered at the walls: the **low-Reynolds-number k-ε models** of Launder & Sharma (1974) and Chien
-(1982), Wilcox's (2006) **k-ω**, Menter's (1994) **SST** and **Spalart–Allmaras** (1992). Each is
-verified at second order against a manufactured solution after Eça and co-workers' for
-eddy-viscosity models, and validated on fully developed channel flow: wall functions at
-Re_τ ≈ 1000 to 5200 against Lee & Moser's (2015) DNS, the log law and Dean's (1978) correlation,
-the others at Re_τ ≈ 180 to 590 against the DNS of Moser, Kim & Mansour (1999) and Lee & Moser.
-The self-similar **plane mixing layer and plane jet** compare the models' spreading rates with the
-measured ones NASA TM 110446 compiles. Driver & Seegmiller's (1985) **turbulent backward-facing
-step** validates the standard model with wall functions on a separating flow, its step a **solid
-block**: MAC2 takes rectangles of wall at rest inside the domain on its grid lines, verified against
-channels without them and validated on the laminar step with Erturk's (2008) inlet channel too.
-In a turbulent flow the scalars diffuse with the eddy viscosity, and a buoyant one feeds the k-ε
-and k-ω models or damps them, verified against manufactured solutions with every model and
-validated on **turbulent natural convection** in Betts & Bokhari's (2000) tall cavity.
-Two immiscible fluids, told apart by a **phase field** that obeys the Cahn–Hilliard equation, are
-verified against manufactured solutions and validated on a **static drop**, at rest to rounding
-with Laplace's pressure jump, and a **capillary wave** against Prosperetti's (1981) solution. The
-fluids can have **densities and viscosities of their own**, up to 1000:1, with Dong & Shen's (2012)
-mass flux; they are validated on both **rising bubbles** of Hysing et al. (2009) against the
-FEATFLOW groups' data and on the **Rayleigh–Taylor instability** against linear theory. A
-**volume of fluid** keeps the interface sharp: a line in each cell (PLIC), advected with Weymouth &
-Yue's (2010) correction, it keeps each fluid's volume to rounding on Zalesak's disk and Rider &
+A Julia framework for incompressible flow in 2D and 3D, growing from a lid-driven cavity solver into
+a collection of flow models (heat transfer, turbulence, multiphase) that each ship with verification
+and validation. So far it solves the **lid-driven cavity**, validated against Ghia, Ghia & Shin
+(1982) at Re = 100 and the spectral benchmark of Botella & Peyret (1998) at Re = 1000, and verified
+against a manufactured solution at second and fourth order in the unit square, at order p + 1 with
+discontinuous Galerkin spectral elements of degree p, and at second order on 2:1 rectangles in both
+orientations. Each side of the domain takes its own **boundary condition**: a no-slip wall (moving
+along itself, in time too), a free-slip wall, periodic, an inflow or an outflow. These are verified
+against seven flows with exact solutions (Taylor–Green, Couette, Poiseuille, Kovasznay, Stokes'
+second problem) and manufactured flows through each kind of side, and validated on the
+**backward-facing step** at Re = 800 against Gartling (1990). Any number of **transported scalars**
+(a temperature, a concentration) ride on the flow, each with its own diffusivity, sources and
+boundary conditions, verified against manufactured solutions through every kind of side, at second
+order on MAC2 and at order p + 1 on the DGSEM. A scalar can drive the flow by **Boussinesq
+buoyancy**, verified against coupled manufactured solutions and validated on natural convection in a
+square cavity heated from the side (de Vahl Davis 1983; Le Quéré 1991, up to Ra = 10⁸), the onset of
+Rayleigh–Bénard convection and a box heated from below (Ouertatani et al. 2008), mixed convection in
+a lid-driven cavity (Iwatsu, Hyun & Kuwahara 1993) and the oscillating 8:1 tall cavity (Christon,
+Gresho & Sutton 2002). The **viscosity** can vary in space and time and with the rate of strain
+(power-law, Bingham and Carreau fluids, or a model of one's own), verified against manufactured
+solutions with a prescribed and a shear-thinning viscosity through every kind of side, and validated
+on Bingham plastics (Syrakos, Georgiou & Alexandrou 2013, 2014) and power-law fluids (Neofytou 2005;
+Li et al. 2014) in the lid-driven cavity. The **density** can vary too, prescribed or carried by the
+flow, with a pressure equation that keeps its constant coefficient (Dodd & Ferrante 2014), verified
+at second order in space through every kind of side and in time. The cells can be **stretched**,
+clustered toward the sides or laid out by a map of one's own, keeping second order against
+manufactured solutions through every kind of side. **Turbulence** closes the Reynolds-averaged
+equations with the standard **k-ε model** and wall functions (Launder & Spalding 1974), or with
+models that resolve the viscous sublayer on grids clustered at the walls: the **low-Reynolds-number
+k-ε models** of Launder & Sharma (1974) and Chien (1982), Wilcox's (2006) **k-ω**, Menter's (1994)
+**SST** and **Spalart–Allmaras** (1992). Each is verified at second order against a manufactured
+solution after Eça and co-workers' for eddy-viscosity models, and validated on fully developed
+channel flow: wall functions at Re_τ ≈ 1000 to 5200 against Lee & Moser's (2015) DNS, the log law
+and Dean's (1978) correlation, the others at Re_τ ≈ 180 to 590 against the DNS of Moser, Kim &
+Mansour (1999) and Lee & Moser. The self-similar **plane mixing layer and plane jet** compare the
+models' spreading rates with the measured ones NASA TM 110446 compiles. Driver & Seegmiller's (1985)
+**turbulent backward-facing step** validates the standard model with wall functions on a separating
+flow, its step a **solid block**: MAC2 takes rectangles of wall at rest inside the domain on its
+grid lines, verified against channels without them and validated on the laminar step with Erturk's
+(2008) inlet channel too. In a turbulent flow the scalars diffuse with the eddy viscosity, and a
+buoyant one feeds the k-ε and k-ω models or damps them, verified against manufactured solutions with
+every model and validated on **turbulent natural convection** in Betts & Bokhari's (2000) tall
+cavity. Two immiscible fluids, told apart by a **phase field** that obeys the Cahn–Hilliard
+equation, are verified against manufactured solutions and validated on a **static drop**, at rest to
+rounding with Laplace's pressure jump, and a **capillary wave** against Prosperetti's (1981)
+solution. The fluids can have **densities and viscosities of their own**, up to 1000:1, with Dong &
+Shen's (2012) mass flux; they are validated on both **rising bubbles** of Hysing et al. (2009)
+against the FEATFLOW groups' data and on the **Rayleigh–Taylor instability** against linear theory.
+A **volume of fluid** keeps the interface sharp: a line in each cell (PLIC), advected with Weymouth
+& Yue's (2010) correction, it keeps each fluid's volume to rounding on Zalesak's disk and Rider &
 Kothe's (1998) single vortex, and with balanced-force surface tension and curvature from height
 functions a drop comes to rest to rounding, its pressure jump converging to Laplace's at second
 order. It is validated on the rising bubbles too and on Martin & Moyce's (1952) **dam break**. A
@@ -68,11 +66,15 @@ Turek's (1996) **cylinder in a channel** against FEATFLOW's benchmark values. At
 numbers, Clercx & Bruneau's (2006) **dipole–wall collision** tests the thin boundary layers on a
 no-slip wall up to Re = 5000 against their enstrophy maxima, and the lid-driven cavity's **first
 Hopf bifurcation**, near Re = 8000, is found from the decay of its oscillation, against the
-literature's critical Reynolds number and frequency.
-Problems, spatial discretizations and time schemes are separate modules behind a small interface,
-so a new discretization plugs into the existing time schemes and verification, as the DGSEM did
-([Architecture](#architecture)). [ROADMAP.md](ROADMAP.md) sets out what comes next, step by step:
-performance, and 3D with large-eddy simulation, each with its validation cases.
+literature's critical Reynolds number and frequency. In **3D**, MAC2 solves flows in a box, verified
+at second order against the Arnold–Beltrami–Childress flow and manufactured solutions, and
+**large-eddy simulation** adds the eddy viscosity of the Smagorinsky, WALE, Vreman or dynamic
+Smagorinsky model, validated on the **turbulent channel** at Re_τ = 180 against Moser, Kim &
+Mansour's (1999) DNS and on the **cubic lid-driven cavity** at Re = 12 000 against Leriche &
+Gavrilakis's (2000) DNS and Bouffanais, Deville & Leriche's (2007) large-eddy simulations. Problems,
+spatial discretizations and time schemes are separate modules behind a small interface, so a new
+discretization plugs into the existing time schemes and verification, as the DGSEM did
+([Architecture](#architecture)). [ROADMAP.md](ROADMAP.md) sets out what comes next: performance.
 
 The scheme is a **projection (fractional-step) method** on a **staggered MAC grid**:
 
@@ -91,6 +93,8 @@ The scheme is a **projection (fractional-step) method** on a **staggered MAC gri
 - **volumes of fluid** (MAC2): two immiscible fluids told apart by the fraction c of each cell that one of them fills (`VolumeOfFluid`, a `Scalar` with a `VolumeTracking`), the interface a line in each cell (PLIC) with the mixed Youngs-centred normal, moved geometrically in direction-split sweeps with Weymouth & Yue's (2010) correction, which keeps c within [0, 1] and each fluid's volume to rounding; balanced-force surface tension (Francois et al. 2006) with the curvature from height functions (Popinet 2009), so that a drop comes to rest to rounding; with `TwoFluids` the density follows c smoothed over the 3 × 3 cells around each cell, the viscosity is harmonic in c and every projection is settled by conjugate gradients, which together carry the bubble of density ratio 1000; `DamBreak` sets up Martin & Moyce's (1952) collapsing water column, and `StaticDrop` and `RisingBubble` take `vof = true`
 - **conservative level sets** (MAC2): the same two fluids told apart by Olsson & Kreiss's (2005) profile ψ = ½(1 + tanh(d/(2ε))) of the signed distance d (`ConservativeLevelSet`, a `VolumeTracking` whose `method` is `LevelSet()`), ε = h by default; ψ is carried in flux form by van Leer's fluxes and Shu & Osher's three-stage Runge–Kutta scheme, which keep each fluid's volume to rounding and ψ within [0, 1], and reinitialized after each half-step over half the distance the fluids moved, its normals from ψ smoothed; the curvature comes from the profile inverted to the signed distance, at second order, and the surface tension, the density and the viscosity are a volume fraction's; `StaticDrop`, `RisingBubble` and `DamBreak` take `level_set = true`
 - **solid blocks** (MAC2): rectangles of no-slip wall inside the domain or against its sides, between grid lines; the faces of their cells carry no velocity but for ghosts that make their sides walls, and the pressure keeps the rectangle's fast transforms, corrected by the capacitance-matrix method
+- **3D** (MAC2): `MAC2(Nx, Ny, Nz)` covers the box `Lx × Ly × Lz` with cells uniform or stretched along each direction, each side a no-slip wall (moving along itself in both its directions), a free-slip wall or periodic; the 2D operators in each direction (central, energy-conserving convection, the seven-point Laplacian), the pressure and RK3-CN's implicit viscosity solved directly by fast transforms along the uniform directions and dense eigendecompositions along stretched ones, and every time scheme; `LidDrivenCavity3D` (its lid uniform, or regularized as Leriche & Gavrilakis's), `BeltramiFlow`, `ManufacturedSolution3D`, `TurbulentChannel3D` and `Extruded`, a 2D problem extruded along z
+- **large-eddy simulation** (MAC2 in 3D): an `LESModel`, `Smagorinsky` (with a damping function if wanted), `WALE`, `Vreman` or `DynamicSmagorinsky` (its coefficient from the resolved field and a test filter twice as wide, as Bouffanais, Deville & Leriche (2007) write it, averaged along any of x, y and z, and clipped), given to a problem by `WithViscosity`, sets the eddy viscosity ν_t at the cell centres from the whole velocity gradient, Δ the cube root of the cell's volume; the stress ∇·[2(ν + ν_t)S] takes the shear stresses at the cells' edges, and RK3-CN keeps its fast implicit solves through the variable viscosity's predictor–corrector
 - **immersed bodies** (MAC2): bodies whose surfaces need not follow the grid (`Cylinder`, at rest or turning), by a sharp-interface immersed boundary method: the velocity points next to a surface are tied to its velocity and to the flow further out along its normal by linear interpolation, and the forces that hold them, Lagrange multipliers of these ties, are found with the pressure in one projection from a capacitance matrix of the points, factorized at the start; the velocity stays divergence-free to rounding, steady states do not depend on the step or the scheme, `body_force` gives the force of the fluid on a body, and `CylinderInChannel` sets up Schäfer & Turek's (1996) benchmark
 - a **fourth-order** discretization of the same grid (`MAC4`): fourth-order differences and interpolations inside, one-sided closures at the walls that need no pressure boundary condition, and the resulting non-symmetric pressure and viscous systems inverted exactly by **fast diagonalization** (both are separable, with nearly normal 1D factors)
 - **discontinuous Galerkin spectral elements** (`DGSEM(Kx, Ky, p)`) of any degree p on Kx × Ky rectangular elements, the velocity at Legendre–Gauss–Lobatto nodes and the pressure one degree lower at Gauss nodes: skew-symmetric convection with a local Lax–Friedrichs flux, an interior-penalty viscous term, every boundary condition imposed weakly, and an exact projection that leaves the velocity divergence-free to rounding; the pressure and viscous systems are sums of 1D operators, inverted directly by fast diagonalization (any rectangle, every boundary condition)
@@ -617,6 +621,48 @@ pb = RisingBubble(case = 2, level_set = true)                 # the same bubble,
 s = simulate(pb, MAC2(128, 256), RK3CN(); tend = 3.0)         # every projection settled
 ```
 
+**3D.** A problem in 3D subtypes `Problem3D`. Its `domain` is `(Lx, Ly, Lz)`, its
+`boundary_conditions` name six sides, `west`, `east`, `south`, `north`, `back` (z = 0) and `front`
+(z = Lz), each `NoSlip`, `FreeSlip` or `Periodic`, and its data take the position as `(x, y, z)`:
+`forcing(pb, x, y, z, t)` and `initial_velocity(pb, x, y, z)` give `(u, v, w)`. A wall moves along
+itself at a velocity `(s1, s2, t) -> (a, b)` of its two coordinates, taken in the order x, y, z.
+`MAC2(Nx, Ny, Nz)` covers the box with `Nx × Ny × Nz` cells (`MAC2(N)` with `N³`), uniform or
+stretched along each direction (`x`, `y` and `z` take the spacings), and the state's velocity is
+`(U, V, W)`. Its operators are the 2D ones in each direction, central convection that conserves the
+kinetic energy and the seven-point Laplacian, and it solves for the pressure and RK3-CN's implicit
+viscous step directly, by fast transforms along the uniform directions and dense eigendecompositions
+along the stretched ones, so every time scheme runs. `LidDrivenCavity3D` slides its lid at y = Ly
+along x, uniformly or, with `regularized = true`, slowing to rest at the lid's edges with its
+gradient, as the lid of Bouffanais, Deville & Leriche (2007) does; `BeltramiFlow` is an exact
+solution in a periodic box, `ManufacturedSolution3D` a manufactured one between walls, and
+`Extruded(pb; Lz)` extends a 2D problem along z, periodically, which MAC2 in 3D then solves as MAC2
+in 2D does, to rounding. In 3D MAC2 convects centrally and solves for the pressure directly;
+scalars, a variable density, solid blocks, bodies and RANS models are 2D only, and MAC4 and the
+DGSEM refuse problems in 3D ([src/mac/mac2_3d.jl](src/mac/mac2_3d.jl)).
+
+**Large-eddy simulation.** An `LESModel` given to a problem in 3D by `WithViscosity` adds an eddy
+viscosity ν_t to the viscosity, computed at the cell centres from the whole velocity gradient, the
+filter width Δ the cube root of the cell's volume: `Smagorinsky(; constant = 0.18, damping)`,
+ν_t = (C_s Δ)²|S|, where `damping(x, y, z)` scales C_s; `WALE(; constant = 0.586)` (Ducros, Nicoud &
+Poinsot 1998), which vanishes in pure shear and at walls; `Vreman(; constant = 0.07)` (Vreman 2004),
+on the anisotropic cell; and `DynamicSmagorinsky(; average, max_coefficient = 0.18^2)`, whose
+coefficient comes from the resolved field and a test filter twice as wide as Bouffanais, Deville &
+Leriche (2007) write it, averaged along the homogeneous directions named in `average` and clipped to
+[0, `max_coefficient`]. MAC2 takes the stress ∇·[2(ν + ν_t)S] with its shear stresses at the cells'
+edges, each with the mean viscosity of the four cells around it, and RK3-CN keeps its fast implicit
+solves by the variable viscosity's predictor–corrector. `TurbulentChannel3D` sets up the channel in
+wall units, starting from the 1/7 power law with eddies that set off the turbulence
+([src/les.jl](src/les.jl), [src/mac/stress3.jl](src/mac/stress3.jl),
+[examples/les_channel/](examples/les_channel/), [examples/cubic_cavity/](examples/cubic_cavity/)):
+
+```julia
+s = simulate(LidDrivenCavity3D(Re = 400.0), MAC2(32), RK3CN(); tend = 10.0)   # 4 s
+s.u_cl                                                        # u along x = Lx/2, z = Lz/2
+pb = WithViscosity(TurbulentChannel3D(), WALE())              # Re_τ = 180
+d = MAC2(32, 48, 32; y = ClusteredSpacing(2.0))               # the first centres at y⁺ = 0.6
+s = simulate(pb, d, RK3CN(); tend = 20.0, dt = 0.005)         # 5 min
+```
+
 ## Examples
 
 Each example is a flow with reference data (an exact solution or a published benchmark) in a folder
@@ -650,6 +696,8 @@ of its own under [examples/](examples/):
 | [Cylinder in a channel](examples/cylinder_channel/) | Schäfer & Turek's (1996) flow past a cylinder in a channel, the cylinder an immersed body: case 1 (steady, Re = 20), case 2 (periodic, Re = 100) and case 3 (the inflow rising and falling over 0 ≤ t ≤ 8): drag and lift coefficients, the pressure difference across the cylinder, the Strouhal number, MAC2 | FEATFLOW's reference values | on 20, 40 and 80 cells across the cylinder, case 1's drag within 1.39%, 0.47% and 0.12% of theirs, its lift within 1.6% and Δp within 0.54% from 40 cells on; on 80 cells, case 2's Strouhal number within 0.01%, its drag's extremes within 0.3% and its lift's within 2.3%, the lift's error falling about four times as the cells halve, and case 3's largest drag within 0.44% and its time within 0.0008, its largest lift within 3.2% and Δp at t = 8 within 0.6%. FEATFLOW's page for case 3 prints Δp(8) without its sign, which their time series give |
 | [Dipole–wall collision](examples/dipole_wall/) | Clercx & Bruneau's (2006) vortex dipole driven against a no-slip wall, the normal collision at Re = 625, 1250, 2500 and 5000 to t = 1: the times and values of the enstrophy's first two maxima, and at Re = 2500 the kinetic energy and the enstrophy at three times, MAC2 | Clercx & Bruneau (2006), as Lam (2018) quotes them | at Re = 625 the maxima at second order, extrapolated within 0.03% of theirs; on 2048² cells at Re = 1250 within 0.3% and 0.14%, at Re = 2500 within 0.8% and 1.0%, and at Re = 5000 2.5% and 3.7% above theirs |
 | [The cavity's Hopf bifurcation](examples/cavity_hopf/) | where the lid-driven cavity's steady flow loses its stability to an oscillation, near Re = 8000, from the rate at which the oscillation decays at two Re below it on 256² and 512² cells: the critical Reynolds number and the angular frequency there, MAC2 | King et al. (2026), who quote Auteri, Parolini & Quartapelle (2002) and Bruneau & Saad (2006) | Re_c = 8228 on 256² cells and 8073 on 512², the error falling as at second order; extrapolated, 8020.9, within 0.03% of Auteri et al.'s, and ω_c = 2.827, 0.12% below King et al.'s |
+| [Large-eddy simulation of the channel](examples/les_channel/) | fully developed channel flow at Re_τ = 178.12, from the 1/7 power law with eddies that set off the turbulence to t = 200 δ/u_τ, by large-eddy simulation with the Smagorinsky, WALE, Vreman and dynamic Smagorinsky models and without a model on 32 × 48 × 32 cells, and with the dynamic model and without one on 64 × 48 × 64: the bulk and centreline velocities, the walls' shear stress, the mean velocity profile and k⁺, MAC2 in 3D | Moser, Kim & Mansour (1999) | on 32 × 48 × 32 cells WALE, Vreman's model and the dynamic model put U_b 8% to 11% above the DNS's and the peak of k⁺ 26% to 34% above, at its height, without a model U_b is 4.3% below and the peak 9% above, and Smagorinsky's model, whose eddy viscosity does not vanish at the walls, carries 36% of their shear stress; on 64 × 48 × 64 cells U_b is 1.1% below without a model and 7.4% above with the dynamic model, the peak of k⁺ 1.9% below and 19% above |
+| [Cubic lid-driven cavity](examples/cubic_cavity/) | the lid-driven cube at Re = 12 000 with Bouffanais, Deville & Leriche's regularized lid, by large-eddy simulation with the dynamic Smagorinsky, WALE and Vreman models and without a model, on 32³ and 48³ cells clustered toward the walls, to t = 600 h/U₀: the time averages of the kinetic energy and of the fluctuations' kinetic energy over the cavity, MAC2 in 3D | Leriche & Gavrilakis's (2000) DNS and Bouffanais, Deville & Leriche's (2007) large-eddy simulations, as the latter give them | over t = 200 to 600 h/U₀, on 48³ cells with the dynamic model the kinetic energy 4.7% below the DNS's and the fluctuations' 8.0% above, where Bouffanais et al.'s simulations put the latter 7.4% to 9.5% above; on 32³ cells the kinetic energy 5.6% to 9.5% below, without a model and with each, the models damping the fluctuations, whose energy comes out 15% above the DNS's without a model and 4.1% to 20% below with one; with the first cells three times as wide, the kinetic energy 21% below on 48³ cells |
 | [Non-Newtonian cavity](examples/non_newtonian_cavity/) | Bingham plastics in creeping flow (Bn = 2) and at Re = 1000 (Bn = 10): centreline profiles; power-law fluids at Re = 100 and 500 (n = 0.5 to 1.5): the primary vortex | Syrakos, Georgiou & Alexandrou (2013, 2014); Neofytou (2005); Li et al. (2014) | at Re = 1000 on 256², the centreline within 6.4e-4 of Syrakos et al.'s 2048² solution, closer than their own 512² one; in creeping flow within 9.7e-4 of theirs on 256²; the power-law vortex centres within 0.0065 of Neofytou's and 0.0039 of Li et al.'s, about as far as those two lie apart |
 
 The full studies run from the `examples` environment:
@@ -680,6 +728,8 @@ julia --project=examples examples/dam_break/dam_break.jl                     # M
 julia --project=examples examples/cylinder_channel/cylinder_channel.jl       # Schäfer & Turek's three cases on 20, 40 and 80 cells across the cylinder (about two hours)
 julia --project=examples examples/dipole_wall/dipole_wall.jl                 # Clercx & Bruneau's collision at four Re on up to 2048² cells (about 12 hours; 1024 for up to 1024², an hour and a half)
 julia --project=examples examples/cavity_hopf/cavity_hopf.jl                 # the Hopf bifurcation from runs on 256² and 512² cells (about 6 hours)
+julia --project=examples examples/les_channel/les_channel.jl                 # the channel at Re_τ = 178 on 32 × 48 × 32 cells with no model and four models (about two hours; fine dynamic none for 64 × 48 × 64 cells, about six hours)
+julia --project=examples examples/cubic_cavity/cubic_cavity.jl               # the cubic cavity at Re = 12 000 on 32³ cells with the dynamic model (about half an hour; 48 for 48³ cells, about three hours)
 julia --project=examples examples/turbulent_tall_cavity/betts_bokhari.jl     # five models at both Rayleigh numbers on 32 × 256 cells (about 70 minutes)
 ```
 
@@ -1318,6 +1368,35 @@ sides, the projection, the implicit viscous step and the scalars' implicit diffu
 operators to rounding. A simple shear stays exact with every scheme, a fluid stratified in height
 stays at rest under gravity, and a step allocates nothing.
 
+**3D (MAC2).** [test/test_3d.jl](test/test_3d.jl). Five 2D flows extruded along z, the cavity, the
+Taylor–Green vortex periodic and between free-slip walls, and Couette and Poiseuille flows on
+clustered cells, repeat MAC2 in 2D with each of the four time schemes, to within 1e-12 of the
+velocity scale, with w zero. The Arnold–Beltrami–Childress flow in a periodic box (Re = 100) and the
+transient manufactured solution between no-slip walls (Re = 10) converge at second order, to t = 0.5
+by RK3-CN at its default step (max-norm errors on n³ cells, n = 8, 16, 32;
+[studies/three_d_mms.jl](studies/three_d_mms.jl)):
+
+| Flow | u | orders | p | orders |
+|---|---|---|---|---|
+| Beltrami, RK3-CN | 4.17e-4, 1.12e-4, 2.86e-5 | 1.89, 1.97 | 1.39e-1, 3.70e-2, 9.20e-3 | 1.91, 2.01 |
+| Beltrami, RK3 | 4.17e-4, 1.12e-4, 2.86e-5 | 1.89, 1.97 | 1.39e-1, 3.72e-2, 9.33e-3 | 1.90, 2.00 |
+| manufactured, uniform cells | 0.868, 0.215, 0.0537 | 2.02, 2.00 | 4.18, 0.945, 0.225 | 2.15, 2.07 |
+| manufactured, clustered cells (β = 1.2) | 1.95, 0.407, 0.102 | 2.26, 1.99 | 12.6, 3.78, 0.915 | 1.73, 2.05 |
+| manufactured, 2:1:1.5 box, 2n × n × 3n/2 cells | 0.741, 0.163, 0.0406 | 2.19, 2.00 | 2.65, 0.671, 0.167 | 1.98, 2.00 |
+| eddy viscosity, uniform cells | 0.771, 0.198, 0.0502 | 1.96, 1.98 | 6.10, 1.33, 0.323 | 2.20, 2.04 |
+| eddy viscosity, clustered cells | 1.29, 0.346, 0.0868 | 1.90, 1.99 | 15.0, 4.49, 1.08 | 1.74, 2.06 |
+
+The last two rows add a prescribed eddy viscosity, from 0.1 to 0.3 against ν = 0.1 and varying along
+every direction, through the stress of large-eddy simulation, the force adjusted so that the
+solution stays exact. With no eddy viscosity the stress is ν∇²u to rounding. The models are checked
+against their definitions: they vanish where the velocity gradient does, WALE's and Vreman's in pure
+shear too; WALE's matches the form of S^d:S^d in the invariants of S and Ω that Silvis, Remmerswaal
+& Verstappen (2017) give, and Vreman's his matrix form of B_β; and all three are unchanged by a
+rotation of the axes. In a cavity at Re = 5000 every model's eddy viscosity is finite and not
+negative, and the dynamic model averaged along z (along x and z in the channel) takes one
+coefficient along each line in z (each plane). The solves invert the box's Laplacian to rounding
+between walls and across periodic sides, and a step allocates nothing.
+
 The studies behind these numbers run from the `studies` environment:
 
 ```bash
@@ -1339,6 +1418,7 @@ julia --project=studies studies/two_fluids_mms.jl            # two fluids: order
 julia --project=studies studies/vof_curvature.jl             # volumes of fluid: the height functions' curvature on circles of radius 2 to 40 cells, from three columns and from five (a few seconds)
 julia --project=studies studies/buoyant_turbulence_mms.jl   # every turbulence model with a buoyant scalar: orders in space (velocity, pressure, the fields and the scalar; about 3 minutes)
 julia --project=studies studies/stretched_mms.jl      # stretched grids: orders in space through every kind of side (pressure, a scalar, TVD limiters, variable viscosity and density too) and in time, a thin layer, the cavity at Re = 1000
+julia --project=studies studies/three_d_mms.jl       # MAC2 in 3D: orders on the Beltrami flow, the manufactured solution (uniform and clustered cells, a box) and with an eddy viscosity (several minutes)
 ```
 
 ## Performance
@@ -1467,7 +1547,9 @@ Conventions a discretization must respect:
   run would use the unit square, or no forcing).
 - The problem owns the domain and the discretization the resolution. A discretization that covers
   more than the unit square says so with `supports_domain` (MAC2 and the DGSEM: any rectangle); for
-  the others `simulate` refuses any other domain instead of solving on the unit square.
+  the others `simulate` refuses any other domain instead of solving on the unit square. A problem in
+  3D subtypes `Problem3D`, its domain `(Lx, Ly, Lz)`, and takes the positions as `(x, y, z)`; only a
+  discretization with `supports_3d` (MAC2) solves it.
 - The problem owns its boundary conditions too: `boundary_conditions(pb)` gives one per side
   (`south`, `east`, `north`, `west`), by default the cavity's walls (`NoSlip`, at rest except the
   north wall sliding at `lid_speed(pb, t)`). A discretization that imposes other conditions says so
@@ -1574,6 +1656,7 @@ element, and takes only `DenseLine` and `FastDiag` from the solver layer.
    | `max_divergence(d, ws, st)` | largest discrete divergence | per cell | at the pressure nodes, the normal velocity's jumps across faces included |
    | `velocity_error`, `pressure_error` | max error against `exact_solution` | faces and cell centres | at the velocity and pressure nodes, the pressure's mean by Gauss quadrature |
    | `supports_domain(d, Lx, Ly)` | optional: true for the domains `[0, Lx] × [0, Ly]` it handles; without it, the unit square only | any rectangle: the grid is built from `domain(pb)` | any rectangle: the mesh is built from `domain(pb)`, its 1D operators scaled to the lengths |
+   | `supports_3d(d)` | optional: true if it solves problems in 3D (`is3d(pb)`, a domain `(Lx, Ly, Lz)` and six sides); without it, they are refused | `MAC2(Nx, Ny, Nz)`: every interface method on the box, the velocity a tuple `(U, V, W)` | refused |
    | `supports_boundary_conditions(d, pb)` | optional: true if it imposes `boundary_conditions(pb)`; without it, the cavity's walls only | every condition; with `psolver = :cg`, walls and inflows | every condition |
    | `supports_scalars(d, pb)` and the scalar methods | optional, for transported scalars: `scalar_fields(st)`, `apply_scalar_bc!`, `scalar_convection!` (∇·(uc)), `scalar_laplacian!`, `add_scalar_sources!`, `implicit_scalar_diffusion!` and `scalar_error`, each mirroring the velocity's; without them, problems with scalars are refused | cell centres with a ghost layer, fluxes through the velocity's faces, implicit diffusion by fast transforms | the velocity nodes, each scalar with lines ending as its conditions say; carried with an upwind flux by the velocity made continuous across the faces and divergence-free at the nodes; SIPG diffusion, implicit by fast diagonalization |
    | `supports_buoyancy(d, pb)` and `add_buoyancy!(F, d, ws, st, pb, t)` | optional, for scalars that push the flow: F += −β(c − c₀)g of every such scalar; without them, problems whose scalars have a buoyancy are refused | at the faces, the mean of the two cells either side | at the nodes, where the scalars are |
@@ -1669,6 +1752,8 @@ Useful references: Kopriva, *Implementing Spectral Methods for Partial Different
 | [src/IncompressibleCFD.jl](src/IncompressibleCFD.jl) | module: includes and exports |
 | [src/interface.jl](src/interface.jl) | `Problem` / `Discretization` / `TimeScheme` and the interface contract |
 | [src/problems.jl](src/problems.jl) | `LidDrivenCavity`, `BackwardFacingStep`, `DipoleWallCollision`, the flows with exact solutions, `ManufacturedSolution`, the problem contract (domain, data) |
+| [src/problems3.jl](src/problems3.jl) | problems in 3D: `Problem3D`, `LidDrivenCavity3D`, `BeltramiFlow`, `ManufacturedSolution3D`, `TurbulentChannel3D`, `Extruded` |
+| [src/les.jl](src/les.jl) | large-eddy simulation: `LESModel`, `Smagorinsky`, `WALE`, `Vreman`, `DynamicSmagorinsky` |
 | [src/boundary_conditions.jl](src/boundary_conditions.jl) | the boundary conditions, one per side, and the cavity's walls as every problem's default |
 | [src/solids.jl](src/solids.jl) | solid blocks: `SolidBlock`, `WithSolids`, `solids` |
 | [src/bodies.jl](src/bodies.jl) | immersed bodies: `ImmersedBody`, `Cylinder` (its signed distance, nearest surface point and velocity), `WithBodies`, `bodies`, `CylinderInChannel` |
@@ -1705,6 +1790,12 @@ Useful references: Kopriva, *Implementing Spectral Methods for Partial Different
 | [src/mac/scalar_transport.jl](src/mac/scalar_transport.jl) | MAC2's transported scalars: ghost cells from each side's condition, convective fluxes, Laplacian, the turbulent diffusion ∇·[(κ + ν_t/σ_t)∇c], sources, implicit diffusion on the solver layer, buoyancy at the faces, `wall_gradient` |
 | [src/mac/turbulence.jl](src/mac/turbulence.jl) | MAC2's k-ε models: k and ε at the cell centres, the eddy and wall viscosities, their substeps, the wall cells' production and ε, `wall_shear_stress`; the low-Reynolds-number models' ghosts at a wall, y⁺, near-wall terms and implicit diffusion across y; the buoyancy's production of k, for the k-ω models too |
 | [src/mac/stepsize.jl](src/mac/stepsize.jl) | default time steps on the MAC grid, from its narrowest cells |
+| [src/mac/grid3.jl](src/mac/grid3.jl) | MAC grid on a box (`Grid3`), its fields (`Fields3`) and where their faces lie |
+| [src/mac/boundary3.jl](src/mac/boundary3.jl) | each side's condition on the box: `apply_bc!` (known faces, ghost cells, periodic copies) |
+| [src/mac/operators3.jl](src/mac/operators3.jl) | convection, the Laplacian (uniform and stretched cells), divergence and pressure gradient on the box |
+| [src/mac/solvers3.jl](src/mac/solvers3.jl) | the direct pressure and implicit viscous solves on the box, by fast diagonalization of its three lines, and the projection |
+| [src/mac/stress3.jl](src/mac/stress3.jl) | the eddy viscosity at the cells from the velocity gradient, the dynamic model's test filter and coefficients, and the stress ∇·[2(ν + ν_t)S] with its shear stresses at the edges |
+| [src/mac/mac2_3d.jl](src/mac/mac2_3d.jl) | `MAC2` in 3D: the interface on the box, its default steps, centrelines and errors |
 | [src/mac/mac4.jl](src/mac/mac4.jl) | `MAC4`: fourth-order operators, wall closures, fast-diagonalization pressure and viscous solves |
 | [src/mac/stencils.jl](src/mac/stencils.jl) | Fornberg finite-difference weights, 1D operators with wall closures |
 | [src/dgsem/basis.jl](src/dgsem/basis.jl) | DGSEM: LGL and Gauss nodes and weights, differentiation and interpolation |
