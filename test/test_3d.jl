@@ -1,7 +1,46 @@
-# MAC2 in 3D (src/problems3.jl, src/mac/*3*.jl): what a problem in 3D may ask for, a 2D flow
-# extruded along z against MAC2 in 2D, exact and manufactured solutions at second order, the solves,
-# and steps that allocate nothing.
+# MAC2 in 3D (src/problems3.jl, src/mac/*3*.jl) and large-eddy simulation (src/les.jl,
+# src/mac/stress3.jl): what a problem in 3D may ask for, a 2D flow extruded along z against MAC2 in
+# 2D, exact and manufactured solutions at second order, the solves, the models against their
+# definitions, the stress with an eddy viscosity, and steps that allocate nothing.
 const ICFD = IncompressibleCFD
+const LA = IncompressibleCFD.LinearAlgebra
+
+# A prescribed eddy viscosity ν_t = f(x, y, z), for the stress's tests.
+struct FixedEddy{F} <: LESModel
+    f::F
+end
+ICFD.eddy_viscosity(m::FixedEddy, G, h, x) = m.f(x...)[1]
+
+# ν_t = ν0 (1 + a sin(2πx + 0.3) cos(2πy + 0.7) cos(2πz + 0.2)) on the unit cube, and its gradient.
+struct EddyField
+    ν0::Float64
+    a::Float64
+end
+function (e::EddyField)(x, y, z)
+    sx, cx = sincospi(2x + 0.3 / π); sy, cy = sincospi(2y + 0.7 / π); sz, cz = sincospi(2z + 0.2 / π)
+    return e.ν0 * (1 + e.a * sx * cy * cz), 2π * e.ν0 * e.a .* (cx * cy * cz, -sx * sy * cz, -sx * cy * sz)
+end
+
+# The manufactured solution in 3D with the eddy viscosity e: its force less ∇·[2ν_t S(u)] =
+# 2 (∇ν_t)·S + ν_t ∇²u along the exact, solenoidal u, so that its exact solution holds.
+struct EddyManufactured <: ICFD.Problem3D
+    pb::ManufacturedSolution3D
+    e::EddyField
+end
+ICFD.viscosity_model(m::EddyManufactured) = FixedEddy(m.e)
+for f in (:domain, :viscosity, :velocity_scale, :boundary_conditions, :has_initial_velocity, :has_exact_solution)
+    @eval ICFD.$f(m::EddyManufactured) = ICFD.$f(m.pb)
+end
+ICFD.has_forcing(::EddyManufactured) = true
+ICFD.initial_velocity(m::EddyManufactured, x, y, z) = ICFD.initial_velocity(m.pb, x, y, z)
+ICFD.exact_solution(m::EddyManufactured, x, y, z, t) = ICFD.exact_solution(m.pb, x, y, z, t)
+function ICFD.forcing(m::EddyManufactured, x, y, z, t)
+    pb = m.pb
+    _, G, lap = ICFD.mms3_fields(pb, x, y, z, pb.A * ICFD.mms_g(pb, t))
+    νt, dν = m.e(x, y, z)
+    f = ICFD.forcing(pb, x, y, z, t)
+    return ntuple(a -> f[a] - (dν[1] * (G[a][1] + G[1][a]) + dν[2] * (G[a][2] + G[2][a]) + dν[3] * (G[a][3] + G[3][a]) + νt * lap[a]), 3)
+end
 
 @testset "what a problem in 3D may ask for" begin
     @test MAC2(8).Nz == 8 && MAC2(8, 6).Nz == 0 && MAC2(8, 6, 4).Nz == 4
@@ -9,6 +48,7 @@ const ICFD = IncompressibleCFD
     @test_throws ArgumentError Grid3(8, 8, 7)
     @test_throws ArgumentError MAC2(8, 8, 6; z = ClusteredSpacing(0.0))
     @test_throws ErrorException simulate(LidDrivenCavity3D(), MAC4(8), RK3CN(); tend = 0.01)
+    @test_throws ArgumentError simulate(WithViscosity(LidDrivenCavity(), WALE()), MAC2(8), RK3CN(); tend = 0.01)
     @test_throws ErrorException simulate(WithViscosity(LidDrivenCavity3D(), Carreau(zero_shear = 0.01, time = 1.0, index = 0.5)),
                                          MAC2(8), RK3CN(); tend = 0.01)
     @test_throws ArgumentError simulate(LidDrivenCavity3D(), MAC2(8; scheme = VanLeer()), RK3CN(); tend = 0.01)
@@ -23,6 +63,9 @@ const ICFD = IncompressibleCFD
     @test_throws ErrorException ICFD.validate_bcs(merge(bcs, (west = Inflow((y, z, t) -> (1.0, 0.0, 0.0)),)))
     @test_throws ErrorException ICFD.validate_bcs(merge(bcs, (east = Outflow(),)))
     @test_throws ErrorException ICFD.validate_bcs(merge(bcs, (north = NoSlip((s, t) -> 1.0),)))  # a wall's velocity in 2D
+    @test_throws ArgumentError DynamicSmagorinsky(average = (:x, :x))
+    @test_throws ArgumentError DynamicSmagorinsky(average = (:r,))
+    @test_throws ArgumentError WALE(constant = -1)
 end
 
 @testset "a 2D flow extruded along z repeats MAC2 in 2D" begin
@@ -59,6 +102,11 @@ end
     box = ManufacturedSolution3D(Re = 10.0, transient = true, Lx = 2.0, Lz = 1.5)
     r = mms_convergence(n -> MAC2(2n, n, 3n ÷ 2), (8, 16); pb = box, tend = 0.5)
     @test all(>(1.85), r.order_u) && all(>(1.85), r.order_p)
+    # the stress with a variable eddy viscosity, from 0.1 to 0.3 against ν = 0.1
+    r = mms_convergence(n -> MAC2(n), (8, 16); pb = EddyManufactured(mms, EddyField(0.2, 0.5)), tend = 0.5)
+    @test all(>(1.85), r.order_u) && all(>(1.85), r.order_p)
+    r = mms_convergence(n -> MAC2(n; x = c, y = c, z = c), (8, 16); pb = EddyManufactured(mms, EddyField(0.2, 0.5)), tend = 0.5)
+    @test all(>(1.8), r.order_u)
 end
 
 @testset "the solves in 3D" begin
@@ -82,6 +130,60 @@ end
     end
 end
 
+@testset "the models of large-eddy simulation" begin
+    h, x = (0.1, 0.1, 0.1), (0.0, 0.0, 0.0)
+    shear = ((0.0, 3.0, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
+    @test ICFD.eddy_viscosity(Smagorinsky(), shear, h, x) ≈ (0.18 * 0.1)^2 * 3
+    @test ICFD.eddy_viscosity(Smagorinsky(damping = (x, y, z) -> 0.5), shear, h, x) ≈ (0.09 * 0.1)^2 * 3
+    @test ICFD.eddy_viscosity(WALE(), shear, h, x) == 0 && ICFD.eddy_viscosity(Vreman(), shear, h, x) == 0
+    @test ICFD.eddy_viscosity(WALE(), ntuple(_ -> (0.0, 0.0, 0.0), 3), h, x) == 0
+    @test ICFD.eddy_viscosity(Vreman(), ntuple(_ -> (0.0, 0.0, 0.0), 3), h, x) == 0
+    A = [0.3 -1.2 0.5; 0.8 0.1 -0.7; -0.4 0.9 -0.4]                      # traceless
+    G = Tuple(Tuple(A[a, :]) for a in 1:3)
+    S, Ω = (A + A') / 2, (A - A') / 2
+    I1, I2, I5 = LA.tr(S^2), LA.tr(Ω^2), LA.tr(S^2 * Ω^2)
+    J = (I1 + I2)^2 / 6 + 2 * (I5 - I1 * I2 / 2)                            # S^d:S^d in invariants
+    @test ICFD.eddy_viscosity(WALE(), G, h, x) ≈ (WALE().constant * 0.1)^2 * J^1.5 / (I1^2.5 + J^1.25)
+    β = A * LA.Diagonal([0.01, 0.04, 0.09]) * A'                            # Δ_m² α_mi α_mj, α = Aᵀ
+    B = β[1, 1] * β[2, 2] - β[1, 2]^2 + β[1, 1] * β[3, 3] - β[1, 3]^2 + β[2, 2] * β[3, 3] - β[2, 3]^2
+    @test ICFD.eddy_viscosity(Vreman(), G, (0.1, 0.2, 0.3), x) ≈ 0.07 * sqrt(B / sum(abs2, A))
+    @test ICFD.eddy_viscosity(Smagorinsky(), G, (0.1, 0.2, 0.3), x) ≈ (0.18 * cbrt(0.006))^2 * sqrt(2 * sum(abs2, S))
+    # invariant under rotations of the axes, the filter being isotropic
+    Q = [cos(0.4) -sin(0.4) 0; sin(0.4) cos(0.4) 0; 0 0 1] * [1 0 0; 0 cos(1.1) -sin(1.1); 0 sin(1.1) cos(1.1)]
+    R = Q * A * Q'
+    GR = Tuple(Tuple(R[a, :]) for a in 1:3)
+    for m in (Smagorinsky(), WALE(), Vreman())
+        @test ICFD.eddy_viscosity(m, GR, h, x) ≈ ICFD.eddy_viscosity(m, G, h, x) rtol = 1e-12
+    end
+end
+
+@testset "the stress with an eddy viscosity" begin
+    # with ν_t = 0 it is ν∇²u on a projected velocity
+    pb = WithViscosity(LidDrivenCavity3D(Re = 400.0), FixedEddy((x, y, z) -> 0.0))
+    d = MAC2(12, 8, 10; x = ClusteredSpacing(1.5))
+    s = simulate(pb, d, RK3CN(); tend = 0.1)
+    ws = ICFD.workspace(d, pb, RK3CN())
+    S, L = map(zero, ICFD.velocity(s.state)), map(zero, ICFD.velocity(s.state))
+    @test ICFD.stress_divergence!(S, d, ws, s.state, pb, s.t) == ICFD.viscosity(pb)
+    ICFD.laplacian!(L, d, ws, s.state, pb, s.t)
+    @test maximum(maximum(abs, a .- ICFD.viscosity(pb) .* b) for (a, b) in zip(S, L)) < 1e-12
+    # the models on a cavity at Re = 5000: a nonnegative, finite eddy viscosity, and with the dynamic
+    # model averaged along z, one coefficient for every cell of a line along z
+    for m in (Smagorinsky(), WALE(), Vreman(), DynamicSmagorinsky(), DynamicSmagorinsky(average = (:z,)))
+        p = WithViscosity(LidDrivenCavity3D(Re = 5000.0), m)
+        d = MAC2(12)
+        s = simulate(p, d, RK3CN(); tend = 0.5)
+        w = ICFD.workspace(d, p, RK3CN())
+        νmax = ICFD.stress_divergence!(map(zero, ICFD.velocity(s.state)), d, w, s.state, p, s.t)
+        νt = w.visc.νc .- ICFD.viscosity(p)
+        @test all(isfinite, νt) && minimum(νt) >= 0 && νmax == maximum(w.visc.νc) > ICFD.viscosity(p)
+        if m isa DynamicSmagorinsky && m.averaged[3]
+            C = (w.visc.νc[2:end-1, 2:end-1, 2:end-1] .- ICFD.viscosity(p)) ./ w.visc.dyn.D[2:end-1, 2:end-1, 2:end-1]
+            @test all(i -> all(j -> all(isnan, C[i, j, :]) || maximum(C[i, j, :]) - minimum(C[i, j, :]) < 1e-12, 1:12), 1:12)
+        end
+    end
+end
+
 @testset "a MAC2 step in 3D allocates nothing" begin
     function step_allocs(pb, d, ts)
         st, ws = ICFD.initial_state(d, pb), ICFD.workspace(d, pb, ts)
@@ -93,5 +195,8 @@ end
     for ts in (Euler(), AB2(), RK3(), RK3CN())
         @test step_allocs(LidDrivenCavity3D(), MAC2(8), ts) == 0
         @test step_allocs(BeltramiFlow(), MAC2(8, 6, 4; y = ClusteredSpacing(1.2)), ts) == 0
+    end
+    for m in (Smagorinsky(), WALE(), Vreman(), DynamicSmagorinsky(), DynamicSmagorinsky(average = (:x, :z)))
+        @test step_allocs(WithViscosity(LidDrivenCavity3D(), m), MAC2(8), RK3CN()) == 0
     end
 end

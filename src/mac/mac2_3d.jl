@@ -1,8 +1,9 @@
 # MAC2 in 3D: the Discretization interface (interface.jl) on the grid of grid3.jl, for a problem in
 # 3D (problems3.jl). The time schemes are those of 2D, unchanged: they reach the state only through
 # velocity(st), now (U, V, W). The pressure and the implicit viscous step are solved directly by
-# fast diagonalization (solvers3.jl) and the convection is central (operators3.jl). Transported
-# scalars, a variable density or viscosity, solid blocks, immersed bodies and RANS models stay in 2D.
+# fast diagonalization (solvers3.jl), the convection is central (operators3.jl), and a viscosity
+# model, an eddy viscosity of large-eddy simulation, enters through the stresses of stress3.jl.
+# Transported scalars, a variable density, solid blocks, immersed bodies and RANS models stay in 2D.
 
 function grid3(d::MAC2, pb::Problem)
     d.Nz > 0 || throw(ArgumentError("MAC2(Nx, Ny) covers a problem in 2D; for one in 3D give three cell counts, " *
@@ -19,17 +20,19 @@ function check3(d::MAC2, pb::Problem)
     has_variable_density(pb) && error("MAC2 in 3D does not support a variable density")
     has_solids(pb) && error("MAC2 in 3D does not support solid blocks")
     has_bodies(pb) && error("MAC2 in 3D does not immerse bodies")
-    has_turbulence(pb) && error("MAC2 in 3D does not support RANS models")
-    has_variable_viscosity(pb) && error("MAC2 in 3D does not support a variable viscosity")
+    has_turbulence(pb) && error("MAC2 in 3D does not support RANS models; its eddy viscosities are large-eddy simulation's (les.jl)")
+    has_variable_viscosity(pb) && !(viscosity_model(pb) isa LESModel) &&
+        error("MAC2 in 3D takes a viscosity model of large-eddy simulation (an LESModel, les.jl); got $(nameof(typeof(viscosity_model(pb))))")
     return nothing
 end
 
-struct MAC3Workspace{G, S, H, BC}
+struct MAC3Workspace{G, S, H, BC, VF}
     grid::G
     solver::S                   # FFTSolver3; project! leaves div(u*) in solver.D
     hz::H                       # Helmholtz3 for implicit viscosity, otherwise nothing
     Φ::Array{Float64, 3}        # pressure increment
     bcs::BC
+    visc::VF                    # EddyViscosity3 with a viscosity model (stress3.jl), otherwise nothing
 end
 
 function workspace3(d::MAC2, pb::Problem, ts::TimeScheme)
@@ -38,7 +41,8 @@ function workspace3(d::MAC2, pb::Problem, ts::TimeScheme)
     bcs = boundary_conditions(pb)
     check_ends(g, bcs)
     hz = uses_implicit_viscous(ts) ? Helmholtz3(g, bcs) : nothing
-    return MAC3Workspace(g, FFTSolver3(g), hz, zeros(g.Nx, g.Ny, g.Nz), bcs)
+    visc = has_variable_viscosity(pb) ? EddyViscosity3(g, viscosity_model(pb)) : nothing
+    return MAC3Workspace(g, FFTSolver3(g), hz, zeros(g.Nx, g.Ny, g.Nz), bcs, visc)
 end
 
 function initial_state3(d::MAC2, pb::Problem)
@@ -69,6 +73,12 @@ add_pressure_gradient!(d::MAC2, st::Fields3, c) = add_pressure_gradient!(st.U, s
 implicit_viscous!(d::MAC2, ws::MAC3Workspace, st::Fields3, c, pb::Problem, t) =
     helmholtz!(st.U, st.V, st.W, ws.hz, st.grid, c, ws.bcs, t)
 
+function stress_divergence!(S::Tuple, d::MAC2, ws::MAC3Workspace, st::Fields3, pb::Problem, t)
+    νmax = eddy_viscosity!(ws.visc, st.U, st.V, st.W, st.grid, viscosity(pb))
+    viscous_stress!(S[1], S[2], S[3], ws.visc, st.U, st.V, st.W, st.grid)
+    return νmax
+end
+
 function add_forcing!(F::Tuple, d::MAC2, ws::MAC3Workspace, pb::Problem, t)
     g = ws.grid
     @inbounds for k in 2:g.Nz+1, j in 2:g.Ny+1, i in u_unknowns(g)
@@ -93,6 +103,16 @@ function update_pressure!(d::MAC2, ws::MAC3Workspace, st::Fields3, nu_cn)
         st.P .+= ws.Φ
     else
         @. st.P += ws.Φ - 0.5 * nu_cn * ws.solver.D
+    end
+    return nothing
+end
+
+# With an eddy viscosity, RK3CN's correction of the pressure takes 2ν at the cell centres, ν being
+# the last stress_divergence!'s (update_pressure_variable!, interface.jl).
+function update_pressure_variable!(d::MAC2, ws::MAC3Workspace, st::Fields3, pb::Problem)
+    P, Φ, D, νc = st.P, ws.Φ, ws.solver.D, ws.visc.νc
+    @inbounds for k in 1:st.grid.Nz, j in 1:st.grid.Ny, i in 1:st.grid.Nx
+        P[i, j, k] += Φ[i, j, k] - νc[i+1, j+1, k+1] * D[i, j, k]
     end
     return nothing
 end
