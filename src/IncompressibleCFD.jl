@@ -11,7 +11,7 @@ include("scalars.jl")            # transported scalars: Scalar, Dirichlet, Neuma
 include("buoyant_flows.jl")      # natural convection: DifferentiallyHeatedCavity, RayleighBenard
 include("phase_field.jl")        # two immiscible fluids: PhaseField, StaticDrop, CapillaryWave
 include("viscosity.jl")          # variable viscosity: PowerLaw, Bingham, Carreau, WithViscosity
-include("problems3.jl")          # problems in 3D: LidDrivenCavity3D, BeltramiFlow, ManufacturedSolution3D, Extruded
+include("problems3.jl")          # problems in 3D: LidDrivenCavity3D, BeltramiFlow, ManufacturedSolution3D, TurbulentChannel3D, Extruded
 include("les.jl")                # eddy viscosities of large-eddy simulation, in 3D
 include("density.jl")            # variable density: PrescribedDensity, ScalarDensity, WithDensity
 include("two_fluids.jl")         # two fluids of their own densities and viscosities: TwoFluids
@@ -68,7 +68,7 @@ include("verification.jl")       # manufactured-solution checks for any discreti
 export Problem, LidDrivenCavity, BackwardFacingStep, DipoleWallCollision
 export TaylorGreenVortex, CouetteFlow, PoiseuilleFlow, KovasznayFlow, StokesSecondProblem
 export ManufacturedSolution
-export Problem3D, LidDrivenCavity3D, BeltramiFlow, ManufacturedSolution3D, Extruded
+export Problem3D, LidDrivenCavity3D, BeltramiFlow, ManufacturedSolution3D, Extruded, TurbulentChannel3D
 export SolidBlock, WithSolids, solids
 export ImmersedBody, Cylinder, WithBodies, CylinderInChannel, bodies, body_force
 export BoundaryCondition, NoSlip, FreeSlip, Periodic, Inflow, Outflow
