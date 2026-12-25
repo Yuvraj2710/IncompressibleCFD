@@ -16,16 +16,21 @@ exact_solution(::Problem3D, x, y, z, t) = nothing
 boundary_conditions(pb::Problem3D) = cube_walls(pb)
 has_cavity_walls(::Problem3D) = false
 
-# The north wall of a cubic cavity slides along x at lid_speed(pb, t).
+# The north wall of a cubic cavity slides along x at lid_speed(pb, t) times lid_profile(pb, x, z).
 struct CubeLid{P}
     pb::P
 end
-(l::CubeLid)(s1, s2, t) = (lid_speed(l.pb, t), 0.0)
+(l::CubeLid)(s1, s2, t) = (lid_speed(l.pb, t) * lid_profile(l.pb, s1, s2), 0.0)
+lid_profile(pb, x, z) = 1.0
 cube_walls(pb) = (west = NoSlip(), east = NoSlip(), south = NoSlip(), north = NoSlip(CubeLid(pb)), back = NoSlip(), front = NoSlip())
 
 # The lid-driven cavity in 3D, the unit cube by default: the lid y = Ly slides along x at ulid,
 # ramped up smoothly over tramp if tramp > 0, the other five walls at rest. Re = |ulid| L / ν with
-# lengths in units of L.
+# lengths in units of L. A regularized lid slides at ulid (1 - ξ¹⁸)² (1 - ζ¹⁸)² instead, ξ = 2x/Lx - 1
+# and ζ = 2z/Lz - 1, which vanishes with its first derivatives along the lid's edges: the lid of
+# Bouffanais, Deville & Leriche (2007), whose large-eddy simulations at Re = 12 000 (on twice the
+# half side h and the lid's largest speed) repeat the direct simulation of Leriche & Gavrilakis
+# (2000).
 struct LidDrivenCavity3D <: Problem3D
     Re::Float64
     ulid::Float64
@@ -33,14 +38,18 @@ struct LidDrivenCavity3D <: Problem3D
     Lx::Float64
     Ly::Float64
     Lz::Float64
+    regularized::Bool
 end
-LidDrivenCavity3D(; Re = 100.0, ulid = 1.0, tramp = 0.0, Lx = 1.0, Ly = 1.0, Lz = 1.0) =
-    LidDrivenCavity3D(Float64(Re), Float64(ulid), Float64(tramp), Float64(Lx), Float64(Ly), Float64(Lz))
+LidDrivenCavity3D(; Re = 100.0, ulid = 1.0, tramp = 0.0, Lx = 1.0, Ly = 1.0, Lz = 1.0, regularized::Bool = false) =
+    LidDrivenCavity3D(Float64(Re), Float64(ulid), Float64(tramp), Float64(Lx), Float64(Ly), Float64(Lz), regularized)
 domain(pb::LidDrivenCavity3D) = (pb.Lx, pb.Ly, pb.Lz)
 viscosity(pb::LidDrivenCavity3D) = abs(pb.ulid) / pb.Re
 velocity_scale(pb::LidDrivenCavity3D) = abs(pb.ulid)
 lid_speed(pb::LidDrivenCavity3D, t) = pb.tramp > 0 ? pb.ulid * sin(0.5π * min(t / pb.tramp, 1.0))^2 : pb.ulid
 ramp_time(pb::LidDrivenCavity3D) = pb.tramp
+# The ghost cells beyond the lid's edges see its edges' speed, zero.
+regularized_lid(s) = (1 - clamp(s, -1.0, 1.0)^18)^2
+lid_profile(pb::LidDrivenCavity3D, x, z) = pb.regularized ? regularized_lid(2x / pb.Lx - 1) * regularized_lid(2z / pb.Lz - 1) : 1.0
 
 # The Arnold–Beltrami–Childress flow in the periodic box [0, L]³, k = 2π/L:
 #   u = (A sin kz + C cos ky) e,  v = (B sin kx + A cos kz) e,  w = (C sin ky + B cos kx) e,

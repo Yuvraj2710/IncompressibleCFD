@@ -1,7 +1,8 @@
 # MAC2 in 3D (src/problems3.jl, src/mac/*3*.jl) and large-eddy simulation (src/les.jl,
-# src/mac/stress3.jl): what a problem in 3D may ask for, the channel, a 2D flow extruded along z
-# against MAC2 in 2D, exact and manufactured solutions at second order, the solves, the models
-# against their definitions, the stress with an eddy viscosity, and steps that allocate nothing.
+# src/mac/stress3.jl): what a problem in 3D may ask for, the channel and the regularized lid, a 2D
+# flow extruded along z against MAC2 in 2D, exact and manufactured solutions at second order, the
+# solves, the models against their definitions, the stress with an eddy viscosity, and steps that
+# allocate nothing.
 const ICFD = IncompressibleCFD
 const LA = IncompressibleCFD.LinearAlgebra
 
@@ -68,7 +69,7 @@ end
     @test_throws ArgumentError WALE(constant = -1)
 end
 
-@testset "the channel in 3D" begin
+@testset "the channel and the regularized lid in 3D" begin
     @test_throws ArgumentError TurbulentChannel3D(Re_τ = 0)
     @test_throws ArgumentError TurbulentChannel3D(Lz = Inf)
     @test_throws ArgumentError TurbulentChannel3D(amplitude = -0.1)
@@ -96,6 +97,14 @@ end
     C = (w.visc.νc[2:end-1, 2:end-1, 2:end-1] .- ICFD.viscosity(p)) ./ w.visc.dyn.D[2:end-1, 2:end-1, 2:end-1]
     @test any(c -> c > 0, filter(!isnan, C))
     @test all(j -> (c = filter(!isnan, C[:, j, :]); isempty(c) || maximum(c) - minimum(c) < 1e-12), 1:12)
+    # the regularized lid: its full speed in the middle, at rest along its edges and beyond them, and
+    # quadratically so near them, its gradient vanishing there too
+    lid = LidDrivenCavity3D(Re = 12_000.0, Lx = 2.0, regularized = true)
+    f(x, z) = ICFD.lid_profile(lid, x, z)
+    @test f(1.0, 0.5) == 1 && f(0.0, 0.3) == f(1.3, 1.0) == f(-0.1, 0.5) == f(0.4, 1.2) == 0
+    @test f(1e-6, 0.5) < 1e-9 && f(1.4, 1 - 1e-7) < 1e-9 && 0 < f(0.3, 0.2) < 1
+    @test ICFD.boundary_conditions(lid).north.wall_velocity(1.0, 0.5, 0.0) == (1.0, 0.0)
+    @test ICFD.lid_profile(LidDrivenCavity3D(), 0.0, 0.0) == 1
 end
 
 @testset "a 2D flow extruded along z repeats MAC2 in 2D" begin
