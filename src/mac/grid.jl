@@ -43,8 +43,8 @@ struct UniformSpacing <: Spacing end
 # Cells clustered toward one side of the direction, or toward both, by a hyperbolic tangent of
 # strength β > 0 (β → 0 is uniform; each unit of β shrinks the cells next to the side about e²-fold
 # against the middle ones). toward is a side of the direction (:west or :east along x, :south or
-# :north along y) or :both, which clusters alike toward both sides, so the middle face of an even
-# number of cells lies at L/2:
+# :north along y, :back or :front along z in 3D) or :both, which clusters alike toward both sides,
+# so the middle face of an even number of cells lies at L/2:
 #   toward the low side  s(ξ) = 1 + tanh(β(ξ - 1))/tanh β
 #   toward the high side s(ξ) = tanh(βξ)/tanh β
 #   toward both          s(ξ) = (1 + tanh(β(2ξ - 1))/tanh β)/2.
@@ -53,8 +53,8 @@ struct ClusteredSpacing <: Spacing
     toward::Symbol
     function ClusteredSpacing(β::Real; toward::Symbol = :both)
         isfinite(β) && β > 0 || throw(ArgumentError("the clustering strength β must be positive and finite; got $β"))
-        toward in (:both, :west, :east, :south, :north) ||
-            throw(ArgumentError("cells cluster toward :both sides or toward one of :west, :east, :south and :north; got :$toward"))
+        toward in (:both, :west, :east, :south, :north, :back, :front) ||
+            throw(ArgumentError("cells cluster toward :both sides or toward one of :west, :east, :south, :north, :back and :front; got :$toward"))
         return new(Float64(β), toward)
     end
 end
