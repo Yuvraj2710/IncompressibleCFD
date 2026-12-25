@@ -22,7 +22,7 @@ if check
 else
     tune!(SUITE)
     results = median(run(SUITE))
-    results.tags = [about]
+    push!(results.tags, about)
     BenchmarkTools.save(out, results)
     println("Saved the medians in ", out)
 end
