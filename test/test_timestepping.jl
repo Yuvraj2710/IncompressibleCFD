@@ -94,6 +94,40 @@ end
     end
 end
 
+# simulate leaves in the state the pressure, and MAC2's bodies' forces, extrapolated to the step's
+# end from the last two steps' (driver.jl), but starts each step from the scheme's own: its velocity
+# is that of the time scheme stepped by hand, bit for bit, and its multipliers are the hand-stepped
+# ones extrapolated (after the first step, the step's own).
+@testset "simulate's pressure at the state's time, and the time scheme's velocity" begin
+    function by_hand(pb, d, ts, dt, n)
+        st, ws = IncompressibleCFD.initial_state(d, pb), IncompressibleCFD.workspace(d, pb, ts)
+        tw = IncompressibleCFD.TimeWorkspace(IncompressibleCFD.velocity(st), IncompressibleCFD.scalar_fields(st))
+        IncompressibleCFD.apply_bc!(d, st, pb, 0.0)
+        IncompressibleCFD.has_initial_velocity(pb) && IncompressibleCFD.project!(d, ws, st, dt, pb, 0.0)
+        t, ms, cs = 0.0, [], Float64[]
+        for it in 1:n
+            t = IncompressibleCFD.advance!(st, tw, ws, d, pb, ts, it, t, dt)
+            push!(ms, map(copy, IncompressibleCFD.multipliers(st)))
+            push!(cs, t - IncompressibleCFD.pressure_lag(ts, it) * dt)
+        end
+        return st, ms, cs, t
+    end
+    mms = ManufacturedSolution(transient = true)
+    for (pb, d, ts) in ((mms, MAC2(16), RK3CN()), (mms, MAC2(16), AB2()), (CylinderInChannel(case = 3), MAC2(110, 20), RK3()),
+                        (mms, DGSEM(4, 3), RK3()))
+        for n in (1, 2, 5)
+            dt = 1e-3
+            s = simulate(pb, d, ts; dt, tend = n * dt)
+            st, ms, cs, t = by_hand(pb, d, ts, dt, n)
+            w = n == 1 ? 0.0 : (t - cs[n]) / (cs[n] - cs[n-1])
+            expected = n == 1 ? ms[1] : map((A, B) -> A .+ w .* (A .- B), ms[n], ms[n-1])
+            @test isequal(IncompressibleCFD.velocity(s.state), IncompressibleCFD.velocity(st))
+            @test isequal(IncompressibleCFD.multipliers(s.state), expected)
+        end
+    end
+    @test length(IncompressibleCFD.multipliers(simulate(CylinderInChannel(case = 3), MAC2(110, 20), RK3(); dt = 1e-3, tend = 1e-3).state)) == 2
+end
+
 # A fluid at rest in a closed box under gravity, (0, -1) per unit mass, which test_density.jl and
 # test_stretched.jl stratify.
 struct StillBox <: Problem end

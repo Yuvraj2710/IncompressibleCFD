@@ -323,6 +323,8 @@ end
     # RK3CN shows its second order on 8 elements (2.00): on 4, at steps twice as large, the
     # third-order part of its error still outweighs the second-order one (2.3-2.4), as on MAC2.
     for (ts, q) in ((Euler(), 1), (AB2(), 2), (RK3(), 3), (RK3CN(), 2))
-        @test abs(mms_temporal_order(DGSEM(ts isa RK3CN ? 8 : 4, p), ts).order[end] - q) < 0.15
+        r = mms_temporal_order(DGSEM(ts isa RK3CN ? 8 : 4, p), ts)
+        @test abs(r.order[end] - q) < 0.15
+        @test abs(r.order_p[end] - min(q, 2)) < 0.15     # the pressure: 1.05, 2.01, 2.00 and 2.00 observed
     end
 end

@@ -210,5 +210,6 @@ end
     for (ts, p) in ((RK3(), 3), (RK3CN(), 2))
         r = mms_temporal_order(MAC2(ts isa RK3CN ? 32 : 8), ts; pb)
         @test abs(r.order[end] - p) < 0.15
+        @test abs(r.order_p[end] - 2) < 0.15            # the pressure: 2.00 and 2.00 observed
     end
 end

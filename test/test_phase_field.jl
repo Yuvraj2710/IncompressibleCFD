@@ -145,6 +145,7 @@ end
     r = mms_temporal_order(MAC2(16), RK3CN(); pb, T = 0.25, ns = (10, 20), nref = 160)
     @test r.order[1] > 1.9
     @test r.order_c.φ[1] > 1.9
+    @test r.order_p[1] > 1.85                         # 2.02 observed
 end
 
 @testset "a phase field's default step" begin

@@ -18,6 +18,10 @@ missing_method(f, x) = error("$(nameof(typeof(x))) does not implement `$f`; ",
 # update them in place.
 velocity(st) = missing_method(:velocity, st)     # Tuple of velocity component arrays, e.g. (U, V)
 pressure(st) = missing_method(:pressure, st)
+# Optional: the state's own arrays that a step finds as the pressure is found, as multipliers of
+# the constraints it imposes, which simulate extrapolates to the step's end (driver.jl): the
+# pressure, and any others (MAC2 adds its immersed bodies' forces).
+multipliers(st) = (pressure(st),)
 
 # Buffers and solvers for one run, created once (the time loop must not allocate).
 workspace(d::Discretization, pb, ts) = missing_method(:workspace, d)

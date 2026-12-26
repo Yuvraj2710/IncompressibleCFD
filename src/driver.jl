@@ -57,6 +57,14 @@ function time_step(d, pb, ts, dt)
 end
 
 # The time loop, behind a function barrier so it compiles for the concrete workspace type.
+#
+# The pressure a step leaves is its mean over the step's last (sub)step, centred pressure_lag(ts, it)
+# of a step before the step's end (timestepping.jl), so at the step's end it is only first-order
+# accurate. After each step the loop leaves in the state the pressure extrapolated linearly to the
+# step's end from the last two steps' (after the first step, the step's own), second order in time,
+# and so for every multiplier of the state (multipliers, interface.jl: MAC2's bodies' forces too);
+# the callback and the result see those. Each step starts from the scheme's own multipliers,
+# kept apart, so the velocity and the scalars are the time scheme's, bit for bit.
 function run!(st, tw, ws, d, pb, ts, dt, tol, maxit, tend, verbose, callback)
     transient = tend !== nothing
     nsteps = transient ? round(Int, tend / dt) : maxit
@@ -67,10 +75,14 @@ function run!(st, tw, ws, d, pb, ts, dt, tol, maxit, tend, verbose, callback)
     # A prescribed initial velocity is not discretely divergence-free; projecting it once keeps the
     # first pressure increment from absorbing div(u0)/dt.
     has_initial_velocity(pb) && project!(d, ws, st, dt, pb, t)
+    ms = multipliers(st)
+    own, prev = map(copy, ms), map(copy, ms)        # the scheme's after the last step and the one before
+    c_prev = 0.0                                    # the time the one before is centred at
     res = Inf
     it = 0
     while it < nsteps && (transient || res > tol || t < ramp_time(pb))
         it += 1
+        it > 1 && map(copyto!, ms, own)
         tw.old .= u1
         isempty(cs) || each_scalar((O, C) -> (O .= C; nothing), tw.olds, cs)
         t = advance!(st, tw, ws, d, pb, ts, it, t, dt)
@@ -78,10 +90,24 @@ function run!(st, tw, ws, d, pb, ts, dt, tol, maxit, tend, verbose, callback)
         isempty(cs) || (res = max(res, scalar_residual(cs, tw.olds, dt)))
         has_turbulence(pb) && (res = max(res, advance_turbulence!(d, ws, st, pb, t, dt)))
         isfinite(res) || error("simulation diverged at step $it (t = $t, dt = $dt); use a smaller dt")
+        own, prev = prev, own
+        map(copyto!, own, ms)
+        c = t - pressure_lag(ts, it) * dt
+        it > 1 && extrapolate!(ms, own, prev, (t - c) / (c - c_prev))
+        c_prev = c
         verbose && it % 1000 == 0 && println("it=$it  t=$t  residual=$res")
         callback === nothing || callback(st, t, it)
     end
     return it, t, res
+end
+
+# M = A + w (A - B) entry by entry, on the threads in use, for each M of ms and the A and B with it.
+extrapolate!(ms::Tuple, as::Tuple, bs::Tuple, w) = (map((M, A, B) -> extrapolate!(M, A, B, w), ms, as, bs); nothing)
+function extrapolate!(M::AbstractArray, A::AbstractArray, B::AbstractArray, w)
+    threaded_entries(length(M)) do e
+        @inbounds M[e] = A[e] + w * (A[e] - B[e])
+    end
+    return nothing
 end
 
 maxabsdiff(a, b) = maximum(abs(x - y) for (x, y) in zip(a, b))    # without a temporary array

@@ -234,15 +234,17 @@ end
 @testset "time schemes are second order with a variable density" begin
     tms = ManufacturedSolution(generic = true, transient = true)
     pb = manufactured_density(tms; transient = true)
-    @test abs(mms_temporal_order(MAC2(8), Euler(); pb, T = 0.1).order[end] - 1) < 0.15     # 1.05 observed
-    @test mms_temporal_order(MAC2(8), AB2(); pb, T = 0.1).order[end] > 1.9                  # 2.00
-    @test mms_temporal_order(MAC2(16), RK3(); pb).order[end] > 1.9                          # 2.25
-    @test mms_temporal_order(MAC2(16), RK3CN(); pb).order[end] > 1.9                        # 3.00
+    for (d, ts, T, p) in ((MAC2(8), Euler(), 0.1, 1), (MAC2(8), AB2(), 0.1, 2), (MAC2(16), RK3(), 0.5, 2), (MAC2(16), RK3CN(), 0.5, 2))
+        r = mms_temporal_order(d, ts; pb, T)
+        @test p == 1 ? abs(r.order[end] - 1) < 0.15 : r.order[end] > 1.9     # 1.05, 2.00, 2.25 and 3.00 observed
+        @test p == 1 ? abs(r.order_p[end] - 1) < 0.15 : r.order_p[end] > 1.85  # 1.05, 2.00, 1.98 and 1.94
+    end
     # with the density carried by the flow, updated at each substep's end from the scalar there
     carried = manufactured_density(WithScalars(tms, (; ρ = manufactured_scalar(tms; diffusivity = 0.0, a = 0.3, b = 0.2, transient = true)));
                                    density = ScalarDensity(c -> c.ρ; bounds = (0.5, 1.5)))
     r = mms_temporal_order(MAC2(16), RK3CN(); pb = carried)
     @test r.order[end] > 1.9 && r.order_c.ρ[end] > 1.9                                       # 2.96 and 2.89
+    @test r.order_p[end] > 1.85                                                              # 1.96
 end
 
 # RK3CN at its default step with both a viscosity and a density that vary: a Carreau fluid whose

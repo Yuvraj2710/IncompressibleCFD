@@ -137,6 +137,7 @@ end
     for (ts, p) in ((RK3(), 3), (RK3CN(), 2))
         r = mms_temporal_order(MAC4(16), ts)
         @test abs(r.order[end] - p) < 0.15
+        @test abs(r.order_p[end] - 2) < 0.15            # the pressure: 2.01 and 2.01 observed
     end
     pb = LidDrivenCavity(Re = 100.0, tramp = 0.2)
     run(ts, n) = simulate(pb, MAC4(16), ts; dt = 0.4 / n, tend = 0.4).state.U

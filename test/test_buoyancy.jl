@@ -173,6 +173,7 @@ end
     for (ts, p) in ((Euler(), 1), (AB2(), 2), (RK3(), 3), (RK3CN(), 2))
         r = mms_temporal_order(MAC2(ts isa RK3CN ? 32 : 8), ts; pb)
         @test abs(r.order[end] - p) < 0.15 && abs(r.order_c.c[end] - p) < 0.15
+        @test abs(r.order_p[end] - min(p, 2)) < 0.15     # the pressure: 1.05, 2.00, 1.99 and 2.00 observed
     end
 end
 
@@ -290,5 +291,6 @@ end
     for (ts, q) in ((Euler(), 1), (AB2(), 2), (RK3(), 3), (RK3CN(), 2))
         r = mms_temporal_order(DGSEM(ts isa RK3CN ? 8 : 4, 3), ts; pb)
         @test abs(r.order[end] - q) < 0.15 && abs(r.order_c.c[end] - q) < 0.15
+        @test abs(r.order_p[end] - min(q, 2)) < 0.15     # the pressure: 1.05, 2.01, 2.00 and 2.00 observed
     end
 end

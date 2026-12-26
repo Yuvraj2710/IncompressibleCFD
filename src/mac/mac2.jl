@@ -102,6 +102,9 @@ end
 velocity(f::Fields) = (f.U, f.V)
 pressure(f::Fields) = f.P
 scalar_fields(f::Fields) = f.C
+# The immersed bodies' forces are found with the pressure, in the same projection (mac/bodies.jl).
+multipliers(f::Fields{<:Grid, <:NamedTuple, <:Any, Nothing}) = (f.P,)
+multipliers(f::Fields) = (f.P, f.B.F)
 
 uface(g::Grid, i, j) = (face_at(g.xaxis, i), cell_at(g.yaxis, j))     # position of U[i, j]
 vface(g::Grid, i, j) = (cell_at(g.xaxis, i), face_at(g.yaxis, j))     # position of V[i, j]
