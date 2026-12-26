@@ -13,6 +13,22 @@ the release notes.
 
 ## [Unreleased]
 
+### Changed
+
+- `simulate` leaves the pressure at the state's time, second order in time with AB2, RK3 and RK3-CN,
+  where it was first order whatever the scheme: the pressure a (sub)step finds balances its explicit
+  terms, which stand for their mean over it, so it stands for the pressure's mean over it, centred
+  before the step's end. After each step `simulate` extrapolates it, and MAC2's bodies' forces, to
+  the step's end from the last two steps', and starts the next step from the scheme's own, so
+  velocities and scalars are unchanged bit for bit. On the transient manufactured solution the
+  pressure's order in time is now 2.00, 2.01 and 2.01 with AB2, RK3 and RK3-CN on MAC2, and 1.96 to
+  2.06 on MAC4, the DGSEM and stretched cells and with buoyancy and a variable viscosity or density;
+  Euler's stays first order. `mms_temporal_order` also gives the pressure's errors and orders (`ep`,
+  `order_p`), and a discretization lists the arrays to extrapolate by extending `multipliers(st)`
+  (the pressure by default). The examples' pressures and the cylinder's forces from transient
+  runs change in their last digits, and the exact solutions' DGSEM study takes MAC2's steps, where
+  it took a quarter of them to keep the error from time out of its pressure.
+
 ## [0.9.0] - 2026-12-26
 
 Geometry, high Reynolds numbers, performance and 3D (the roadmap's Phase 6, steps 20 to 23) on

@@ -288,7 +288,7 @@ merge, and each phase is released as a new minor version once all its steps have
     sides MAC2 is tested on, the viscous solve and the projection invert their operators to
     rounding, every operator commutes with translations on a periodic mesh and with the exchange
     of x and y, and a step allocates nothing. On manufactured flows through each kind of side
-    (p = 3, K = 4 to 16), the velocity converges at 4.40–4.97 and the pressure at 3.44–4.35. The
+    (p = 3, K = 4 to 16), the velocity converges at 4.40–4.97 and the pressure at 3.44–4.36. The
     seven flows with exact solutions converge at order p + 1 in velocity and about p in pressure
     (degree 3 and 4), with no corner singularity where an inflow meets another side, and both
     Poiseuille flows are reproduced to rounding.
@@ -494,7 +494,7 @@ merge, and each phase is released as a new minor version once all its steps have
     manufactured flow at Re = 100 with smooth positive fields and a wall distance of their own,
     which SST's blending and Spalart–Allmaras's terms read. MAC2 converges at second order: from
     N = 32 to 64 at 1.97 and 2.01 in velocity and pressure with the k-ω models, 2.04 and 2.10 in k
-    and 2.05 and 2.07 in ω, and with Spalart–Allmaras at 1.96, 1.82 and 2.12 in ν̃ (2.00, 1.99 and
+    and 2.05 and 2.07 in ω, and with Spalart–Allmaras at 1.96, 1.83 and 2.12 in ν̃ (2.00, 2.00 and
     2.05 from 64 to 128). The wall distances, the cells' values of ω and the models' eddy
     viscosities and blending functions are those expected. A channel beside a block is the channel
     without it to 1e-12 with every model, and a step allocates nothing.
@@ -582,11 +582,10 @@ merge, and each phase is released as a new minor version once all its steps have
   - **Verification.** [test/test_phase_field.jl](test/test_phase_field.jl). The manufactured phase
     field has no discrete steady state, since MAC2 keeps φ's mean and the source's discrete sum is
     off by O(h²), so the runs go from the exact state to a fixed time. MAC2 converges at second
-    order: from N = 64 to 128 at 2.00 in velocity, 2.00 and 2.02 in pressure and 2.02 and 2.00 in φ,
-    between walls and across periodic sides. The Cahn–Hilliard terms converge at second order
-    to their limits, the implicit solve inverts the operator the explicit terms take, on uniform,
-    stretched and periodic grids, a drop at rest comes to rest to rounding, and a step allocates
-    nothing.
+    order: from N = 64 to 128 at 2.00 in velocity and pressure and 2.02 and 2.00 in φ, between walls
+    and across periodic sides. The Cahn–Hilliard terms converge at second order to their limits, the
+    implicit solve inverts the operator the explicit terms take, on uniform, stretched and periodic
+    grids, a drop at rest comes to rest to rounding, and a step allocates nothing.
   - **Validation.** [examples/static_drop/](examples/static_drop/): a drop of radius 0.25 at rest,
     ε = 2h; the pressure jump converges to σ/R at second order (within 2.71%, 0.571% and 0.107% on 32, 64 and
     128 cells), the velocity at rest is rounding, and while the profile settles the flow stirs at up
@@ -615,13 +614,13 @@ merge, and each phase is released as a new minor version once all its steps have
     largest μ/ρ of the faces implicitly, and the capillary limit of the default step takes
     ω = √(σk³/(ρ₁ + ρ₂)). A phase field with `TwoFluids` is the problem's only density and
     viscosity model.
-  - **Verification.** [test/test_two_fluids.jl](test/test_two_fluids.jl). Against the
-    manufactured phase field with densities 10 and 1 and viscosities 0.05 and 0.005, MAC2 converges
-    at second order: from N = 64 to 128 at 2.00 and 1.99 in velocity, 2.01 in pressure and 2.03 and
+  - **Verification.** [test/test_two_fluids.jl](test/test_two_fluids.jl). Against the manufactured
+    phase field with densities 10 and 1 and viscosities 0.05 and 0.005, MAC2 converges at second
+    order: from N = 64 to 128 at 2.00 and 1.99 in velocity, 2.01 and 2.00 in pressure and 2.03 and
     2.00 in φ, between walls and across periodic sides. The settled first projection agrees with the
-    repeated one within 1e-9, a drop at rest in a fluid ten times lighter stays at rest to
-    rounding, and a step allocates nothing. Variable-density runs agree with step 16's to rounding,
-    their first projection settled by the conjugate gradients; the others repeat it bit for bit.
+    repeated one within 1e-9, a drop at rest in a fluid ten times lighter stays at rest to rounding,
+    and a step allocates nothing. Variable-density runs agree with step 16's to rounding, their
+    first projection settled by the conjugate gradients; the others repeat it bit for bit.
   - **Validation.** [examples/rising_bubble/](examples/rising_bubble/): both bubbles of Hysing et
     al. (2009), ε = 2h and M = 1e-5, against the FEATFLOW groups' time series and Aland & Voigt's
     (2012) Model 3 (Abels, Garcke & Grün's, with the same mass flux). Case 1 on 256 × 512 cells is
@@ -843,7 +842,7 @@ merge, and each phase is released as a new minor version once all its steps have
   - **Verification.** [test/test_3d.jl](test/test_3d.jl). Five 2D flows extruded along z repeat
     MAC2 in 2D with every time scheme to rounding; the Beltrami flow and the manufactured solution
     converge at second order on uniform and clustered cells and on a 2:1:1.5 box, from 16³ to 32³
-    cells at orders 1.97 to 2.00 in the velocity and 2.00 to 2.07 in the pressure, and so does the
+    cells at orders 1.97 to 2.00 in the velocity and 1.98 to 2.07 in the pressure, and so does the
     manufactured solution with a prescribed eddy viscosity through the stress
     ([studies/three_d_mms.jl](studies/three_d_mms.jl)); the models match their definitions and are
     invariant under rotations; the solves invert the box's operators to rounding; and a step
@@ -908,6 +907,21 @@ merge, and each phase is released as a new minor version once all its steps have
   - **Limits.** Threads pay only while they have cores to themselves. The scalars, the turbulence
     models, a variable viscosity, the interfaces' advection, bodies and solid blocks, MAC2 in 3D but
     for its time schemes' updates, MAC4 and the DGSEM run on one thread.
+- The pressure at the step's end: the pressure a (sub)step finds, as the multiplier that makes its
+  velocity solenoidal, balances its explicit terms, which stand for their mean over it, so it stands
+  for the pressure's mean over it, a second-order approximation of the pressure at the time the
+  explicit terms are centred at (halfway through the step for AB2, at 5/6 of it for RK3 and RK3-CN,
+  at its start for Euler) and only a first-order one at the step's end, whatever the scheme
+  (Sanderse & Koren 2012). It was no splitting error, which a rotational pressure correction would
+  remove: the explicit schemes have none, and RK3-CN already corrects its Crank–Nicolson half
+  (Brown, Cortez & Minion 2001). `simulate` leaves in the state the pressure extrapolated to the
+  step's end from the last two steps' (MAC2's bodies' forces with it: `multipliers(st)` in the
+  interface), and starts each step from the scheme's own, so the velocity is unchanged bit for bit.
+  On the transient manufactured solution the pressure converges at second order in time with AB2,
+  RK3 and RK3-CN, at 2.00, 2.01 and 2.01 on MAC2 and at 1.96 to 2.06 on MAC4, the DGSEM and
+  stretched cells and with buoyancy and a variable viscosity or density, as the tests check with a
+  phase field too; Euler's is first order, as its velocity is. RK3's pressure stays second order, an
+  order below its velocity; a pressure solve at the step's end would give it the velocity's.
 
 ## DGSEM phase (before Phase 4)
 
@@ -938,7 +952,6 @@ suite, and 3D and large-eddy simulation, are [done](#done). The phase is release
 
 ## Any time
 
-- Rotational pressure correction: today the pressure is only first order in time.
 - TVD limiters next to an inflow and a free-slip wall: they fall back to upwind there. A closure
   from the boundary data (the inflow's values, the free-slip wall's mirror image) would keep them
   at second order, as the scalars' ghost cells do for theirs.

@@ -43,8 +43,8 @@ error in time not to show.
 
 | Flow | Cells | velocity error, n = 128 | orders, n = 16 to 128 | pressure error, n = 128 | orders |
 |---|---|---|---|---|---|
-| Taylor–Green, free-slip walls | n × n | 9.84e-7 | 1.99, 2.00, 2.00 | 6.94e-5 | 1.98, 2.00, 2.03 |
-| Taylor–Green, periodic | n × n | 3.93e-6 | 1.97, 1.99, 2.00 | 2.83e-4 | 1.90, 1.98, 2.00 |
+| Taylor–Green, free-slip walls | n × n | 9.84e-7 | 1.99, 2.00, 2.00 | 7.14e-5 | 1.98, 1.99, 2.00 |
+| Taylor–Green, periodic | n × n | 3.93e-6 | 1.97, 1.99, 2.00 | 2.85e-4 | 1.90, 1.98, 1.99 |
 | Couette | n × n | 7.56e-6 | 1.99, 2.00, 2.00 | 0 | – |
 | Poiseuille, periodic | 2n × n | 6.10e-5 | 2.00, 2.00, 2.00 | 0 | – |
 | Poiseuille, inflow and outflow | 2n × n | 5.96e-5 | 1.84, 1.93, 1.97 | 1.85e-3 | 1.09, 1.05, 1.02 |
@@ -107,7 +107,7 @@ free-slip box no longer repeats the periodic vortex.
 - **Next to a wall** the normal velocity vanishes, and the fallback costs less. With van Leer, the
   free-slip Taylor–Green vortex converges at 1.97, 2.54 and 2.90 in velocity. That is faster than
   second order, because the limiter acts less on finer grids. Its pressure converges at 1.87, 1.60
-  and 1.73, against 1.74, 1.92 and 1.97 in the periodic box, which has no walls.
+  and 1.75, against 1.74, 1.92 and 1.97 in the periodic box, which has no walls.
 - **Next to an inflow**, the fallback carries the flow in. The convection is first order in the
   first row of cells, and so is the pressure there. With van Leer, Kovasznay's pressure converges
   at 0.74, 0.89 and 0.96, at 0.75, 0.90 and 0.97 away from the corners, while its velocity reaches
