@@ -224,7 +224,7 @@ function check_density(d::Discretization, pb)
     validate_density(pb)
     supports_variable_density(d, pb) ||
         error("$(nameof(typeof(d))) does not support a variable density, but $(nameof(typeof(pb))) has one: a ",
-              "discretization supports it only if it extends IncompressibleCFD.supports_variable_density (MAC2 does)")
+              "discretization supports it only if it extends IncompressibleCFD.supports_variable_density (MAC2 and the DGSEM do)")
     return nothing
 end
 
@@ -240,7 +240,7 @@ function check_viscosity(d::Discretization, pb)
     validate_viscosity(pb)
     supports_variable_viscosity(d, pb) ||
         error("$(nameof(typeof(d))) does not support a variable viscosity, but $(nameof(typeof(pb))) has one: a ",
-              "discretization supports it only if it extends IncompressibleCFD.supports_variable_viscosity (MAC2 does)")
+              "discretization supports it only if it extends IncompressibleCFD.supports_variable_viscosity (MAC2 and the DGSEM do)")
     return nothing
 end
 

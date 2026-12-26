@@ -53,10 +53,9 @@ ICFD.density_model(::BadDensity) = (x, y, t, c) -> 1.0
 
 @testset "a discretization refuses a variable density it does not support" begin
     pb = WithDensity(LidDrivenCavity(), PrescribedDensity((x, y, t) -> 1 + x; bounds = (1, 2)))
-    for d in (MAC4(8), DGSEM(2, 2))
-        @test occursin("does not support a variable density", errmsg(() -> simulate(pb, d, RK3CN(); maxit = 1)))
-    end
-    @test simulate(pb, MAC2(8), RK3CN(); maxit = 1).iters == 1
+    @test occursin("does not support a variable density", errmsg(() -> simulate(pb, MAC4(8), RK3CN(); maxit = 1)))
+    @test occursin("(MAC2 and the DGSEM do)", errmsg(() -> simulate(pb, MAC4(8), RK3CN(); maxit = 1)))
+    @test all(d -> simulate(pb, d, RK3CN(); maxit = 1).iters == 1, (MAC2(8), DGSEM(2, 2)))
     @test occursin("must return a DensityModel", errmsg(() -> simulate(BadDensity(), MAC2(8), RK3CN(); maxit = 1)))
     unscalared = WithDensity(LidDrivenCavity(), ScalarDensity(c -> 1.0))
     @test occursin("follows the transported scalars", errmsg(() -> simulate(unscalared, MAC2(8), RK3CN(); maxit = 1)))
@@ -173,7 +172,7 @@ end
     end
 end
 
-@testset "a MAC2 step with a variable density allocates nothing" begin
+@testset "a MAC2 or DGSEM step with a variable density allocates nothing" begin
     function step_allocs(pb, d, ts)
         st, ws = ICFD.initial_state(d, pb), ICFD.workspace(d, pb, ts)
         tw = ICFD.TimeWorkspace(ICFD.velocity(st), ICFD.scalar_fields(st), ICFD.pressure(st))
@@ -189,6 +188,7 @@ end
                                    density = ScalarDensity(c -> c.ρ; bounds = (0.5, 1.5)))
     for pb in (cavity, outflow, carried), ts in (Euler(), AB2(), RK3(), RK3CN())
         @test step_allocs(pb, MAC2(8), ts) == 0
+        @test step_allocs(pb, DGSEM(3, 2, 3), ts) == 0
     end
 end
 
@@ -258,6 +258,86 @@ end
     field = PrescribedViscosity((x, y, t) -> 0.11 + 0.09 * sin(2π * x + 0.3) * cos(2π * y + 0.7); bounds = (0.02, 0.2))
     d = MAC2(64)
     for (model, e) in ((carreau, 1.2e-2), (field, 6.6e-3))       # RK3's 1.166e-2 and 6.41e-3
+        pb = manufactured_density(manufactured_viscosity(ms; viscosity = model); transient = true)
+        s = simulate(pb, d, RK3CN(); tend = 0.25)
+        @test ICFD.velocity_error(d, s.state, pb, s.t) < e
+    end
+end
+
+# The DGSEM's first projection settles as MAC2's does, through every kind of side, the error
+# shrinking at least by 2/3 a repetition: 46 to 53 observed.
+@testset "the DGSEM's first projection settles to the one with the coefficient 1/ρ" begin
+    model = PrescribedDensity((x, y, t) -> 1 + 0.5 * sin(2π * x + 0.5) * cos(2π * y + 0.9); bounds = (0.5, 1.5))
+    d = DGSEM(3, 2, 3)
+    for (k, bcs) in enumerate(MIXED)
+        pb = WithDensity(WithBCs(LidDrivenCavity(), bcs), model)
+        st, ws = ICFD.initial_state(d, pb), ICFD.workspace(d, pb, AB2())
+        rng, dt, t = MersenneTwister(k), 0.1, 0.3
+        ICFD.update_density!(d, ws, st, pb, t)
+        ICFD.update_density!(d, ws, st, pb, t)
+        st.U .= randn(rng, size(st.U)); st.V .= randn(rng, size(st.V))
+        U0, V0 = copy(st.U), copy(st.V)
+        ICFD.project!(d, ws, st, dt, pb, t)
+        ICFD.update_pressure!(d, ws, st, 0.0)
+        div0 = ICFD.max_divergence(d, ws, st)
+        @test ICFD.settle_pressure!(d, ws, st, dt, pb, t) < 62
+        Gu, Gv = zero(st.U), zero(st.V)
+        ICFD.add_pressure_acceleration!(Gu, Gv, st.mesh, st.P, dt, ws.dens, st.T)
+        scale = max(maximum(abs, Gu), maximum(abs, Gv))
+        @test maximum(abs, U0 .- st.U .- Gu) < 1e-9 * scale && maximum(abs, V0 .- st.V .- Gv) < 1e-9 * scale   # 1.7e-10 at most
+        @test ICFD.max_divergence(d, ws, st) < div0 + 1e-12
+    end
+end
+
+# Order p + 1 in the velocity and the pressure with a variable density, as for MAC2 above, at p = 3:
+# steady, or travelling with a Carreau fluid's viscosity too, or carried by the flow as a scalar
+# without diffusion (which the DGSEM's upwind flux carries at order 2.86, as it does without a
+# density); Poiseuille's flow is reproduced to rounding, and Couette's, which changes in time, shows
+# its order with a step below the default.
+@testset "the DGSEM converges at p + 1 with a variable density" begin
+    carreau(pb) = (ν = ICFD.viscosity(pb); Carreau(zero_shear = 2ν, infinite_shear = 0.2ν,
+                                                  time = minimum(ICFD.domain(pb)) / ICFD.velocity_scale(pb), index = 0.5))
+    ms, wide = ManufacturedSolution(generic = true), ManufacturedSolution(generic = true, Lx = 2.0)
+    carried = manufactured_density(WithScalars(ms, (; ρ = manufactured_scalar(ms; diffusivity = 0.0, a = 0.3, b = 0.2)));
+                                   density = ScalarDensity(c -> c.ρ; bounds = (0.5, 1.5)))
+    for (pb, cells) in ((manufactured_density(ms), n -> (n, n)), (carried, n -> (n, n)),
+                        (manufactured_density(manufactured_viscosity(wide; viscosity = carreau(wide)); transient = true), n -> (2n, n)))
+        r = mms_convergence(n -> DGSEM(cells(n)..., 3), (4, 8, 16); pb, tend = 0.25)
+        @test r.order_u[end] > 4.1 && r.order_p[end] > 3.9            # 4.33 to 4.98, and 4.07 to 5.88 observed
+    end
+    poiseuille = manufactured_density(PoiseuilleFlow(periodic = false))
+    d = DGSEM(8, 4, 3)
+    s = simulate(poiseuille, d, RK3CN(); tend = 0.25)
+    @test ICFD.velocity_error(d, s.state, poiseuille, s.t) < 1e-13 && ICFD.pressure_error(d, s.state, poiseuille, s.t) < 1e-12
+    r = mms_convergence(n -> DGSEM(n, 3), (4, 8); pb = manufactured_density(CouetteFlow(); transient = true), tend = 0.25, dt = 6.25e-4)
+    @test r.order_u[1] > 4.8                                          # 4.95
+end
+
+# The DGSEM's time schemes with a variable density, as MAC2's above: second order but for Euler, and
+# with the density carried by the flow.
+@testset "the DGSEM's time schemes are second order with a variable density" begin
+    tms = ManufacturedSolution(generic = true, transient = true)
+    pb = manufactured_density(tms; transient = true)
+    for (d, ts, T, p) in ((DGSEM(4, 3), Euler(), 0.1, 1), (DGSEM(4, 3), AB2(), 0.1, 2), (DGSEM(4, 3), RK3(), 0.5, 2),
+                          (DGSEM(8, 3), RK3CN(), 0.5, 2))
+        r = mms_temporal_order(d, ts; pb, T)
+        @test p == 1 ? abs(r.order[end] - 1) < 0.15 : r.order[end] > 1.9     # 1.06, 2.00, 2.02 and 1.94 observed
+        @test p == 1 ? abs(r.order_p[end] - 1) < 0.15 : r.order_p[end] > 1.9  # 1.05, 2.00, 2.02 and 1.98
+    end
+    carried = manufactured_density(WithScalars(tms, (; ρ = manufactured_scalar(tms; diffusivity = 0.0, a = 0.3, b = 0.2, transient = true)));
+                                   density = ScalarDensity(c -> c.ρ; bounds = (0.5, 1.5)))
+    r = mms_temporal_order(DGSEM(8, 3), RK3CN(); pb = carried)
+    @test r.order[end] > 1.9 && r.order_p[end] > 1.9 && r.order_c.ρ[end] > 2.7                # 1.93, 1.99 and 2.83
+end
+
+# RK3CN at its default step on the DGSEM with both a viscosity and a density that vary, as on MAC2
+# above: it reaches the errors of RK3 (1.6853e-2 and 7.982e-4, in 25 596 steps against 246).
+@testset "the DGSEM's RK3CN takes a variable viscosity and density at its default step" begin
+    ms = ManufacturedSolution(generic = true)
+    carreau = Carreau(zero_shear = 0.2, infinite_shear = 0.02, time = 1.0, index = 0.5)
+    field = PrescribedViscosity((x, y, t) -> 0.11 + 0.09 * sin(2π * x + 0.3) * cos(2π * y + 0.7); bounds = (0.02, 0.2))
+    d = DGSEM(16, 3)
+    for (model, e) in ((carreau, 1.7e-2), (field, 8.1e-4))           # 1.6853e-2 and 7.980e-4
         pb = manufactured_density(manufactured_viscosity(ms; viscosity = model); transient = true)
         s = simulate(pb, d, RK3CN(); tend = 0.25)
         @test ICFD.velocity_error(d, s.state, pb, s.t) < e

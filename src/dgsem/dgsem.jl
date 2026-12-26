@@ -114,7 +114,7 @@ scalar_fields(s::DGState) = s.C
 # Laplacian of each velocity component, Lv along x plus along y with the component's ends, are
 # inverted by fast diagonalization (solvers.jl): each is symmetric in the weights of its line, so
 # DenseLine(A, ω) diagonalizes it with real eigenvalues. So is each scalar's Laplacian.
-struct DGWorkspace{F, S, SC, SF}
+struct DGWorkspace{F, S, SC, SF, VF, DF}
     mesh::DGMesh                # the run's mesh, for the methods that take no state
     Φ::Matrix{Float64}          # pressure increment, written by project!
     div::Matrix{Float64}        # divergence of u*, written by project!, read by update_pressure!
@@ -131,6 +131,8 @@ struct DGWorkspace{F, S, SC, SF}
     tu::Matrix{Float64}         # x.N x y.Np, and
     tv::Matrix{Float64}         # x.Np x y.N: buffers of its projections
     legendre::NTuple{2, Vector{Float64}}    # L_{p-1} and L_p at the LGL nodes
+    visc::VF                    # with a viscosity model its fields (DGViscosity, properties.jl), else nothing
+    dens::DF                    # with a density model its fields (DGDensity), else nothing
 end
 
 # A side's velocity data at the nodes along it (x on the south and north sides, y on the west and
@@ -175,7 +177,8 @@ function workspace(d::DGSEM, pb, ts)
     ws = DGWorkspace(m, pressure_field(m), pressure_field(m), pressure_field(m), field(m),
                      FastDiag(projection(x), projection(y)), vu, vv, sides, scalars(pb), sd,
                      sized(x.N, y.N), sized(x.N, y.N), sized(x.N, y.Np), sized(x.Np, y.N),
-                     (legendre.(d.p - 1, d.ξ), legendre.(d.p, d.ξ)))
+                     (legendre.(d.p - 1, d.ξ), legendre.(d.p, d.ξ)),
+                     has_variable_viscosity(pb) ? DGViscosity(m) : nothing, has_variable_density(pb) ? DGDensity(m) : nothing)
     side_data!(ws, pb, 0.0)
     return ws
 end
@@ -218,12 +221,19 @@ end
 # and 2.0 at Re = 1000. Each scalar's step is the velocity's with its diffusivity κ for ν and the
 # radii of its own lines (its upwind convection's limit is the velocity's), and the smallest step
 # is taken: so with Euler and AB2 a small κ binds as a large one does, and κ = 0 leaves no stable
-# step, as on MAC2 with central convection.
+# step, as on MAC2 with central convection. With a viscosity model the Laplacian's radius takes
+# twice its largest viscosity, the stress 2ν S(u) being 2ν∇²u on a gradient, and the ν/U² terms its
+# least; with a variable density, those of ν/ρ.
 function stable_dt(d::DGSEM, pb, ts)
     m = mesh(d, pb)
-    U, nu = velocity_scale(pb), viscosity(pb)
-    λc, λv = U * (m.x.ρc + m.y.ρc), nu * max(m.x.ρv + m.yt.ρv, m.xt.ρv + m.y.ρv)
-    dt = dg_dt(ts, λc, λv, nu / U^2)
+    U, (νlo, νhi) = velocity_scale(pb), viscosity_bounds(pb)
+    has_variable_viscosity(pb) && (νhi *= 2)
+    if has_variable_density(pb)
+        ρlo, ρhi = density_bounds(pb)
+        νlo, νhi = νlo / ρhi, νhi / ρlo
+    end
+    λc, λv = U * (m.x.ρc + m.y.ρc), νhi * max(m.x.ρv + m.yt.ρv, m.xt.ρv + m.y.ρv)
+    dt = dg_dt(ts, λc, λv, νlo / U^2)
     for (s, c) in zip(scalars(pb), scalar_lines(d, pb, m))
         κ = s.diffusivity
         dt = min(dt, dg_dt(ts, λc, κ * (c.x.ρv + c.y.ρv), κ / U^2))
@@ -237,9 +247,11 @@ dg_dt(::RK3CN, λc, λv, νU) = sqrt(3) / λc
 dg_safety(::TimeScheme) = 0.5
 dg_safety(::RK3CN) = 1.4
 
-# Pointwise at the pressure nodes, where project! leaves both φ and ∇·u*.
+# Pointwise at the pressure nodes, where project! leaves both φ and ∇·u*; with a variable density
+# the increment is ρ0 times that (interface.jl).
 function update_pressure!(d::DGSEM, ws::DGWorkspace, st::DGState, nu_cn)
-    @. st.P += ws.Φ - 0.5 * nu_cn * ws.div
+    ρ0 = ws.dens === nothing ? 1.0 : ws.dens.ρ0[]
+    @. st.P += ρ0 * (ws.Φ - 0.5 * nu_cn * ws.div)
     return nothing
 end
 

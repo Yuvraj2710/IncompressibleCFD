@@ -26,6 +26,9 @@
 #       :neumann end the velocity inside. Both read the line's ends as the normal velocity's;
 #       ωp Dv = -(ω G)ᵀ whatever the ends, so the projection's operator Dv G is symmetric in ωp and
 #       negative semidefinite, with the constants as its null space unless an end is :neumann;
+#   Dc  the derivative of a field at the velocity nodes in strong form, with the central flux on
+#       the faces between elements and none at the ends: G and Dv before their ends' terms, from
+#       which the variable viscosity's stress is built (dgsem/properties.jl);
 #   Lv  the velocity's Laplacian by the symmetric interior penalty method (Arnold, Brezzi, Cockburn
 #       & Marini 2002), the values of :dirichlet ends imposed weakly by Nitsche's terms: Lv u +
 #       g₀ lo + g₁ hi for the values g₀ at 0 and g₁ at L (lo or hi is zero at an end of another
@@ -53,6 +56,7 @@ struct DGLine
     R::Matrix{Float64}          # Np x N
     G::Matrix{Float64}          # N x Np
     Dv::Matrix{Float64}         # Np x N
+    Dc::Matrix{Float64}         # N x N
     Lv::Matrix{Float64}         # N x N
     lo::Vector{Float64}         # response of the Laplacian to the value 1 at x = 0 (a :dirichlet end)
     hi::Vector{Float64}         # and at x = L
@@ -86,6 +90,7 @@ function DGLine(K::Int, L::Real, ξ, w, D, ends::Tuple{Symbol, Symbol} = (:diric
         Gv[a, a] -= 0.5 / ω[a];  Gv[a, b] += 0.5 / ω[a]
         Gv[b, b] += 0.5 / ω[b];  Gv[b, a] -= 0.5 / ω[b]
     end
+    Dc = copy(Gv)
     Dvv = copy(Gv)                      # at a :dirichlet end (0 - u) n / ω, at a :neumann one (0 - p) n / ω
     ends[1] === :dirichlet && (Dvv[1, 1] += 1 / ω[1])
     ends[2] === :dirichlet && (Dvv[N, N] -= 1 / ω[N])
@@ -104,7 +109,7 @@ function DGLine(K::Int, L::Real, ξ, w, D, ends::Tuple{Symbol, Symbol} = (:diric
     r = sqrt.(ω)
     ρv = maximum(abs, eigvals(Symmetric(r .* Lv ./ r')))
     ρc = maximum(abs, eigvals(upwind_advection(Dj, ω, n, K)))
-    return DGLine(K, L, h, n, N, K * p, jac, ends, collect(Float64, ξ), Dj, x, ω, xp, ωp, Π, R, Gv * Π, R * Dvv, Lv,
+    return DGLine(K, L, h, n, N, K * p, jac, ends, collect(Float64, ξ), Dj, x, ω, xp, ωp, Π, R, Gv * Π, R * Dvv, Dc, Lv,
                   lap(zeros(N), 1.0, 0.0), lap(zeros(N), 0.0, 1.0), ρv, ρc)
 end
 
