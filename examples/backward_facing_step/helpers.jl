@@ -144,7 +144,7 @@ function dg_wall_zeros(st, wall)
     for e in 1:l.K
         ξs = range(e == 1 ? l.ξ[2] : -1.0, 1.0, length = 8l.n)
         vals = [f(e, ξ) for ξ in ξs]
-        isnan(before) || (before > 0) == (vals[1] > 0) || zero!((e - 1) * l.h, before, vals[1])
+        isnan(before) || (before > 0) == (vals[1] > 0) || zero!(l.f[e], before, vals[1])
         for k in 1:length(ξs)-1
             a, b = vals[k], vals[k+1]
             (a > 0) == (b > 0) && continue
@@ -153,7 +153,7 @@ function dg_wall_zeros(st, wall)
                 m = (lo + hi) / 2
                 (f(e, m) > 0) == (a > 0) ? (lo = m) : (hi = m)
             end
-            zero!((e - 1) * l.h + ((lo + hi) / 2 + 1) * l.jac, a, b)
+            zero!(l.f[e] + ((lo + hi) / 2 + 1) * l.jac[e], a, b)
         end
         before = vals[end]
     end
@@ -170,7 +170,7 @@ function dg_eddy_centre(st, pick)
     I, J = Tuple(pick(Ψ))
     x, y = m.x.x[I], m.y.x[J]
     0 < x < m.x.L && 0 < y < m.y.L || return (ψ = NaN, x = NaN, y = NaN, ω = NaN)
-    a, b = m.x.h, m.y.h                                                 # the window's half-widths
+    a, b = maximum(m.x.h), maximum(m.y.h)                               # the window's half-widths
     for _ in 1:25
         xs = range(max(x - a, 0.0), min(x + a, m.x.L), length = 21)
         ys = range(max(y - b, 0.0), min(y + b, m.y.L), length = 21)

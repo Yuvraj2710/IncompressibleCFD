@@ -397,7 +397,7 @@ weighted_sum(m, A) = sum(m.x.ω[I] * A[I, J] * m.y.ω[J] for I in axes(A, 1), J 
 function nodal_derivative(l)
     A = zeros(l.N, l.N)
     for e in 1:l.K
-        A[ICFD.element(e, l.n), ICFD.element(e, l.n)] .= l.Dj
+        A[ICFD.element(e, l.n), ICFD.element(e, l.n)] .= view(l.Dj, :, :, e)
     end
     return A
 end
