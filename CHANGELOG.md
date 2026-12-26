@@ -23,6 +23,13 @@ the release notes.
   velocity converges at about order p + 1, and the time schemes keep their orders.
   `studies/viscosity_mms.jl` and `studies/density_mms.jl` run the DGSEM's part with the argument
   `dgsem` (MAC2's with `mac2`).
+- The DGSEM's elements may have unequal sizes: `DGSEM(Kx, Ky, p; x, y)` takes MAC2's spacings
+  (`ClusteredSpacing`, `MappedSpacing`), so elements can cluster toward walls. Each element has its
+  own Jacobian, and the interior penalty between neighbours of sizes h₁ and h₂ is
+  (p + 1)²(1/h₁ + 1/h₂)/2. On equal elements the arithmetic is unchanged bit for bit. On MAC2's
+  manufactured solutions through every kind of side the velocity converges at about order p + 1,
+  with scalars and a variable viscosity and density too; `studies/stretched_mms.jl` runs the
+  DGSEM's part with the argument `dgsem` (MAC2's with `mac2`).
 
 ### Changed
 

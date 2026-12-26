@@ -935,16 +935,26 @@ merge, and each phase is released as a new minor version once all its steps have
     The Carreau fluid's Kovasznay flow and Stokes layer approach it more slowly (3.21 and 3.54;
     4.33 and 3.86 on finer elements). The time schemes keep their orders, AB2, RK3 and RK3-CN
     being second order with a density.
+- Elements of unequal sizes on the DGSEM: [src/dgsem/line.jl](src/dgsem/line.jl).
+  - **Mesh.** `DGSEM(Kx, Ky, p; x, y)` takes MAC2's spacings, its element faces where MAC2's
+    cells' would be. Each element has its own Jacobian and derivative matrix, and the interior
+    penalty between sizes h₁ and h₂ is (p + 1)²(1/h₁ + 1/h₂)/2, (p + 1)²/h at an end; the
+    viscosity's penalty and the walls' gradients follow. Equal elements keep the old arithmetic bit
+    for bit.
+  - **Verification.** On MAC2's manufactured solutions through every kind of side, at p = 3, the
+    velocity converges at orders 4.08 to 4.71 from K = 8 on elements clustered toward both ends,
+    and on the other spacings at 3.95 to 4.96, or where the sizes change sharply at 3.74 to 5.21
+    from K = 16; the periodic Taylor–Green vortex at 3.10 to 3.45 (3.71 on equal elements). Scalars and a variable viscosity and density
+    converge alike, the time schemes keep their orders, and clustered elements resolve Stokes'
+    layer at Re = 100 78 to 207 times as accurately as equal ones.
 
 ## DGSEM phase (before Phase 4)
 
 In this phase the DGSEM caught up with MAC2 one step at a time, each step verified and validated
 as MAC2's were and lifting a restriction a `supports_` method declared: D2 `supports_domain`'s, D3
 `supports_boundary_conditions`', and D4 `supports_scalars`' and `supports_buoyancy`'. Since then it
-also takes a variable viscosity and density; it still lacks elements of unequal sizes. The phase is
-released as v0.6.0, and Phase 4 then as v0.7.0.
-
-- **Later:** elements of unequal sizes.
+also takes a variable viscosity and density, and elements of unequal sizes. The phase is released
+as v0.6.0, and Phase 4 then as v0.7.0.
 
 ## Phase 4: turbulence (RANS)
 
