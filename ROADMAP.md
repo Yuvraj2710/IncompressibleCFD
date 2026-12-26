@@ -934,7 +934,7 @@ v0.8.0.
 ## Phase 6: geometry, high Reynolds number, performance, 3D
 
 Steps 20 to 23, immersed boundaries, the 2D high-Re benchmarks, multithreading with a benchmark
-suite, and 3D and large-eddy simulation, are [done](#done).
+suite, and 3D and large-eddy simulation, are [done](#done). The phase is released as v0.9.0.
 
 ## Any time
 
