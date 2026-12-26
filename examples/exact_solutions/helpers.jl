@@ -48,12 +48,11 @@ pressure_points(st::ICFD.DGState) = (st.mesh.x.xp, st.mesh.y.xp, st.P, A -> ICFD
 # the unknowns, the largest pressure error (means removed), and with an inflow the pressure error
 # away from the corners. make builds the discretization on f's nx x ny cells (MAC2, by default) or
 # elements: (nx, ny) -> DGSEM(nx, ny, p) for the DGSEM of degree p. A transient flow runs in steps
-# of f.dt divided by substeps.
-function convergence(f, ns; ts = RK3CN(), scheme = Central(), tol = 1e-10, make = (nx, ny) -> MAC2(nx, ny; scheme),
-                     substeps = 1)
+# of f.dt.
+function convergence(f, ns; ts = RK3CN(), scheme = Central(), tol = 1e-10, make = (nx, ny) -> MAC2(nx, ny; scheme))
     runs = map(collect(ns)) do n
         d = make(f.cells(n)...)
-        s = simulate(f.pb, d, ts; tend = f.tend, dt = f.dt === nothing ? nothing : f.dt / substeps, tol)
+        s = simulate(f.pb, d, ts; tend = f.tend, dt = f.dt, tol)
         f.tend === nothing && s.residual > tol && @warn "$(f.name), n = $n: stopped at residual $(s.residual) > $tol"
         (u = ICFD.velocity_error(d, s.state, f.pb, s.t), p = ICFD.pressure_error(d, s.state, f.pb, s.t),
          p_away = has_inflow(f.pb) ? pressure_error_away(s, f.pb) : NaN)

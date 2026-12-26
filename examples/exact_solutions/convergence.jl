@@ -54,12 +54,11 @@ function study(; ns = (16, 32, 64, 128))
     return results
 end
 
-# The DGSEM of degrees 3 and 4 on f's cells as elements, in a quarter of MAC2's steps: the velocity
-# errors are those in MAC2's steps to the digits shown, and the pressure's carry no error from time.
+# The DGSEM of degrees 3 and 4 on f's cells as elements, in MAC2's steps.
 function dgsem_study(; ps = (3, 4), ns = (4, 8, 16))
     for p in ps, f in FLOWS
         @info "Solving with the DGSEM" f.name p
-        table(f, convergence(f, ns; make = (nx, ny) -> DGSEM(nx, ny, p), substeps = 4); what = "elements of degree $p")
+        table(f, convergence(f, ns; make = (nx, ny) -> DGSEM(nx, ny, p)); what = "elements of degree $p")
     end
 end
 

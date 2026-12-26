@@ -120,31 +120,29 @@ Use central convection where an inflow should keep the pressure at second order.
 ### The DGSEM
 
 `DGSEM(nx, ny, p)` on the same flows, each cell above made an element of degree p (n × n elements,
-and so on), with RK3CN in a quarter of MAC2's steps. In MAC2's own steps the velocity errors are
-the same to the digits shown, but the free-slip vortex's pressure at n = 16 would carry an error
-from time (1.08e-5 at p = 3, 2.41e-6 at p = 4). The errors are the largest at the nodes: the
-velocity's at the Legendre–Gauss–Lobatto nodes, the pressure's at the Gauss nodes, with the means
-by quadrature removed.
+and so on), with RK3CN in MAC2's steps. The errors are the largest at the nodes: the velocity's at
+the Legendre–Gauss–Lobatto nodes, the pressure's at the Gauss nodes, with the means by quadrature
+removed.
 
 | Flow | Elements | p = 3: velocity error, n = 16 | orders, n = 4 to 16 | pressure error, n = 16 | orders |
 |---|---|---|---|---|---|
-| Taylor–Green, free-slip walls | n × n | 8.26e-5 | 3.89, 4.92 | 9.32e-6 | 5.07, 4.86 |
-| Taylor–Green, periodic | n × n | 8.00e-4 | 2.81, 5.02 | 1.14e-4 | 3.55, 5.54 |
-| Couette | n × n | 4.13e-8 | 4.95, 4.99 | 1.5e-13 | – |
+| Taylor–Green, free-slip walls | n × n | 8.26e-5 | 3.89, 4.92 | 8.84e-6 | 5.07, 4.94 |
+| Taylor–Green, periodic | n × n | 8.00e-4 | 2.81, 5.02 | 1.13e-4 | 3.55, 5.55 |
+| Couette | n × n | 4.13e-8 | 4.95, 4.99 | 8.3e-14 | – |
 | Poiseuille, periodic | 2n × n | 1.9e-15 | – | 8.2e-15 | – |
 | Poiseuille, inflow and outflow | 2n × n | 4.0e-15 | – | 1.8e-13 | – |
 | Kovasznay, Re = 40 | 3n/2 × 2n | 5.03e-5 | 4.14, 4.22 | 5.53e-5 | 3.92, 2.77 |
-| Stokes' second problem | n × n | 6.41e-5 | 3.50, 3.78 | 1.2e-13 | – |
+| Stokes' second problem | n × n | 6.41e-5 | 3.50, 3.78 | 5.6e-14 | – |
 
 | Flow | p = 4: velocity error, n = 16 | orders, n = 4 to 16 | pressure error, n = 16 | orders |
 |---|---|---|---|---|
-| Taylor–Green, free-slip walls | 6.85e-6 | 4.55, 5.00 | 9.83e-7 | 5.19, 4.85 |
-| Taylor–Green, periodic | 7.44e-5 | 3.24, 4.62 | 1.55e-5 | 3.16, 4.91 |
-| Couette | 5.37e-9 | 4.99, 5.00 | 3.0e-13 | – |
+| Taylor–Green, free-slip walls | 6.85e-6 | 4.55, 5.00 | 7.07e-7 | 5.21, 5.30 |
+| Taylor–Green, periodic | 7.44e-5 | 3.24, 4.62 | 1.55e-5 | 3.16, 4.92 |
+| Couette | 5.37e-9 | 4.99, 5.00 | 7.7e-14 | – |
 | Poiseuille, periodic | 3.1e-15 | – | 1.4e-14 | – |
 | Poiseuille, inflow and outflow | 1.5e-14 | – | 2.8e-13 | – |
 | Kovasznay, Re = 40 | 4.52e-7 | 4.29, 5.50 | 1.19e-6 | 3.47, 4.25 |
-| Stokes' second problem | 1.27e-6 | 4.84, 4.97 | 1.8e-13 | – |
+| Stokes' second problem | 1.27e-6 | 4.84, 4.97 | 1.0e-13 | – |
 
 - **The velocity converges at order p + 1**, and the pressure, of degree p − 1, at about order p
   or faster. The periodic vortex reaches these orders only from n = 8, and Stokes' second problem
