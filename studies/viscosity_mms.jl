@@ -1,10 +1,12 @@
 using IncompressibleCFD
 
-# MAC2's variable viscosity (viscosity.jl, mac/stress.jl): the order of accuracy against
+# The variable viscosity (viscosity.jl) on MAC2 (mac/stress.jl) and the DGSEM (dgsem/properties.jl):
+# the order of accuracy against
 # manufactured solutions in a fluid whose viscosity is prescribed, ν(x, y) varying by ±50%
 # (manufactured_viscosity's default), and in a Carreau fluid whose viscosity varies tenfold with the
 # strain rate, through every kind of side; the pressure's order at a steady state; and the temporal
-# order of each scheme with a viscosity that also varies in time.
+# order of each scheme with a viscosity that also varies in time. With the argument `dgsem` only the
+# DGSEM's, with `mac2` only MAC2's.
 const ICFD = IncompressibleCFD
 show_orders(name, e, o) = println(rpad(name, 52), " error ", round.(e, sigdigits = 3), "  order ", round.(o, digits = 2))
 
@@ -16,17 +18,25 @@ carreau(pb) = (ν = ICFD.viscosity(pb); Carreau(zero_shear = 2ν, infinite_shear
 # default step; those that change in time (Couette's decays to the linear profile) take tend/500,
 # so that the spatial error dominates: at the default step, which shrinks with the cells, the
 # temporal error still lowers the observed orders on these grids, the pressure's above all.
+flows(tend) = (("walls", ManufacturedSolution(generic = true), n -> (n, n), nothing),
+               ("walls, 2 × 1 domain", ManufacturedSolution(generic = true, Lx = 2.0), n -> (2n, n), nothing),
+               ("inflow, outflow, walls (Poiseuille)", PoiseuilleFlow(periodic = false), n -> (2n, n), nothing),
+               ("inflow on every side (Kovasznay)", KovasznayFlow(), n -> (3n ÷ 2, 2n), nothing),
+               ("periodic across, walls (Couette)", CouetteFlow(), n -> (n, n), tend / 500),
+               ("periodic (Taylor–Green)", TaylorGreenVortex(periodic = true), n -> (n, n), tend / 500),
+               ("free-slip walls (Taylor–Green)", TaylorGreenVortex(), n -> (n, n), tend / 500),
+               ("oscillating wall, free-slip (Stokes)", StokesSecondProblem(), n -> (n, n), tend / 500))
+
+# A viscosity that varies in time as well, so that each scheme's handling of it is tested.
+function time_varying()
+    field = PrescribedViscosity((x, y, t) -> 0.01 * (1 + 0.5 * sin(2π * x + 0.3) * cos(2π * y + 0.7) * cos(2t));
+                                bounds = (0.005, 0.015))
+    return manufactured_viscosity(ManufacturedSolution(transient = true); viscosity = field)
+end
+
 function viscosity_mms(; ns = (16, 32, 64, 128), tend = 0.25)
-    cases = (("walls", ManufacturedSolution(generic = true), n -> (n, n), nothing),
-             ("walls, 2 × 1 domain", ManufacturedSolution(generic = true, Lx = 2.0), n -> (2n, n), nothing),
-             ("inflow, outflow, walls (Poiseuille)", PoiseuilleFlow(periodic = false), n -> (2n, n), nothing),
-             ("inflow on every side (Kovasznay)", KovasznayFlow(), n -> (3n ÷ 2, 2n), nothing),
-             ("periodic across, walls (Couette)", CouetteFlow(), n -> (n, n), tend / 500),
-             ("periodic (Taylor–Green)", TaylorGreenVortex(periodic = true), n -> (n, n), tend / 500),
-             ("free-slip walls (Taylor–Green)", TaylorGreenVortex(), n -> (n, n), tend / 500),
-             ("oscillating wall, free-slip (Stokes)", StokesSecondProblem(), n -> (n, n), tend / 500))
     println("MAC2, manufactured solutions with a variable viscosity (RK3-CN, t = $tend), N = $ns")
-    for (name, pb, cells, dt) in cases, (lab, model) in (("ν(x, y)", nothing), ("Carreau", carreau(pb)))
+    for (name, pb, cells, dt) in flows(tend), (lab, model) in (("ν(x, y)", nothing), ("Carreau", carreau(pb)))
         r = mms_convergence(n -> MAC2(cells(n)...), ns; pb = manufactured_viscosity(pb; viscosity = model), tend, dt)
         show_orders("$name, $lab, velocity", r.eu, r.order_u)
         show_orders("$name, $lab, pressure", r.ep, r.order_p)
@@ -42,10 +52,7 @@ function viscosity_mms(; ns = (16, 32, 64, 128), tend = 0.25)
         show_orders("$lab, pressure", r.ep, r.order_p)
     end
 
-    # A viscosity that varies in time as well, so that each scheme's handling of it is tested.
-    field = PrescribedViscosity((x, y, t) -> 0.01 * (1 + 0.5 * sin(2π * x + 0.3) * cos(2π * y + 0.7) * cos(2t));
-                                bounds = (0.005, 0.015))
-    pb = manufactured_viscosity(ManufacturedSolution(transient = true); viscosity = field)
+    pb = time_varying()
     println("\nMAC2, temporal convergence with ν(x, y, t) (transient, N = 16)")
     for ts in (Euler(), AB2(), RK3(), RK3CN())
         r = mms_temporal_order(MAC2(16), ts; pb)
@@ -58,4 +65,22 @@ function viscosity_mms(; ns = (16, 32, 64, 128), tend = 0.25)
     show_orders("RK3CN, pressure, N = 32", r.ep, r.order_p)
 end
 
-viscosity_mms()
+# The same on the DGSEM, K × K elements of degree p for MAC2's N × N cells, and so on.
+function dgsem_viscosity_mms(; ns = (4, 8, 16), p = 3, tend = 0.25)
+    println("\nDGSEM, p = $p, manufactured solutions with a variable viscosity (RK3-CN, t = $tend), K = $ns")
+    for (name, pb, cells, dt) in flows(tend), (lab, model) in (("ν(x, y)", nothing), ("Carreau", carreau(pb)))
+        r = mms_convergence(n -> DGSEM(cells(n)..., p), ns; pb = manufactured_viscosity(pb; viscosity = model), tend, dt)
+        show_orders("$name, $lab, velocity", r.eu, r.order_u)
+        show_orders("$name, $lab, pressure", r.ep, r.order_p)
+    end
+    pb = time_varying()
+    println("\nDGSEM, p = $p, temporal convergence with ν(x, y, t) (transient, K = 4, and 8 for RK3-CN)")
+    for ts in (Euler(), AB2(), RK3(), RK3CN())
+        r = mms_temporal_order(DGSEM(ts isa RK3CN ? 8 : 4, p), ts; pb)
+        show_orders("$(nameof(typeof(ts)))", r.e, r.order)
+        show_orders("$(nameof(typeof(ts))), pressure", r.ep, r.order_p)
+    end
+end
+
+"dgsem" in ARGS || viscosity_mms()
+"mac2" in ARGS || dgsem_viscosity_mms()
