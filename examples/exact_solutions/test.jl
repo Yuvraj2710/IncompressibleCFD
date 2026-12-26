@@ -71,8 +71,8 @@ end
 # p + 1 = 4 or faster) from the resolutions ns, n = 8 and 16 for the vortices, which are not in the
 # asymptotic range before. The Poiseuille flows are polynomials of degree 2 that it reproduces to
 # rounding, and without p the pressure is zero to rounding.
-const DG_BOUNDS = Dict("Taylor–Green, free-slip walls" => (ns = (8, 16), u = 4.6, p = 4.3),   # observed 4.92; 4.65
-                       "Taylor–Green, periodic" => (ns = (8, 16), u = 4.7, p = 5.2),          # 5.02; 5.52
+const DG_BOUNDS = Dict("Taylor–Green, free-slip walls" => (ns = (8, 16), u = 4.6, p = 4.3),   # observed 4.92; 4.94
+                       "Taylor–Green, periodic" => (ns = (8, 16), u = 4.7, p = 5.2),          # 5.02; 5.55
                        "Couette" => (ns = (4, 8), u = 4.7),                                   # 4.95
                        "Poiseuille, periodic" => (ns = (4, 8),),
                        "Poiseuille, inflow and outflow" => (ns = (4, 8),),
