@@ -922,16 +922,29 @@ merge, and each phase is released as a new minor version once all its steps have
   stretched cells and with buoyancy and a variable viscosity or density, as the tests check with a
   phase field too; Euler's is first order, as its velocity is. RK3's pressure stays second order, an
   order below its velocity; a pressure solve at the step's end would give it the velocity's.
+- A variable viscosity and density on the DGSEM: [src/dgsem/properties.jl](src/dgsem/properties.jl).
+  - **Viscosity.** The stress from the velocity's gradients, taken with central fluxes and the
+    sides' data at Dirichlet ends (BR1), the model's viscosity at the nodes, and its divergence with
+    central fluxes and a penalty weighted by the mean of ν either side. Where ν is constant it is
+    the interior-penalty Laplacian times ν plus ν∇(∇·u), so RK3-CN splits it as on MAC2: its
+    eigenvalues against the implicit part's lie between 0.30 and 1.63.
+  - **Density.** At the velocity nodes, the pressure term split as on MAC2 (Dodd & Ferrante 2014),
+    the run's first projection settled by repetitions.
+  - **Verification.** On MAC2's manufactured solutions through every kind of side, at p = 3 from 4
+    to 16 elements a side, the velocity converges at orders 3.80 to 5.36 from K = 8, about p + 1.
+    The Carreau fluid's Kovasznay flow and Stokes layer approach it more slowly (3.21 and 3.54;
+    4.33 and 3.86 on finer elements). The time schemes keep their orders, AB2, RK3 and RK3-CN
+    being second order with a density.
 
 ## DGSEM phase (before Phase 4)
 
 In this phase the DGSEM caught up with MAC2 one step at a time, each step verified and validated
 as MAC2's were and lifting a restriction a `supports_` method declared: D2 `supports_domain`'s, D3
-`supports_boundary_conditions`', and D4 `supports_scalars`' and `supports_buoyancy`'. It still lacks
-a variable viscosity and density and elements of unequal sizes. The phase is released as v0.6.0,
-and Phase 4 then as v0.7.0.
+`supports_boundary_conditions`', and D4 `supports_scalars`' and `supports_buoyancy`'. Since then it
+also takes a variable viscosity and density; it still lacks elements of unequal sizes. The phase is
+released as v0.6.0, and Phase 4 then as v0.7.0.
 
-- **Later:** variable viscosity and density; elements of unequal sizes.
+- **Later:** elements of unequal sizes.
 
 ## Phase 4: turbulence (RANS)
 

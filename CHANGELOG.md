@@ -13,6 +13,17 @@ the release notes.
 
 ## [Unreleased]
 
+### Added
+
+- The DGSEM takes a variable viscosity and a variable density, as MAC2 does. The stress is built
+  from the velocity's gradients with central fluxes and a penalty weighted by the viscosity, which
+  makes it the interior-penalty viscous term where ν is constant, so that RK3-CN keeps its fast
+  implicit solve; the density lives at the velocity nodes, with MAC2's split of the pressure term
+  and a settled first projection. On MAC2's manufactured solutions through every kind of side the
+  velocity converges at about order p + 1, and the time schemes keep their orders.
+  `studies/viscosity_mms.jl` and `studies/density_mms.jl` run the DGSEM's part with the argument
+  `dgsem` (MAC2's with `mac2`).
+
 ### Changed
 
 - `simulate` leaves the pressure at the state's time, second order in time with AB2, RK3 and RK3-CN,
