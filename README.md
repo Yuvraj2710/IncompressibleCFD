@@ -29,7 +29,8 @@ Li et al. 2014) in the lid-driven cavity. The **density** can vary too, prescrib
 flow, with a pressure equation that keeps its constant coefficient (Dodd & Ferrante 2014), verified
 at second order in space through every kind of side and in time. The cells can be **stretched**,
 clustered toward the sides or laid out by a map of one's own, keeping second order against
-manufactured solutions through every kind of side. **Turbulence** closes the Reynolds-averaged
+manufactured solutions through every kind of side, and the DGSEM's elements alike, keeping order
+p + 1. **Turbulence** closes the Reynolds-averaged
 equations with the standard **k-ε model** and wall functions (Launder & Spalding 1974), or with
 models that resolve the viscous sublayer on grids clustered at the walls: the **low-Reynolds-number
 k-ε models** of Launder & Sharma (1974) and Chien (1982), Wilcox's (2006) **k-ω**, Menter's (1994)
@@ -99,10 +100,10 @@ The scheme is a **projection (fractional-step) method** on a **staggered MAC gri
 - **large-eddy simulation** (MAC2 in 3D): an `LESModel`, `Smagorinsky` (with a damping function if wanted), `WALE`, `Vreman` or `DynamicSmagorinsky` (its coefficient from the resolved field and a test filter twice as wide, as Bouffanais, Deville & Leriche (2007) write it, averaged along any of x, y and z, and clipped), given to a problem by `WithViscosity`, sets the eddy viscosity ν_t at the cell centres from the whole velocity gradient, Δ the cube root of the cell's volume; the stress ∇·[2(ν + ν_t)S] takes the shear stresses at the cells' edges, and RK3-CN keeps its fast implicit solves through the variable viscosity's predictor–corrector
 - **immersed bodies** (MAC2): bodies whose surfaces need not follow the grid (`Cylinder`, at rest or turning), by a sharp-interface immersed boundary method: the velocity points next to a surface are tied to its velocity and to the flow further out along its normal by linear interpolation, and the forces that hold them, Lagrange multipliers of these ties, are found with the pressure in one projection from a capacitance matrix of the points, factorized at the start; the velocity stays divergence-free to rounding, steady states do not depend on the step or the scheme, `body_force` gives the force of the fluid on a body, and `CylinderInChannel` sets up Schäfer & Turek's (1996) benchmark
 - a **fourth-order** discretization of the same grid (`MAC4`): fourth-order differences and interpolations inside, one-sided closures at the walls that need no pressure boundary condition, and the resulting non-symmetric pressure and viscous systems inverted exactly by **fast diagonalization** (both are separable, with nearly normal 1D factors)
-- **discontinuous Galerkin spectral elements** (`DGSEM(Kx, Ky, p)`) of any degree p on Kx × Ky rectangular elements, the velocity at Legendre–Gauss–Lobatto nodes and the pressure one degree lower at Gauss nodes: skew-symmetric convection with a local Lax–Friedrichs flux, an interior-penalty viscous term, every boundary condition imposed weakly, and an exact projection that leaves the velocity divergence-free to rounding; the pressure and viscous systems are sums of 1D operators, inverted directly by fast diagonalization (any rectangle, every boundary condition)
+- **discontinuous Galerkin spectral elements** (`DGSEM(Kx, Ky, p)`) of any degree p on Kx × Ky rectangular elements, of equal sizes or spaced along each direction as MAC2's stretched cells are, the velocity at Legendre–Gauss–Lobatto nodes and the pressure one degree lower at Gauss nodes: skew-symmetric convection with a local Lax–Friedrichs flux, an interior-penalty viscous term, every boundary condition imposed weakly, and an exact projection that leaves the velocity divergence-free to rounding; the pressure and viscous systems are sums of 1D operators, inverted directly by fast diagonalization (any rectangle, every boundary condition)
 - runs to **steady state** (iterate until the residual of the velocity, and of every scalar, drops below `tol`) or as a **transient** to `tend` with a smooth lid ramp-up
 - **rectangular domains**: a problem is posed on `Lx × Ly`, and `MAC2(Nx, Ny)` covers it with `Nx × Ny` cells and `DGSEM(Kx, Ky, p)` with `Kx × Ky` elements, which need not be square
-- **stretched grids** (MAC2): the cells along each direction uniform, clustered toward one side or both by a hyperbolic tangent (`ClusteredSpacing`), or laid out by a map of one's own (`MappedSpacing`); the direct solves take dense eigendecompositions along a stretched direction and keep the fast transforms along a uniform one
+- **stretched grids** (MAC2 and the DGSEM): the cells, or the elements, along each direction uniform, clustered toward one side or both by a hyperbolic tangent (`ClusteredSpacing`), or laid out by a map of one's own (`MappedSpacing`); MAC2's direct solves take dense eigendecompositions along a stretched direction and keep the fast transforms along a uniform one
 
 ## Quick start
 
@@ -166,8 +167,10 @@ and `cell_faces(grid)` give the positions along each direction, and the centreli
 step follows the narrowest cells, and the solves along a stretched direction are dense, so
 clustering costs time as well as buying accuracy: in the cavity above, it makes the centreline
 errors against Botella & Peyret 2.7 and 3.6 times smaller (u and v), in 3.5 times as many steps
-([Verification](#verification)). With `psolver = :cg` the cells must be uniform, and MAC4 and the
-DGSEM have uniform cells only.
+([Verification](#verification)). With `psolver = :cg` the cells must be uniform, and MAC4's cells
+are uniform only. The DGSEM takes the same spacings for its elements, `DGSEM(Kx, Ky, p; x, y)`,
+the faces between elements lying where MAC2's cell faces would; its default step follows the
+smallest elements too.
 
 The problem also sets one boundary condition per side, `south`, `east`, `north` and `west`, by
 default the cavity's walls. The data of a condition are functions of `(s, t)`, `s` being the
@@ -1452,6 +1455,47 @@ sides, the projection, the implicit viscous step and the scalars' implicit diffu
 operators to rounding. A simple shear stays exact with every scheme, a fluid stratified in height
 stays at rest under gravity, and a step allocates nothing.
 
+**Unequal elements (DGSEM).** The same flows run on the DGSEM of degree 3 with its elements spaced
+as MAC2's stretched cells, and on equal elements for comparison, from 4 to 16 elements a side. Each
+element has its own Jacobian, and the penalty between neighbours of sizes h₁ and h₂ is
+(p + 1)²(1/h₁ + 1/h₂)/2. The velocity converges at about order p + 1 (errors at K = 16, orders from
+K = 8; [studies/stretched_mms.jl](studies/stretched_mms.jl) with the argument `dgsem`):
+
+| Flow | Sides | equal | both ends | order | west and north | order | maps | order |
+|---|---|---|---|---|---|---|---|---|
+| generic manufactured solution | walls | 2.84e-3 | 8.19e-3 | 4.14 | 9.20e-2 | 2.74 | 1.03e-1 | 2.80 |
+| the same on 2 × 1 (32 × 16) | walls | 1.41e-3 | 7.63e-3 | 4.08 | 2.12e-2 | 4.10 | 8.18e-2 | 2.76 |
+| Poiseuille (32 × 16) | inflow, outflow, walls | 7.49e-15 | 2.89e-15 | — | 5.22e-15 | — | 7.77e-15 | — |
+| Kovasznay (24 × 32) | inflow on every side | 5.03e-5 | 1.37e-4 | 4.39 | 1.09e-3 | 4.12 | 1.51e-3 | 3.95 |
+| Couette | walls, periodic across | 5.29e-8 | 2.13e-7 | 4.71 | 1.91e-6 | 4.77 | 2.33e-6 | 4.47 |
+| Taylor–Green | periodic | 7.03e-4 | 4.71e-3 | 3.10 | 6.36e-3 | 3.30 | 4.52e-3 | 3.45 |
+| Taylor–Green | free-slip walls | 8.05e-5 | 1.66e-4 | 4.25 | 1.52e-3 | 2.98 | 1.74e-3 | 2.83 |
+| Stokes' second problem | an oscillating wall, free-slip, periodic across | 8.28e-6 | 2.82e-6 | 4.58 | 2.61e-4 | 4.50 | 7.21e-7 | 4.96 |
+
+Where the sizes change sharply, 16 elements a side are short of the asymptotic range: from K = 16 to
+32 the generic solution converges at 4.84 west and north and 4.45 on the maps, 5.03 and 5.21 on the
+2 × 1 domain, Kovasznay's flow at 4.22 and 4.14, and the free-slip Taylor–Green vortex at 4.01 and
+3.74. The periodic Taylor–Green vortex, whose elements jump in size across the periodic sides,
+converges at 3.10 to 3.45, below its 3.71 on equal elements. Poiseuille's flow is computed to
+rounding on every spacing. Where the velocity has reached its order the pressure converges at 4.23
+to 6.12, Kovasznay's at 2.54 to 3.15 (2.76 on equal elements); Couette's and Stokes' pressure is
+zero to rounding.
+
+On elements clustered toward both ends, a transported scalar under Dirichlet and Neumann sides
+converges at 4.44 with RK3-CN and RK3, the Carreau fluid at 4.22 (pressure 4.36) and ρ(x, y, t) at
+4.00 (pressure 4.18); on the other two spacings these too are short of their order at K = 16 (2.22
+to 3.09). The time schemes keep their orders (K = 4, and 8 for RK3-CN): Euler 1.05, AB2 2.00, RK3
+3.34 and RK3-CN 2.03, the pressure 1.05, 2.00, 2.00 and 2.00. In Stokes' second problem on K × 2K
+elements clustered toward the oscillating wall (β = 2), the velocity is 4.5 to 5.1 times as
+accurate as on equal elements at Re = 10, and 78 to 207 times at Re = 100, where equal elements
+reach their order only from K = 8 (3.15, then 4.34) and clustered ones from the start (4.49, 4.41).
+
+The tests also check the unequal lines directly. On faces at 0.05, 0.3, 0.45 and 0.95 the
+derivative, the interpolation and the weights are exact on polynomials of degree p, and the
+interior-penalty Laplacian is symmetric in the nodes' weights and definite. Equal spacings repeat
+the default mesh bit for bit, `MappedSpacing(identity)` repeats it to 1e-10, and a step allocates
+nothing.
+
 **3D (MAC2).** [test/test_3d.jl](test/test_3d.jl). Five 2D flows extruded along z, the cavity, the
 Taylor–Green vortex periodic and between free-slip walls, and Couette and Poiseuille flows on
 clustered cells, repeat MAC2 in 2D with each of the four time schemes, to within 1e-12 of the
@@ -1501,7 +1545,7 @@ julia --project=studies studies/phase_field_mms.jl           # phase fields: ord
 julia --project=studies studies/two_fluids_mms.jl            # two fluids: orders in space (velocity, pressure and φ, densities 10:1, between walls and periodic; about a minute)
 julia --project=studies studies/vof_curvature.jl             # volumes of fluid: the height functions' curvature on circles of radius 2 to 40 cells, from three columns and from five (a few seconds)
 julia --project=studies studies/buoyant_turbulence_mms.jl   # every turbulence model with a buoyant scalar: orders in space (velocity, pressure, the fields and the scalar; about 3 minutes)
-julia --project=studies studies/stretched_mms.jl      # stretched grids: orders in space through every kind of side (pressure, a scalar, TVD limiters, variable viscosity and density too) and in time, a thin layer, the cavity at Re = 1000
+julia --project=studies studies/stretched_mms.jl      # stretched grids, MAC2 and the DGSEM (argument mac2 or dgsem for one): orders in space through every kind of side (pressure, a scalar, TVD limiters, variable viscosity and density too) and in time, a thin layer, the cavity at Re = 1000
 julia --project=studies studies/three_d_mms.jl       # MAC2 in 3D: orders on the Beltrami flow, the manufactured solution (uniform and clustered cells, a box) and with an eddy viscosity (several minutes)
 ```
 
@@ -1923,8 +1967,8 @@ Useful references: Kopriva, *Implementing Spectral Methods for Partial Different
 | [src/mac/mac4.jl](src/mac/mac4.jl) | `MAC4`: fourth-order operators, wall closures, fast-diagonalization pressure and viscous solves |
 | [src/mac/stencils.jl](src/mac/stencils.jl) | Fornberg finite-difference weights, 1D operators with wall closures |
 | [src/dgsem/basis.jl](src/dgsem/basis.jl) | DGSEM: LGL and Gauss nodes and weights, differentiation and interpolation |
-| [src/dgsem/line.jl](src/dgsem/line.jl) | DGSEM: the 1D operators along a line of elements with Dirichlet, Neumann or periodic ends (interpolation of the pressure, gradient, divergence, interior-penalty Laplacian, the derivative with central fluxes) and their spectral radii |
-| [src/dgsem/dgsem.jl](src/dgsem/dgsem.jl) | DGSEM: type, mesh (its lines ending as the boundary conditions say), state, workspace with the sides' data, problem data, default steps, centrelines and `point_value` |
+| [src/dgsem/line.jl](src/dgsem/line.jl) | DGSEM: the 1D operators along a line of elements, of equal sizes or not, with Dirichlet, Neumann or periodic ends (interpolation of the pressure, gradient, divergence, interior-penalty Laplacian, the derivative with central fluxes) and their spectral radii |
+| [src/dgsem/dgsem.jl](src/dgsem/dgsem.jl) | DGSEM: type (its elements' spacings), mesh (its lines ending as the boundary conditions say), state, workspace with the sides' data, problem data, default steps, centrelines and `point_value` |
 | [src/dgsem/operators.jl](src/dgsem/operators.jl) | DGSEM: the sides' data, convection, viscous terms and solves, pressure gradient and projection |
 | [src/dgsem/scalars.jl](src/dgsem/scalars.jl) | DGSEM: transported scalars (their sides' data, the velocity that carries them, upwind convection, SIPG diffusion and its implicit solve, sources), buoyancy at the nodes, `wall_gradient` |
 | [src/dgsem/properties.jl](src/dgsem/properties.jl) | DGSEM: a variable viscosity (the stress from the velocity's gradients with central fluxes and a penalty) and a variable density (at the nodes, the pressure term's split, the settled first projection) |
@@ -2014,7 +2058,8 @@ cells and diagonalizing its second differences, MAC2's solvers inverting its ope
 every combination of sides, a map of equal widths repeating the uniform runs, central convection
 conserving kinetic energy, a simple shear and a stratified fluid at rest left undisturbed, steps
 that allocate nothing, second order through each kind of side, and clustered cells resolving a
-thin layer), a callback seeing every step,
+thin layer; the DGSEM's elements spaced alike, its 1D operators on unequal elements, order p + 1
+and clustered elements resolving a thin layer), a callback seeing every step,
 MAC4 (stencil weights, exactness of its operators up to the walls, its direct solves and
 divergence-free projection, fourth-order convergence, temporal orders with time-dependent forcing
 and with a ramped lid), the DGSEM (its bases, its 1D operators' adjointness and exactness
