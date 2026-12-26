@@ -1,8 +1,9 @@
 using IncompressibleCFD
 
 # Order of accuracy against the manufactured solution (problems.jl): spatial convergence of the
-# steady solution, and temporal convergence of each time scheme with time-dependent forcing. Swap
-# in another discretization to verify it the same way.
+# steady solution, and temporal convergence of each time scheme with time-dependent forcing, of the
+# velocity and of the pressure simulate leaves at the end. Swap in another discretization to verify
+# it the same way.
 show_orders(name, r) = (println(rpad(name, 10), " N = ", r.ns);
     println("   u error ", round.(r.eu, sigdigits = 3), "  order ", round.(r.order_u, digits = 2));
     println("   p error ", round.(r.ep, sigdigits = 3), "  order ", round.(r.order_p, digits = 2)))
@@ -33,13 +34,15 @@ function mms(; Ns = (16, 32, 64, 128), schemes = (Central(), VanLeer()))
         println("\n$name, temporal convergence (transient, N = 16)")
         for ts in (Euler(), AB2(), RK3(), RK3CN())
             r = mms_temporal_order(d, ts)
-            println(rpad(nameof(typeof(ts)), 6), " error ", round.(r.e, sigdigits = 3), "  order ", round.(r.order, digits = 2))
+            println(rpad(nameof(typeof(ts)), 6), " u error ", round.(r.e, sigdigits = 3), "  order ", round.(r.order, digits = 2))
+            println(" "^6, " p error ", round.(r.ep, sigdigits = 3), "  order ", round.(r.order_p, digits = 2))
         end
     end
     # RK3CN's error has a third-order part, from RK3, which outweighs its second-order one at the
     # default steps on MAC2's 16 cells; on 32, whose steps are half as large, the second order shows.
     r = mms_temporal_order(MAC2(32), RK3CN())
-    println("\nMAC2, RK3CN on N = 32: error ", round.(r.e, sigdigits = 3), "  order ", round.(r.order, digits = 2))
+    println("\nMAC2, RK3CN on N = 32: u error ", round.(r.e, sigdigits = 3), "  order ", round.(r.order, digits = 2))
+    println(" "^22, " p error ", round.(r.ep, sigdigits = 3), "  order ", round.(r.order_p, digits = 2))
 end
 
 mms()

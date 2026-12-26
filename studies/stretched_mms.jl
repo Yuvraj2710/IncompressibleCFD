@@ -98,6 +98,7 @@ function stretched_mms(; ns = (16, 32, 64, 128), tend = 0.25)
     for ts in (Euler(), AB2(), RK3(), RK3CN())
         r = mms_temporal_order(d, ts; pb = ManufacturedSolution(generic = true, transient = true))
         show_orders("$(nameof(typeof(ts))), steps $(r.ns)", r.e, r.order)
+        show_orders("$(nameof(typeof(ts))), pressure", r.ep, r.order_p)
     end
 
     # Stokes' second problem: the layer next to the oscillating wall is √(2ν/ω) deep, 0.18 at
