@@ -84,6 +84,8 @@ function temporal()
             r = mms_temporal_order(d, ts)
             @printf("  K = %d, p = 3, %-6s n = %s  L∞ %s   order %s\n", d.Kx, nameof(typeof(ts)), r.ns,
                     join((@sprintf("%.2e", x) for x in r.e), " "), join((@sprintf("%5.2f", x) for x in r.order), " "))
+            @printf("  %-30s pressure  L∞ %s   order %s\n", "", join((@sprintf("%.2e", x) for x in r.ep), " "),
+                    join((@sprintf("%5.2f", x) for x in r.order_p), " "))
         end
     end
 end

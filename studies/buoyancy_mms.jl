@@ -34,11 +34,13 @@ function buoyancy_mms(; ns = (16, 32, 64, 128), κ = 0.02, tend = 0.25)
     for ts in (Euler(), AB2(), RK3(), RK3CN())
         r = mms_temporal_order(MAC2(16), ts; pb)
         show_orders("$(nameof(typeof(ts))), velocity", r.e, r.order)
+        show_orders("$(nameof(typeof(ts))), pressure", r.ep, r.order_p)
         show_orders("$(nameof(typeof(ts))), scalar", r.ec.c, r.order_c.c)
     end
     # RK3CN's velocity shows its second order from 32 cells on (studies/mms.jl).
     r = mms_temporal_order(MAC2(32), RK3CN(); pb)
     show_orders("RK3CN, velocity, N = 32", r.e, r.order)
+    show_orders("RK3CN, pressure, N = 32", r.ep, r.order_p)
 end
 
 buoyancy_mms()

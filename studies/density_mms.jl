@@ -54,11 +54,13 @@ function density_mms(; ns = (16, 32, 64, 128), tend = 0.25)
         n0 = ceil(Int, 0.5 / ICFD.stable_dt(MAC2(16), pb, ts))
         r = mms_temporal_order(MAC2(16), ts; pb, ns = ts isa Union{RK3, RK3CN} ? (n0, 2n0, 4n0, 8n0) : (n0, 2n0, 4n0))
         show_orders("$(nameof(typeof(ts))), steps $(r.ns)", r.e, r.order)
+        show_orders("$(nameof(typeof(ts))), pressure", r.ep, r.order_p)
     end
     println("\nMAC2, temporal convergence with the density carried by the flow (transient, N = 16)")
     for ts in (RK3(), RK3CN())
         r = mms_temporal_order(MAC2(16), ts; pb = carried(tms; transient = true))
         show_orders("$(nameof(typeof(ts))), velocity", r.e, r.order)
+        show_orders("$(nameof(typeof(ts))), pressure", r.ep, r.order_p)
         show_orders("$(nameof(typeof(ts))), density", r.ec.ρ, r.order_c.ρ)
     end
 end
