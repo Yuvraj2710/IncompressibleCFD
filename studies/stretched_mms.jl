@@ -6,7 +6,8 @@ include(joinpath(@__DIR__, "..", "examples", "lid_driven_cavity", "helpers.jl"))
 # one's own, through every kind of side; with a transported scalar, with TVD convection, and with a
 # variable viscosity and density; the pressure's order at a steady state; the temporal order of
 # each scheme; and what clustering buys, in Stokes' second problem and in the lid-driven cavity at
-# Re = 1000.
+# Re = 1000. Then the DGSEM on elements spaced alike (dgsem/line.jl). With the argument `dgsem` only
+# the DGSEM's, with `mac2` only MAC2's.
 const ICFD = IncompressibleCFD
 show_orders(name, e, o) = println(rpad(name, 64), " error ", round.(e, sigdigits = 3), "  order ", round.(o, digits = 2))
 
@@ -22,6 +23,17 @@ const SPACINGS = (("both sides", (x = ClusteredSpacing(1.5), y = ClusteredSpacin
 carreau(pb) = (ν = ICFD.viscosity(pb); Carreau(zero_shear = 2ν, infinite_shear = 0.2ν,
                                              time = minimum(ICFD.domain(pb)) / ICFD.velocity_scale(pb), index = 0.5))
 
+# From the exact solution at t = 0 to tend, with the steps of studies/viscosity_mms.jl: the default
+# for the flows whose exact solutions are steady, tend/500 for those that change in time.
+cases(tend) = (("walls", ManufacturedSolution(generic = true), n -> (n, n), nothing),
+               ("walls, 2 × 1 domain", ManufacturedSolution(generic = true, Lx = 2.0), n -> (2n, n), nothing),
+               ("inflow, outflow, walls (Poiseuille)", PoiseuilleFlow(periodic = false), n -> (2n, n), nothing),
+               ("inflow on every side (Kovasznay)", KovasznayFlow(), n -> (3n ÷ 2, 2n), nothing),
+               ("periodic across, walls (Couette)", CouetteFlow(), n -> (n, n), tend / 500),
+               ("periodic (Taylor–Green)", TaylorGreenVortex(periodic = true), n -> (n, n), tend / 500),
+               ("free-slip walls (Taylor–Green)", TaylorGreenVortex(), n -> (n, n), tend / 500),
+               ("oscillating wall, free-slip (Stokes)", StokesSecondProblem(), n -> (n, n), tend / 500))
+
 function stretched_mms(; ns = (16, 32, 64, 128), tend = 0.25)
     println("Narrowest and widest cells over the uniform ones' width (n = 64), along x, then along y")
     for (name, sp) in SPACINGS
@@ -30,18 +42,8 @@ function stretched_mms(; ns = (16, 32, 64, 128), tend = 0.25)
         println(rpad(name, 16), w(g.xaxis), "  ", w(g.yaxis))
     end
 
-    # From the exact solution at t = 0 to tend, with the steps of studies/viscosity_mms.jl: the
-    # default for the flows whose exact solutions are steady, tend/500 for those that change in time.
-    cases = (("walls", ManufacturedSolution(generic = true), n -> (n, n), nothing),
-             ("walls, 2 × 1 domain", ManufacturedSolution(generic = true, Lx = 2.0), n -> (2n, n), nothing),
-             ("inflow, outflow, walls (Poiseuille)", PoiseuilleFlow(periodic = false), n -> (2n, n), nothing),
-             ("inflow on every side (Kovasznay)", KovasznayFlow(), n -> (3n ÷ 2, 2n), nothing),
-             ("periodic across, walls (Couette)", CouetteFlow(), n -> (n, n), tend / 500),
-             ("periodic (Taylor–Green)", TaylorGreenVortex(periodic = true), n -> (n, n), tend / 500),
-             ("free-slip walls (Taylor–Green)", TaylorGreenVortex(), n -> (n, n), tend / 500),
-             ("oscillating wall, free-slip (Stokes)", StokesSecondProblem(), n -> (n, n), tend / 500))
     println("\nMAC2 on stretched grids, manufactured solutions (RK3-CN, t = $tend), N = $ns, and on uniform cells")
-    for (name, pb, cells, dt) in cases, (lab, sp) in (SPACINGS..., ("uniform", (;)))
+    for (name, pb, cells, dt) in cases(tend), (lab, sp) in (SPACINGS..., ("uniform", (;)))
         r = mms_convergence(n -> MAC2(cells(n)...; sp...), ns; pb, tend, dt)
         show_orders("$name, $lab, velocity", r.eu, r.order_u)
         show_orders("$name, $lab, pressure", r.ep, r.order_p)
@@ -127,4 +129,58 @@ function stretched_mms(; ns = (16, 32, 64, 128), tend = 0.25)
     end
 end
 
-stretched_mms()
+# The DGSEM of degree p on K × K elements spaced as MAC2's N × N cells, and so on.
+function dgsem_stretched_mms(; ns = (4, 8, 16), p = 3, tend = 0.25)
+    println("\nDGSEM, p = $p, on unequal elements, manufactured solutions (RK3-CN, t = $tend), K = $ns, and on equal ones")
+    for (name, pb, cells, dt) in cases(tend), (lab, sp) in (SPACINGS..., ("uniform", (;)))
+        r = mms_convergence(n -> DGSEM(cells(n)..., p; sp...), ns; pb, tend, dt)
+        show_orders("$name, $lab, velocity", r.eu, r.order_u)
+        show_orders("$name, $lab, pressure", r.ep, r.order_p)
+    end
+    # Elements whose sizes change sharply show their order from more of them.
+    println("\nDGSEM, p = $p, west and north, and maps, K = $(2 .* ns)")
+    for (name, pb, cells, dt) in cases(tend)[[1, 2, 4, 7]], (lab, sp) in SPACINGS[2:3]
+        r = mms_convergence(n -> DGSEM(cells(n)..., p; sp...), 2 .* ns; pb, tend, dt)
+        show_orders("$name, $lab, velocity", r.eu, r.order_u)
+        show_orders("$name, $lab, pressure", r.ep, r.order_p)
+    end
+
+    ms = ManufacturedSolution(generic = true)
+    sides = (south = :neumann, east = :dirichlet, north = :neumann, west = :dirichlet)
+    sc = WithScalars(ms, (; c = manufactured_scalar(ms; sides)))
+    println("\nDGSEM, p = $p, on unequal elements, a transported scalar (walls, t = $tend), K = $ns")
+    for ts in (RK3CN(), RK3()), (lab, sp) in SPACINGS
+        r = mms_convergence(n -> DGSEM(n, p; sp...), ns; pb = sc, ts, tend)
+        show_orders("$(nameof(typeof(ts))), $lab, velocity", r.eu, r.order_u)
+        show_orders("$(nameof(typeof(ts))), $lab, scalar", r.ec.c, r.order_c.c)
+    end
+
+    println("\nDGSEM, p = $p, on unequal elements, a variable viscosity and density (walls, RK3-CN, t = $tend), K = $ns")
+    for (name, pb) in (("Carreau", manufactured_viscosity(ms; viscosity = carreau(ms))),
+                       ("ρ(x, y, t)", manufactured_density(ms; transient = true))), (lab, sp) in SPACINGS
+        r = mms_convergence(n -> DGSEM(n, p; sp...), ns; pb, tend, dt = tend / 500)
+        show_orders("$name, $lab, velocity", r.eu, r.order_u)
+        show_orders("$name, $lab, pressure", r.ep, r.order_p)
+    end
+
+    println("\nDGSEM, p = $p, on unequal elements (both sides), temporal convergence (transient, K = 4, and 8 for RK3-CN)")
+    for ts in (Euler(), AB2(), RK3(), RK3CN())
+        r = mms_temporal_order(DGSEM(ts isa RK3CN ? 8 : 4, p; SPACINGS[1][2]...), ts;
+                               pb = ManufacturedSolution(generic = true, transient = true))
+        show_orders("$(nameof(typeof(ts))), steps $(r.ns)", r.e, r.order)
+        show_orders("$(nameof(typeof(ts))), pressure", r.ep, r.order_p)
+    end
+
+    println("\nStokes' second problem on K × 2K elements, equal or clustered toward the oscillating wall (β = 2), p = $p, t = $tend")
+    for Re in (10.0, 100.0)
+        pb = StokesSecondProblem(; Re)
+        conv(sp) = mms_convergence(n -> DGSEM(n, 2n, p; y = sp), ns .÷ 2; pb, tend, dt = tend / 500)
+        u, c = conv(UniformSpacing()), conv(ClusteredSpacing(2.0; toward = :south))
+        show_orders("Re = $Re, uniform, velocity", u.eu, u.order_u)
+        show_orders("Re = $Re, clustered, velocity", c.eu, c.order_u)
+        println(rpad("Re = $Re, uniform error / clustered error", 64), " ", round.(u.eu ./ c.eu, digits = 1))
+    end
+end
+
+"dgsem" in ARGS || stretched_mms()
+"mac2" in ARGS || dgsem_stretched_mms()
