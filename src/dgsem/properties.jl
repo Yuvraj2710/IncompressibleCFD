@@ -12,13 +12,14 @@
 # the ends), so the stress is symmetric in the nodes' weights. Written as a bilinear form it is the
 # symmetric interior penalty method's, with the penalty ν/(4ω) on [u]² from each side of a face
 # (ν/ω on a :dirichlet end) that the lifting of the jumps into q adds, ω being the weight of the
-# node on it. The penalty added to it makes the whole that of the SIPG Laplacian (line.jl), c ν̄
-# (p + 1)²/h on a face, ν̄ the mean of ν either side and c = 2 for the component normal to the face
-# (whose 2ν u_x takes the jump twice) and 1 for the other, and c ν (p + 1)²/h on a :dirichlet end,
-# less what the lifting adds, (p + 1)²/h - p(p + 1)/(2h) > 0 and (p + 1)/h > 0. With a constant ν
-# the stress is then ν Lv u, the DGSEM's viscous term, plus the part ν ∇(∇·u) takes, so that RK3CN,
-# which solves for ν₀ Lv implicitly and takes the rest explicitly, stays as stable as it does on
-# MAC2 (timestepping.jl). The viscosity model takes the strain rate γ̇ = √(2u_x² + 2v_y² + (u_y +
+# node on it. The penalty added to it makes the whole that of the SIPG Laplacian (line.jl), c ν̄ τ
+# on a face, τ the line's penalty there, ν̄ the mean of ν either side and c = 2 for the component
+# normal to the face (whose 2ν u_x takes the jump twice) and 1 for the other, and c ν τ on a
+# :dirichlet end, less what the lifting adds: with τ = (p + 1)²/h, (p + 1)²/h - p(p + 1)/(2h) > 0 on
+# a face between elements of size h, and on unequal ones the same from each side, and (p + 1)/h > 0
+# on an end. With a constant ν the stress is then ν Lv u, the DGSEM's viscous term, plus the part
+# ν ∇(∇·u) takes, so that RK3CN, which solves for ν₀ Lv implicitly and takes the rest explicitly,
+# stays as stable as it does on MAC2 (timestepping.jl). The viscosity model takes the strain rate γ̇ = √(2u_x² + 2v_y² + (u_y +
 # v_x)²) from the same gradients.
 struct DGViscosity
     ν::Matrix{Float64}          # at the velocity nodes, from the last stress_divergence!
@@ -151,26 +152,30 @@ end
 # lifting adds (above), with the data lo and hi on :dirichlet ends.
 function penalty_x!(S, A, l::DGLine, ν, c, lo, hi)
     N, n, ω = l.N, l.n, l.ω
-    τ = n^2 / l.h
-    σf, σe = c * (τ - 1 / (2ω[1])), c * (τ - 1 / ω[1])
+    σ0, σ1 = c * (l.τ0 - 1 / ω[1]), c * (l.τ1 - 1 / ω[N])
     @inbounds for J in axes(S, 2)
         for (a, b) in faces(l.K, n, l.ends)
-            σ = σf * (ν[a, J] + ν[b, J]) / 2
+            σ = face_penalty(l, a, b, c) * (ν[a, J] + ν[b, J]) / 2
             jump = A[a, J] - A[b, J]
             S[a, J] -= σ * jump / ω[a]
             S[b, J] += σ * jump / ω[b]
         end
-        l.ends[1] === :dirichlet && (S[1, J] -= σe * ν[1, J] * (A[1, J] - lo[J]) / ω[1])
-        l.ends[2] === :dirichlet && (S[N, J] -= σe * ν[N, J] * (A[N, J] - hi[J]) / ω[N])
+        l.ends[1] === :dirichlet && (S[1, J] -= σ0 * ν[1, J] * (A[1, J] - lo[J]) / ω[1])
+        l.ends[2] === :dirichlet && (S[N, J] -= σ1 * ν[N, J] * (A[N, J] - hi[J]) / ω[N])
     end
     return S
 end
 
+# c times the penalty of the face between the traces a and b, less what the lifting adds from
+# either side, 1/(4ω) with the weight of its trace; on equal elements c (τ - 1/(2ω)).
+@inline face_penalty(l::DGLine, a, b, c) =
+    @inbounds(l.ω[a] == l.ω[b] ? c * (l.τ[cld(a, l.n)] - 1 / (2l.ω[a])) : c * (l.τ[cld(a, l.n)] - 1 / (4l.ω[a]) - 1 / (4l.ω[b])))
+
 function penalty_y!(S, A, l::DGLine, ν, c, lo, hi)
     N, n, ω = l.N, l.n, l.ω
-    τ = n^2 / l.h
-    σf, σe = c * (τ - 1 / (2ω[1])), c * (τ - 1 / ω[1])
+    σ0, σ1 = c * (l.τ0 - 1 / ω[1]), c * (l.τ1 - 1 / ω[N])
     for (a, b) in faces(l.K, n, l.ends)
+        σf = face_penalty(l, a, b, c)
         @inbounds for I in axes(S, 1)
             σ = σf * (ν[I, a] + ν[I, b]) / 2
             jump = A[I, a] - A[I, b]
@@ -179,8 +184,8 @@ function penalty_y!(S, A, l::DGLine, ν, c, lo, hi)
         end
     end
     @inbounds for I in axes(S, 1)
-        l.ends[1] === :dirichlet && (S[I, 1] -= σe * ν[I, 1] * (A[I, 1] - lo[I]) / ω[1])
-        l.ends[2] === :dirichlet && (S[I, N] -= σe * ν[I, N] * (A[I, N] - hi[I]) / ω[N])
+        l.ends[1] === :dirichlet && (S[I, 1] -= σ0 * ν[I, 1] * (A[I, 1] - lo[I]) / ω[1])
+        l.ends[2] === :dirichlet && (S[I, N] -= σ1 * ν[I, N] * (A[I, N] - hi[I]) / ω[N])
     end
     return S
 end
@@ -231,7 +236,7 @@ add_pressure_acceleration!(d::DGSEM, ws::DGWorkspace, st::DGState, c) =
 function settle_pressure!(d::DGSEM, ws::DGWorkspace, st::DGState, dt, pb, t; rtol = 1e-11, maxit = 2000)
     df, m = ws.dens, st.mesh
     ρ0 = df.ρ0[]
-    δ = min(m.x.jac, m.y.jac) * (m.x.ξ[2] - m.x.ξ[1])              # the LGL nodes are closest at the ends
+    δ = min(minimum(m.x.jac), minimum(m.y.jac)) * (m.x.ξ[2] - m.x.ξ[1])              # the LGL nodes are closest at the ends
     scale = ρ0 * max(maximum(abs, st.U), maximum(abs, st.V)) * δ / dt
     for k in 1:maxit
         ρ0 * maximum(abs, ws.Φ) <= rtol * max(maximum(abs, st.P), scale) && return k - 1

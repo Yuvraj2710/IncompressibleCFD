@@ -1,5 +1,6 @@
-# Nodal discontinuous Galerkin spectral element method (DGSEM) on a uniform Kx x Ky mesh of the
-# problem's domain [0, Lx] x [0, Ly] (domain(pb)), the elements Lx/Kx by Ly/Ky, the velocity of
+# Nodal discontinuous Galerkin spectral element method (DGSEM) on a Kx x Ky mesh of the problem's
+# domain [0, Lx] x [0, Ly] (domain(pb)), the elements Lx/Kx by Ly/Ky, or spaced along x and y as
+# MAC2's cells are (a Spacing, mac/grid.jl: the faces between elements at L s((e-1)/K)), the velocity of
 # degree p at LGL nodes and the pressure of degree p - 1 at Gauss nodes (line.jl): types, mesh,
 # state, and the problem-data side of the Discretization interface (interface.jl). The 1D operators
 # are in line.jl, the 2D ones in operators.jl, and the transported scalars' in scalars.jl.
@@ -10,14 +11,26 @@ struct DGSEM <: Discretization
     ξ::Vector{Float64}          # LGL nodes on [-1, 1]
     w::Vector{Float64}          # LGL quadrature weights
     D::Matrix{Float64}          # D[i, j] = l_j'(ξ_i) on the reference element
+    x::Spacing                  # spacing of the elements along x
+    y::Spacing                  # and along y
 end
 
-function DGSEM(Kx::Int, Ky::Int, p::Int)
+function DGSEM(Kx::Int, Ky::Int, p::Int; x::Spacing = UniformSpacing(), y::Spacing = UniformSpacing())
     Kx >= 1 && Ky >= 1 || throw(ArgumentError("need at least one element along each side"))
+    element_faces(x, Kx, 1.0, :west, :east)             # checks the spacings
+    element_faces(y, Ky, 1.0, :south, :north)
     ξ, w = lgl_nodes_weights(p)
-    return DGSEM(Kx, Ky, p, ξ, w, derivative_matrix(ξ))
+    return DGSEM(Kx, Ky, p, ξ, w, derivative_matrix(ξ), x, y)
 end
-DGSEM(K::Int, p::Int) = DGSEM(K, K, p)
+DGSEM(K::Int, p::Int; kw...) = DGSEM(K, K, p; kw...)
+
+# The faces of K elements across [0, L] spaced as s, along the direction from the side lo to hi:
+# nothing for equal sizes (DGLine's default), else those of MAC2's cells (mac/grid.jl).
+element_faces(::UniformSpacing, K, L, lo, hi) = nothing
+function element_faces(s::Spacing, K, L, lo, hi)
+    a = axis(s, K, L, Closed(), Closed(), (lo, hi))
+    return a.f
+end
 supports_domain(::DGSEM, Lx, Ly) = true
 
 # The boundary conditions are imposed on every side (boundary_conditions.jl), weakly: in the
@@ -44,19 +57,20 @@ end
 function mesh(d::DGSEM, pb)
     (Lx, Ly), bcs = domain(pb), boundary_conditions(pb)
     lines = DGLine[]
-    line(K, L, ends) = find_line!(lines, d, K, L, ends)
+    fx, fy = element_faces(d.x, d.Kx, Lx, :west, :east), element_faces(d.y, d.Ky, Ly, :south, :north)
+    line(K, L, ends, f) = find_line!(lines, d, K, L, ends, f)
     normal(lo, hi) = (normal_end(grid_end(lo)), normal_end(grid_end(hi)))      # as MAC2 (mac/boundary.jl)
     tangential(lo, hi) = (tangential_end(lo), tangential_end(hi))
-    return DGMesh(line(d.Kx, Lx, normal(bcs.west, bcs.east)), line(d.Ky, Ly, normal(bcs.south, bcs.north)),
-                  line(d.Kx, Lx, tangential(bcs.west, bcs.east)), line(d.Ky, Ly, tangential(bcs.south, bcs.north)))
+    return DGMesh(line(d.Kx, Lx, normal(bcs.west, bcs.east), fx), line(d.Ky, Ly, normal(bcs.south, bcs.north), fy),
+                  line(d.Kx, Lx, tangential(bcs.west, bcs.east), fx), line(d.Ky, Ly, tangential(bcs.south, bcs.north), fy))
 end
 
-# The line of K elements across [0, L] ending as ends: one of lines if one is, else a new one, added
-# to them.
-function find_line!(lines, d::DGSEM, K, L, ends)
-    i = findfirst(l -> (l.K, l.L, l.ends) == (K, L, ends), lines)
+# The line of K elements across [0, L] ending as ends, with the faces f (nothing: of equal sizes):
+# one of lines if one is, else a new one, added to them.
+function find_line!(lines, d::DGSEM, K, L, ends, f)
+    i = findfirst(l -> (l.K, l.L, l.ends) == (K, L, ends) && (f === nothing ? all(==(l.h[1]), l.h) : l.f == f), lines)
     i === nothing || return lines[i]
-    push!(lines, DGLine(K, L, d.ξ, d.w, d.D, ends))
+    push!(lines, DGLine(K, L, d.ξ, d.w, d.D, ends; f))
     return lines[end]
 end
 
@@ -80,8 +94,8 @@ function scalar_lines(d::DGSEM, pb, m::DGMesh)
     (Lx, Ly), lines = domain(pb), DGLine[m.x, m.y, m.xt, m.yt]
     return map(scalars(pb)) do s
         b = s.bcs
-        x = find_line!(lines, d, d.Kx, Lx, (scalar_end(b.west), scalar_end(b.east)))
-        y = find_line!(lines, d, d.Ky, Ly, (scalar_end(b.south), scalar_end(b.north)))
+        x = find_line!(lines, d, d.Kx, Lx, (scalar_end(b.west), scalar_end(b.east)), element_faces(d.x, d.Kx, Lx, :west, :east))
+        y = find_line!(lines, d, d.Ky, Ly, (scalar_end(b.south), scalar_end(b.north)), element_faces(d.y, d.Ky, Ly, :south, :north))
         DGScalar(x, y, zeros(x.N), zeros(y.N), zeros(x.N), zeros(y.N))
     end
 end
@@ -264,23 +278,18 @@ function centerlines(d::DGSEM, st::DGState)
 end
 
 # B's values along the middle of the line a, B's first dimension, at the nodes of the line b, its
-# second. The middle is a face between elements when a has an even number of them (the two traces
-# are averaged) and runs through element centres when odd (interpolated); along it, the two nodes on
-# each face between elements are averaged and the wall nodes dropped.
+# second, the polynomials there (line_weights: on a face between elements the mean of the two
+# traces); along it, the two nodes on each face between elements are averaged and the wall nodes
+# dropped.
 function line_profile(a::DGLine, b::DGLine, B)
-    if iseven(a.K)
-        k = (a.K ÷ 2) * a.n
-        L = (B[k, :] .+ B[k + 1, :]) ./ 2
-    else
-        L = vec(interpolation_matrix(a.ξ, [0.0]) * B[element((a.K + 1) ÷ 2, a.n), :])
-    end
+    L = vec(line_weights(a, a.L / 2)' * B)
     n, pts, vals = b.n, Float64[], Float64[]
     for e in 1:b.K
         o = (e - 1) * n
         for j in 2:n-1
             push!(pts, b.x[o + j]); push!(vals, L[o + j])
         end
-        e < b.K && (push!(pts, e * b.h); push!(vals, (L[o + n] + L[o + n + 1]) / 2))
+        e < b.K && (push!(pts, b.f[e + 1]); push!(vals, (L[o + n] + L[o + n + 1]) / 2))
     end
     return pts, vals
 end
@@ -293,15 +302,34 @@ point_value(st::DGState, A, x, y) = dot(line_weights(st.mesh.x, x), A, line_weig
 # The weights over the line's N nodes that evaluate the polynomial at x: the Lagrange basis of the
 # element holding x, or the mean of both elements' at a face between two.
 function line_weights(l::DGLine, x)
-    0 <= x <= l.L || throw(ArgumentError("$x is outside the line [0, $(l.L)]"))
-    K, n, t = l.K, l.n, x * l.K / l.L
-    r = round(Int, t)
-    es = isapprox(t, r; atol = 1e-12) && 0 < r < K ? (r, r + 1) : (min(floor(Int, t) + 1, K),)
+    es, ξ = holding(l, x)
     w = zeros(l.N)
     for e in es
-        w[element(e, n)] .+= vec(interpolation_matrix(l.ξ, [2 * (t - e + 1) - 1])) ./ length(es)
+        w[element(e, l.n)] .+= vec(interpolation_matrix(l.ξ, [ξ(e)])) ./ length(es)
     end
     return w
+end
+
+# The elements of the line l that hold x, the one it lies in or both on a face between two (to
+# 1e-12 of the elements' size), and x's position on the reference element [-1, 1] of element e.
+function holding(l::DGLine, x)
+    0 <= x <= l.L || throw(ArgumentError("$x is outside the line [0, $(l.L)]"))
+    K = l.K
+    if all(==(l.h[1]), l.h)                             # equal elements, in units of their size
+        t = x * K / l.L
+        r = round(Int, t)
+        es = isapprox(t, r; atol = 1e-12) && 0 < r < K ? (r, r + 1) : (min(floor(Int, t) + 1, K),)
+        return es, e -> 2 * (t - e + 1) - 1
+    end
+    e = clamp(searchsortedlast(l.f, x), 1, K)
+    if e < K && isapprox(x, l.f[e + 1]; atol = 1e-12 * l.h[e])
+        es = (e, e + 1)
+    elseif e > 1 && isapprox(x, l.f[e]; atol = 1e-12 * l.h[e])
+        es = (e - 1, e)
+    else
+        es = (e,)
+    end
+    return es, e -> 2 * (x - l.f[e]) / l.h[e] - 1
 end
 
 # The state's mesh must cover the problem's domain for the errors to mean anything.

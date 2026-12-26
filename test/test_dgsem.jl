@@ -166,6 +166,57 @@ const DG_ENDS = ((:dirichlet, :dirichlet), (:dirichlet, :neumann), (:neumann, :d
     end
 end
 
+# The same on elements of unequal sizes, the largest 10 times the smallest, under every pair of
+# ends: R Π = I, the divergence the gradient's adjoint, SIPG symmetric and definite as on equal
+# elements, the strong-form derivative and the operators exact on the polynomials of degree p, and
+# the polynomials evaluated exactly between nodes and on the faces (line_weights).
+dg_line(f::AbstractVector, p, ends = (:dirichlet, :dirichlet)) =
+    (d = DGSEM(length(f) - 1, p); ICFD.DGLine(length(f) - 1, f[end], d.ξ, d.w, d.D, ends; f))
+@testset "DGSEM 1D operators on elements of unequal sizes" begin
+    for L in (1.0, 2.5), p in (1, 3, 5), ends in DG_ENDS
+        f = L .* [0.0, 0.05, 0.3, 0.45, 0.95, 1.0]
+        l = dg_line(f, p, ends)
+        valued, open = :dirichlet in ends, :neumann in ends
+        @test l.h ≈ diff(f) && l.x[1] == 0 && l.x[end] ≈ L && all(0 .< l.xp .< L)
+        @test sum(l.ω) ≈ L && sum(l.ωp) ≈ L
+        @test l.R * l.Π ≈ LA.I
+        @test l.ωp .* l.Dv ≈ -(l.ω .* l.G)'
+        A = -(l.ω .* l.Lv)
+        @test maximum(abs, A - A') < 1e-12 * maximum(abs, A)
+        λ = LA.eigvals(LA.Symmetric((A + A') / 2))
+        @test minimum(λ) > (valued ? 1e-3 : -1e-12 * maximum(λ))
+        x = l.x
+        ends[1] === :periodic || @test maximum(abs, l.Dc * x .^ p .- p .* x .^ (p - 1)) < 1e-12 * l.ρc * L^p
+        if ends == (:dirichlet, :dirichlet)
+            @test maximum(abs, l.Lv * (2 .+ 3x) .+ 2 .* l.lo .+ (2 + 3L) .* l.hi) < 1e-9 * l.ρv
+            p >= 2 && @test maximum(abs, l.Lv * x .^ 2 .+ L^2 .* l.hi .- 2) < 1e-9 * l.ρv
+        end
+        open || @test maximum(abs, l.G * ones(l.Np)) < 1e-14 * l.ρv * L
+        for y in (0.0, 0.2L, f[3], 0.7L, L)
+            @test LA.dot(ICFD.line_weights(l, y), x .^ p) ≈ y^p atol = 1e-13 * L^p
+        end
+    end
+    # Exact on the polynomials that meet the ends, as on equal elements.
+    for p in (3, 4), L in (1.0, 2.5)
+        f = L .* [0.0, 0.1, 0.25, 0.6, 1.0]
+        x, xp = dg_line(f, p).x, dg_line(f, p).xp
+        for (ends, u, lap, P, dP) in (((:dirichlet, :neumann), x .* (2L .- x), -2.0, L .- xp, -1.0),
+                                      ((:neumann, :dirichlet), L^2 .- x .^ 2, -2.0, xp, 1.0),
+                                      ((:neumann, :neumann), x .^ 2 .* (3L .- 2x), 6L .- 12x, xp .* (L .- xp), L .- 2x))
+            l = dg_line(f, p, ends)
+            @test maximum(abs, l.Lv * u .- lap) < 1e-12 * l.ρv
+            @test maximum(abs, l.G * P .- dP) < 1e-12 * l.ρv * L
+        end
+    end
+    # The faces of equal elements give the line of equal elements, to rounding.
+    d = DGSEM(4, 3)
+    a, b = dg_line(4, 3), dg_line(collect(0:4) ./ 4, 3)
+    @test a.x ≈ b.x && a.ω ≈ b.ω && a.G ≈ b.G && a.Dv ≈ b.Dv && a.Lv ≈ b.Lv && a.τ ≈ b.τ
+    for f in ([0.0, 0.5], [0.0, 0.6, 0.5, 1.0], [0.1, 0.5, 1.0], [0.0, 0.5, 0.9])
+        @test_throws ArgumentError ICFD.DGLine(2, 1.0, d.ξ, d.w, d.D; f)
+    end
+end
+
 # The manufactured velocity (A = 1, steady) and its exact terms at the nodes of the mesh m.
 function mms_terms(m, pb)
     terms = map(CartesianIndices((m.x.N, m.y.N))) do I

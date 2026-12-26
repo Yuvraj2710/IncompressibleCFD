@@ -112,9 +112,9 @@ function convect_x!(C, W, Q, l::DGLine, lo, hi)
     periodic = l.ends[1] === :periodic
     @inbounds for J in 1:size(C, 2)
         for o in 0:n:N-n, m in 1:n
-            Wm, Qm = W[o+m, J], Q[o+m, J]
+            Wm, Qm, e = W[o+m, J], Q[o+m, J], o ÷ n + 1
             @simd for i in 1:n                         # ½ Σ_m D_im (W_m Q_m + W_i Q_m)
-                C[o+i, J] += 0.5 * Dj[i, m] * Qm * (Wm + W[o+i, J])
+                C[o+i, J] += 0.5 * Dj[i, m, e] * Qm * (Wm + W[o+i, J])
             end
         end
         for a in n:n:N-n
@@ -141,7 +141,7 @@ end
 function convect_y!(C, W, Q, l::DGLine, lo, hi)
     n, N, Dj, ω, Nx = l.n, l.N, l.Dj, l.ω, size(C, 1)
     @inbounds for o in 0:n:N-n, j in 1:n, m in 1:n
-        c = 0.5 * Dj[j, m]
+        c = 0.5 * Dj[j, m, o ÷ n + 1]
         J, M = o + j, o + m
         @simd for I in 1:Nx
             C[I, J] += c * Q[I, M] * (W[I, M] + W[I, J])

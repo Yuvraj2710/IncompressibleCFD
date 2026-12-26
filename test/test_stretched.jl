@@ -1,6 +1,7 @@
 # Stretched grids (src/mac/grid.jl): the spacings and the axes they build, the dense lines of the
 # solver layer against MAC2's kernels on them, kinetic energy conservation, flows a stretched grid
-# cannot disturb, and manufactured solutions through every kind of side.
+# cannot disturb, and manufactured solutions through every kind of side; and the DGSEM's elements
+# spaced alike (src/dgsem/line.jl, whose operators test_dgsem.jl checks on unequal elements).
 
 const BOTH = ClusteredSpacing(1.5)
 
@@ -214,4 +215,76 @@ end
     run(sp) = mms_convergence(n -> MAC2(n, 2n; y = sp), (16, 32, 64); pb, tend = 0.25, dt = 0.25 / 500)
     u, c = run(UniformSpacing()), run(ClusteredSpacing(2.0; toward = :south))
     @test all(>(1.95), c.order_u) && all(c.eu .< u.eu ./ 10)              # 13.6 to 14.8 times observed
+end
+
+# The DGSEM's elements take the faces MAC2's cells would; uniform spacing is the default bit for
+# bit, and the spacings refuse what they refuse on MAC2.
+@testset "the DGSEM's elements follow the spacings" begin
+    pb = PoiseuilleFlow(periodic = false)
+    d = DGSEM(8, 6, 3; x = BOTH, y = ClusteredSpacing(2.0; toward = :south))
+    m, g = ICFD.mesh(d, pb), Grid(8, 6, ICFD.domain(pb)...; x = BOTH, y = ClusteredSpacing(2.0; toward = :south))
+    @test m.x.f == g.xaxis.f && m.y.f == g.yaxis.f && m.xt.f == m.x.f && m.yt.f == m.y.f
+    @test m.x.h ≈ diff(m.x.f) && issorted(m.y.h) && m.x.h[1] < m.x.h[4]
+    @test all(l -> l.f == m.y.f, (ICFD.scalar_lines(d, WithScalars(pb, (; c = manufactured_scalar(pb))), m)[1].y,))
+    @test occursin("toward :south, :north or :both", errmsg(() -> DGSEM(8, 3; y = ClusteredSpacing(1.0; toward = :west))))
+    @test occursin("toward :west, :east or :both", errmsg(() -> DGSEM(8, 3; x = ClusteredSpacing(1.0; toward = :north))))
+    @test occursin("onto itself", errmsg(() -> DGSEM(8, 3; x = MappedSpacing(ξ -> 2ξ))))
+    ms = manufactured_density(manufactured_viscosity(ManufacturedSolution(generic = true)); transient = true)
+    for (pb, ts) in ((ms, RK3CN()), (WithScalars(pb, (; c = manufactured_scalar(pb))), AB2()))
+        a = simulate(pb, DGSEM(4, 3, 3), ts; maxit = 5).state
+        b = simulate(pb, DGSEM(4, 3, 3; x = UniformSpacing(), y = UniformSpacing()), ts; maxit = 5).state
+        c = simulate(pb, DGSEM(4, 3, 3; x = MappedSpacing(identity), y = MappedSpacing(identity)), ts; maxit = 5).state
+        @test a.U == b.U && a.V == b.V && a.P == b.P && a.C == b.C
+        @test maximum(abs, a.U .- c.U) < 1e-10 && maximum(abs, a.P .- c.P) < 1e-9
+    end
+end
+
+@testset "a DGSEM step on unequal elements allocates nothing" begin
+    function step_allocs(pb, d, ts)
+        st, ws = ICFD.initial_state(d, pb), ICFD.workspace(d, pb, ts)
+        tw = ICFD.TimeWorkspace(ICFD.velocity(st), ICFD.scalar_fields(st),
+                                ICFD.has_variable_density(pb) ? ICFD.pressure(st) : nothing)
+        ICFD.advance!(st, tw, ws, d, pb, ts, 1, 0.0, 1e-3)
+        ICFD.advance!(st, tw, ws, d, pb, ts, 2, 1e-3, 1e-3)
+        first = @allocated ICFD.advance!(st, tw, ws, d, pb, ts, 1, 2e-3, 1e-3)
+        return first + @allocated ICFD.advance!(st, tw, ws, d, pb, ts, 2, 3e-3, 1e-3)
+    end
+    poiseuille = PoiseuilleFlow(periodic = false)
+    for pb in (WithScalars(poiseuille, (; c = manufactured_scalar(poiseuille))),
+               manufactured_density(manufactured_viscosity(ManufacturedSolution(generic = true)))), ts in (AB2(), RK3CN())
+        @test step_allocs(pb, DGSEM(3, 2, 3; x = BOTH, y = ClusteredSpacing(2.0; toward = :south)), ts) == 0
+    end
+end
+
+# Order p + 1 at p = 3 on elements clustered toward both sides or laid out by a map of one's own:
+# walls with a transported scalar under Dirichlet and Neumann sides, a variable viscosity and
+# density, an inflow with an outflow (Poiseuille's flow, to rounding) and inflow on every side
+# (studies/stretched_mms.jl). Elements clustered strongly toward one side take more of them to
+# show their order: β = 2 toward the west and north gives 2.98 from 8 to 16 elements on the
+# Taylor–Green vortex between free-slip walls, and 4.01 from 16 to 32 (uniform: 4.10).
+@testset "the DGSEM converges at p + 1 on unequal elements" begin
+    ms = ManufacturedSolution(generic = true)
+    sc = WithScalars(ms, (; c = manufactured_scalar(ms; sides = (south = :neumann, east = :dirichlet, north = :neumann, west = :dirichlet))))
+    ν, U = ICFD.viscosity(ms), ICFD.velocity_scale(ms)
+    carreau = Carreau(zero_shear = 2ν, infinite_shear = 0.2ν, time = 1 / U, index = 0.5)
+    mapped = MappedSpacing(ξ -> ξ^2 * (3 - 2ξ) * 0.6 + 0.4ξ)
+    r = mms_convergence(n -> DGSEM(n, 3; x = BOTH, y = BOTH), (4, 8, 16); pb = sc, tend = 0.25)
+    @test r.order_u[end] > 4 && r.order_p[end] > 4.5 && r.order_c.c[end] > 4.2      # 4.14, 4.79 and 4.44 observed
+    pb = manufactured_density(manufactured_viscosity(ms; viscosity = carreau); transient = true)
+    r = mms_convergence(n -> DGSEM(n, 3; x = mapped, y = BOTH), (4, 8, 16); pb, tend = 0.25)
+    @test r.order_u[end] > 3.8 && r.order_p[end] > 3.3                               # 4.02 and 3.57
+    r = mms_convergence(n -> DGSEM(n, 2n, 3; x = BOTH, y = BOTH), (4, 8, 16); pb = KovasznayFlow(), tend = 0.25)
+    @test r.order_u[end] > 4.2 && r.order_p[end] > 2.9                               # 4.39 and 3.14
+    r = mms_convergence(n -> DGSEM(2n, n, 3; y = ClusteredSpacing(2.0)), (2, 4); pb = PoiseuilleFlow(periodic = false), tend = 0.25)
+    @test all(<(1e-13), r.eu)                                                         # 3e-15 at most
+end
+
+# Elements clustered toward a thin layer resolve it with fewer of them, as MAC2's cells do: Stokes'
+# second problem, its layer √(2ν/ω) = 0.18 deep, with the elements clustered toward the oscillating
+# wall, is about five times as accurate as on equal elements, and still of order p + 1.
+@testset "clustered elements resolve a thin layer" begin
+    pb = StokesSecondProblem()
+    run(sp) = mms_convergence(n -> DGSEM(n, 2n, 3; y = sp), (2, 4, 8); pb, tend = 0.25, dt = 0.25 / 500)
+    u, c = run(UniformSpacing()), run(ClusteredSpacing(2.0; toward = :south))
+    @test all(>(4.3), c.order_u) && all(c.eu .< u.eu ./ 4)                           # 4.41 and 4.86, 4.5 to 5.1 times
 end

@@ -130,9 +130,9 @@ function scalar_convect_x!(K, W, C, l::DGLine, glo, ghi)
     n, N, Dj, ω = l.n, l.N, l.Dj, l.ω
     @inbounds for J in 1:size(K, 2)
         for o in 0:n:N-n, i in 1:n
-            ci, wi, a = C[o+i, J], W[o+i, J], 0.0
+            ci, wi, a, e = C[o+i, J], W[o+i, J], 0.0, o ÷ n + 1
             @simd for m in 1:n
-                a += Dj[i, m] * (W[o+m, J] + wi) * (C[o+m, J] - ci)
+                a += Dj[i, m, e] * (W[o+m, J] + wi) * (C[o+m, J] - ci)
             end
             K[o+i, J] += a / 2
         end
@@ -167,7 +167,7 @@ end
 function scalar_convect_y!(K, W, C, l::DGLine, glo, ghi)
     n, N, Dj, ω, Nx = l.n, l.N, l.Dj, l.ω, size(K, 1)
     @inbounds for o in 0:n:N-n, j in 1:n, m in 1:n
-        d, J, M = Dj[j, m] / 2, o + j, o + m
+        d, J, M = Dj[j, m, o ÷ n + 1] / 2, o + j, o + m
         @simd for I in 1:Nx
             K[I, J] += d * (W[I, M] + W[I, J]) * (C[I, M] - C[I, J])
         end
@@ -282,7 +282,8 @@ add_nodal_buoyancy!(Fu, Fv, C, ::Nothing) = nothing
 # The derivative of the scalar `name` along the outward normal of `side`, at the nodes along it in
 # order: the flux through the side that the scalar's Laplacian takes (line.jl). On a Dirichlet side
 # it is the derivative of the trace less τ times its departure from the side's value (Nitsche's
-# penalty, τ = (p + 1)²/h, h the elements' size across the side), on a Neumann side the side's data.
+# penalty, τ = (p + 1)²/h, h the size across the side of the elements there), on a Neumann side the
+# side's data.
 # Each is exact for a linear scalar, and what the Laplacian takes out of the scalar is their
 # integral along the sides, Σ ω q (the weights along the side): so at a steady state of a scalar
 # without sources that crosses the sides only by diffusion, as through a box's walls, the fluxes
@@ -299,7 +300,7 @@ function wall_gradient(st::DGState, name::Symbol, side::Symbol)
     kind === :neumann && return copy(g)
     n, N = l.n, l.N
     k, r, s = hi ? (N, N-n+1:N, 1.0) : (1, 1:n, -1.0)      # the end node, its element's nodes, the normal
-    D, τ = view(l.Dj, hi ? n : 1, :), n^2 / l.h
+    D, τ = view(l.Dj, hi ? n : 1, :, hi ? l.K : 1), hi ? l.τ1 : l.τ0
     return [s * dot(D, across ? view(C, r, j) : view(C, j, r)) - τ * ((across ? C[k, j] : C[j, k]) - g[j])
             for j in eachindex(g)]
 end

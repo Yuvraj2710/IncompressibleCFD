@@ -1,4 +1,5 @@
-# The one-dimensional operators of the DGSEM, on a line of K elements across [0, L]. The velocity
+# The one-dimensional operators of the DGSEM, on a line of K elements across [0, L], of equal sizes
+# or not (the faces between them anywhere, in order). The velocity
 # has degree p, at the p + 1 LGL nodes of each element, numbered element by element, N = K(p + 1)
 # in all: every face between two elements holds two velocity nodes, the traces either side. The
 # pressure has degree p - 1, at the p Gauss nodes of each element, Np = Kp in all. Equal degrees
@@ -34,22 +35,25 @@
 #       g₀ lo + g₁ hi for the values g₀ at 0 and g₁ at L (lo or hi is zero at an end of another
 #       kind). With the penalty (p + 1)²/h, ω Lv is symmetric and negative semidefinite up to p = 10
 #       at least (0.8 times that penalty is not definite, from p = 10 on), definite unless both
-#       ends are :neumann or :periodic.
+#       ends are :neumann or :periodic. Between elements of sizes h₁ and h₂ the penalty is
+#       (p + 1)²(1/h₁ + 1/h₂)/2, each side's share of it as large against its own size as on equal
+#       elements, and on an end (p + 1)²/h of the element there.
 # The length L scales them as it scales x: ω and ωp by L, G, Dv and ρc by 1/L, Lv, lo, hi and ρv by
 # 1/L², while Π and R do not change.
 struct DGLine
     K::Int                      # elements
     L::Float64                  # length, the line being [0, L]
-    h::Float64                  # element size, L / K
+    f::Vector{Float64}          # the faces 1 … K + 1 of the elements, from 0 to L
+    h::Vector{Float64}          # the elements' sizes
     n::Int                      # velocity nodes per element, p + 1
     N::Int                      # velocity nodes on the line, K(p + 1)
     Np::Int                     # pressure nodes on the line, Kp
-    jac::Float64                # the elements' Jacobian, h/2
+    jac::Vector{Float64}        # the elements' Jacobians, h/2
     ends::Tuple{Symbol, Symbol} # how the line ends at 0 and at L: :dirichlet, :neumann or :periodic
     ξ::Vector{Float64}          # LGL nodes on the reference element [-1, 1]
-    Dj::Matrix{Float64}         # derivative within an element, D/jac
+    Dj::Array{Float64, 3}       # derivative within element e, D/jac[e], in Dj[:, :, e]
     x::Vector{Float64}          # velocity node coordinates
-    ω::Vector{Float64}          # and weights, jac w_i (LGL)
+    ω::Vector{Float64}          # and weights, jac[e] w_i (LGL)
     xp::Vector{Float64}         # pressure node coordinates
     ωp::Vector{Float64}         # and weights (Gauss)
     Π::Matrix{Float64}          # N x Np
@@ -58,6 +62,10 @@ struct DGLine
     Dv::Matrix{Float64}         # Np x N
     Dc::Matrix{Float64}         # N x N
     Lv::Matrix{Float64}         # N x N
+    τ::Vector{Float64}          # the penalty on the face after element e (K: the face at L = 0 on a
+                                # periodic line), and on the ends
+    τ0::Float64
+    τ1::Float64
     lo::Vector{Float64}         # response of the Laplacian to the value 1 at x = 0 (a :dirichlet end)
     hi::Vector{Float64}         # and at x = L
     ρv::Float64                 # spectral radius of Lv
@@ -66,25 +74,31 @@ end
 
 element(e, n) = (e - 1) * n + 1:e * n           # the nodes of element e
 
-function DGLine(K::Int, L::Real, ξ, w, D, ends::Tuple{Symbol, Symbol} = (:dirichlet, :dirichlet))
+# K elements of equal sizes L/K, or with the faces f, f[1] = 0 to f[K + 1] = L.
+function DGLine(K::Int, L::Real, ξ, w, D, ends::Tuple{Symbol, Symbol} = (:dirichlet, :dirichlet);
+                f::Union{Nothing, AbstractVector{<:Real}} = nothing)
     K >= 1 || throw(ArgumentError("need at least one element, not $K"))
     0 < L < Inf || throw(ArgumentError("the length must be positive and finite, not $L"))
+    f === nothing || length(f) == K + 1 && f[1] == 0 && f[end] ≈ L && all(>(0), diff(f)) ||
+        throw(ArgumentError("the faces of $K elements on [0, $L] increase from 0 to $L, K + 1 of them; got $f"))
     all(in(LINE_ENDS), ends) || throw(ArgumentError("a line ends in :neumann, :dirichlet or :periodic; got $ends"))
     (ends[1] === :periodic) == (ends[2] === :periodic) ||
         throw(ArgumentError("a periodic line is periodic at both ends; got $ends"))
     n = length(ξ)
-    p, N, h = n - 1, K * n, Float64(L) / K
-    jac = h / 2
+    p, N = n - 1, K * n
+    h = f === nothing ? fill(Float64(L) / K, K) : diff(Float64.(f))
+    f = f === nothing ? [(e - 1) * h[1] for e in 1:K+1] : collect(Float64, f)
+    jac = h ./ 2
     ξg, wg = gauss_nodes_weights(p)
-    x = [(e - 1) * h + (ξ[i] + 1) * jac for e in 1:K for i in 1:n]
-    ω = repeat(jac .* w, K)
-    xp = [(e - 1) * h + (ξg[k] + 1) * jac for e in 1:K for k in 1:p]
-    ωp = repeat(jac .* wg, K)
-    Dj = D ./ jac
+    x = [f[e] + (ξ[i] + 1) * jac[e] for e in 1:K for i in 1:n]
+    ω = [jac[e] * w[i] for e in 1:K for i in 1:n]
+    xp = [f[e] + (ξg[k] + 1) * jac[e] for e in 1:K for k in 1:p]
+    ωp = [jac[e] * wg[k] for e in 1:K for k in 1:p]
+    Dj = stack(D ./ jac[e] for e in 1:K)
     # gradient and divergence of degree-p fields at the velocity nodes
     Gv = zeros(N, N)
     for e in 1:K
-        Gv[element(e, n), element(e, n)] .= Dj
+        Gv[element(e, n), element(e, n)] .= view(Dj, :, :, e)
     end
     for (a, b) in faces(K, n, ends)     # central flux: the correction ({p} - p) n / ω at each trace
         Gv[a, a] -= 0.5 / ω[a];  Gv[a, b] += 0.5 / ω[a]
@@ -102,15 +116,16 @@ function DGLine(K::Int, L::Real, ξ, w, D, ends::Tuple{Symbol, Symbol} = (:diric
         Π[element(e, n), element(e, p)] .= Πe
     end
     R = (Π' .* ω') ./ ωp
-    τ = n^2 / h
-    lap(u, g0, g1) = sipg(u, g0, g1, D, w, jac, K, τ, ends)
+    τ = [(h1 = h[e]; h2 = h[mod1(e + 1, K)]; h1 == h2 ? n^2 / h1 : n^2 * (1 / h1 + 1 / h2) / 2) for e in 1:K]
+    τ0, τ1 = n^2 / h[1], n^2 / h[K]
+    lap(u, g0, g1) = sipg(u, g0, g1, D, w, jac, K, τ, τ0, τ1, ends)
     E = Matrix(1.0I, N, N)
     Lv = reduce(hcat, (lap(E[:, k], 0.0, 0.0) for k in 1:N))
     r = sqrt.(ω)
     ρv = maximum(abs, eigvals(Symmetric(r .* Lv ./ r')))
     ρc = maximum(abs, eigvals(upwind_advection(Dj, ω, n, K)))
-    return DGLine(K, L, h, n, N, K * p, jac, ends, collect(Float64, ξ), Dj, x, ω, xp, ωp, Π, R, Gv * Π, R * Dvv, Dc, Lv,
-                  lap(zeros(N), 1.0, 0.0), lap(zeros(N), 0.0, 1.0), ρv, ρc)
+    return DGLine(K, L, f, h, n, N, K * p, jac, ends, collect(Float64, ξ), Dj, x, ω, xp, ωp, Π, R, Gv * Π, R * Dvv, Dc, Lv,
+                  τ, τ0, τ1, lap(zeros(N), 1.0, 0.0), lap(zeros(N), 0.0, 1.0), ρv, ρc)
 end
 
 # The faces between elements, each as the traces (a, b) either side of it, a behind: on a periodic
@@ -124,33 +139,34 @@ faces(K, n, ends) = ((e * n, mod(e * n, K * n) + 1) for e in 1:(ends[1] === :per
 # [u] = u⁻ - u⁺ across a face (- on the left), ∂ₙ the derivative along the end's outward normal. A
 # :neumann end adds nothing (∂ₙu = 0 there), and a periodic line's face at L = 0 is one of the faces.
 # The volume integral is exact with the LGL quadrature (u'v' has degree 2p - 2).
-function sipg(u, g0, g1, D, w, jac, K, τ, ends)
+function sipg(u, g0, g1, D, w, jac, K, τ, τ0, τ1, ends)
     n = length(w)
     N = n * K
     r, du = zeros(N), zeros(N)
     for e in 1:K
         b = element(e, n)
-        du[b] .= (D * u[b]) ./ jac
+        du[b] .= (D * u[b]) ./ jac[e]
         r[b] .-= D' * (w .* du[b])                  # -∫ u'v' = -Σ_k jac w_k u'_k v'_k
     end
     for (a, b) in faces(K, n, ends)
+        ea, eb = cld(a, n), cld(b, n)
         jump, avg = u[a] - u[b], (du[a] + du[b]) / 2
-        r[a] += avg - τ * jump
-        r[b] -= avg - τ * jump
-        r[element(cld(a, n), n)] .+= (jump / 2 / jac) .* D[n, :]
-        r[element(cld(b, n), n)] .+= (jump / 2 / jac) .* D[1, :]
+        r[a] += avg - τ[ea] * jump
+        r[b] -= avg - τ[ea] * jump
+        r[element(ea, n)] .+= (jump / 2 / jac[ea]) .* D[n, :]
+        r[element(eb, n)] .+= (jump / 2 / jac[eb]) .* D[1, :]
     end
     if ends[2] === :dirichlet
         j1 = u[N] - g1                              # x = L, outward normal +1
-        r[N] += du[N] - τ * j1
-        r[element(K, n)] .+= (j1 / jac) .* D[n, :]
+        r[N] += du[N] - τ1 * j1
+        r[element(K, n)] .+= (j1 / jac[K]) .* D[n, :]
     end
     if ends[1] === :dirichlet
         j0 = u[1] - g0                              # x = 0, outward normal -1
-        r[1] += -du[1] - τ * j0
-        r[element(1, n)] .-= (j0 / jac) .* D[1, :]
+        r[1] += -du[1] - τ0 * j0
+        r[element(1, n)] .-= (j0 / jac[1]) .* D[1, :]
     end
-    return r ./ (jac .* repeat(w, K))
+    return r ./ [jac[e] * w[i] for e in 1:K for i in 1:n]
 end
 
 # The convection operator's linear part at the velocity 1 on a periodic line: d/dx with the upwind
@@ -160,7 +176,7 @@ function upwind_advection(Dj, ω, n, K)
     N = n * K
     A = zeros(N, N)
     for e in 1:K
-        A[element(e, n), element(e, n)] .= Dj
+        A[element(e, n), element(e, n)] .= view(Dj, :, :, e)
     end
     for e in 1:K                        # into the first node b of the next element: (u_a - u_b) / ω
         a, b = e * n, mod(e * n, N) + 1

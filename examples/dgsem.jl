@@ -8,15 +8,9 @@ using IncompressibleCFD
 using IncompressibleCFD.LinearAlgebra: dot
 const ICFD = IncompressibleCFD
 
-# The elements of a line that hold x: the one it lies in, or both on a face between two, and x's
-# position on the reference element [−1, 1] of element e.
-function holding(l, x)
-    0 <= x <= l.L || throw(ArgumentError("x = $x is outside [0, $(l.L)]"))
-    t = x * l.K / l.L
-    r = round(Int, t)
-    es = isapprox(t, r; atol = 1e-12) && 0 < r < l.K ? (r, r + 1) : (min(floor(Int, t) + 1, l.K),)
-    return es, e -> 2 * (t - e + 1) - 1
-end
+# The elements of a line that hold x, the one it lies in or both on a face between two, and x's
+# position on the reference element [−1, 1] of element e: ICFD.holding.
+const holding = ICFD.holding
 
 # Weights over a line's nodes that give, at x, the derivative (k = 1) of the line's polynomial or
 # its integral from 0 (k = −1).
@@ -25,7 +19,7 @@ function dg_weights(l, x, k)
     n, w = l.n, zeros(l.N)
     if k == 1
         for e in es
-            w[ICFD.element(e, n)] .+= vec(ICFD.interpolation_matrix(l.ξ, [ξ(e)]) * l.Dj) ./ length(es)
+            w[ICFD.element(e, n)] .+= vec(ICFD.interpolation_matrix(l.ξ, [ξ(e)]) * l.Dj[:, :, e]) ./ length(es)
         end
     elseif k == -1
         e = last(es)
@@ -34,7 +28,7 @@ function dg_weights(l, x, k)
         end
         g, gw = ICFD.gauss_nodes_weights(n)                     # exact on [−1, ξ] for degree p
         s = ξ(e)
-        w[ICFD.element(e, n)] .= vec(((s + 1) / 2 * l.jac .* gw)' * ICFD.interpolation_matrix(l.ξ, (s + 1) / 2 .* (g .+ 1) .- 1))
+        w[ICFD.element(e, n)] .= vec(((s + 1) / 2 * l.jac[e] .* gw)' * ICFD.interpolation_matrix(l.ξ, (s + 1) / 2 .* (g .+ 1) .- 1))
     else
         throw(ArgumentError("k must be 1 or -1; got $k"))
     end
@@ -50,7 +44,7 @@ end
 function derivative_matrix(l)
     D = zeros(l.N, l.N)
     for e in 1:l.K
-        D[ICFD.element(e, l.n), ICFD.element(e, l.n)] .= l.Dj
+        D[ICFD.element(e, l.n), ICFD.element(e, l.n)] .= view(l.Dj, :, :, e)
     end
     return D
 end
@@ -93,14 +87,14 @@ end
 
 # The extremum of a field over the mesh m's domain, fs(xs, ys) giving its values on the grid of
 # points xs × ys: from the best of the nodes, the best of 21 × 21 points over the window about it,
-# the window shrinking fourfold each time from twice the elements' size (the extremum lies within a
-# spacing of the best point, a twentieth of the window, so within the next). NaNs if the best node
-# is on a side.
+# the window shrinking fourfold each time from twice the largest element's size (the extremum lies
+# within a spacing of the best point, a twentieth of the window, so within the next). NaNs if the
+# best node is on a side.
 function dg_extremum2(fs, m, pick)
     I, J = Tuple(pick(fs(m.x.x, m.y.x)))
     x, y = m.x.x[I], m.y.x[J]
     0 < x < m.x.L && 0 < y < m.y.L || return (value = NaN, x = NaN, y = NaN)
-    a, b = m.x.h, m.y.h
+    a, b = maximum(m.x.h), maximum(m.y.h)
     for _ in 1:25
         xs = range(max(x - a, 0.0), min(x + a, m.x.L), length = 21)
         ys = range(max(y - b, 0.0), min(y + b, m.y.L), length = 21)
