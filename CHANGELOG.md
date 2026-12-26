@@ -13,6 +13,20 @@ the release notes.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-26
+
+Geometry, high Reynolds numbers, performance and 3D (the roadmap's Phase 6, steps 20 to 23) on
+MAC2: bodies immersed in the grid by a sharp-interface immersed boundary method, at rest or turning,
+validated on a cylinder in a fluid turning rigidly, an exact solution, and on Schäfer & Turek's
+cylinder in a channel; two 2D benchmarks at high Reynolds numbers, Clercx & Bruneau's dipole–wall
+collision up to Re = 5000 and the lid-driven cavity's Hopf bifurcation, its critical Reynolds
+number within 0.03% of Auteri, Parolini & Quartapelle's; multithreading, a run giving the same bits
+on any number of threads, with a BenchmarkTools suite; and MAC2 in 3D with large-eddy simulation by
+the Smagorinsky, WALE, Vreman and dynamic Smagorinsky models, converging at second order on the
+Arnold–Beltrami–Childress flow and manufactured solutions and validated on the turbulent channel at
+Re_τ = 180 and the cubic lid-driven cavity at Re = 12 000. MAC4 and the DGSEM refuse immersed bodies
+and problems in 3D.
+
 ### Added
 
 - Immersed bodies (roadmap step 20): bodies whose surfaces need not follow the grid,
@@ -730,7 +744,8 @@ later.
   Botella & Peyret (1998) at Re = 1000, with its reference data and a CI check; numerical studies
   in `studies/`.
 
-[Unreleased]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/Yuvraj2710/IncompressibleCFD/compare/v0.5.0...v0.6.0
