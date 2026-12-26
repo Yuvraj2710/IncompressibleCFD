@@ -766,6 +766,22 @@ times smaller than AB2's:
 
 ![Temporal order](results/temporal_order.png)
 
+**The pressure in time.** The pressure a (sub)step finds, as the multiplier that makes its velocity
+solenoidal, balances its explicit terms, which stand for their mean over it, so it stands for the
+pressure's mean over it: a second-order approximation of the pressure at the time the explicit terms
+are centred at (halfway through the step for AB2, at 5/6 of it for RK3 and RK3-CN, at its start for
+Euler), and only a first-order one at the step's end, whatever the scheme, as Sanderse & Koren
+(2012) show for explicit Runge–Kutta methods. So after every step `simulate` leaves in the state the
+pressure extrapolated to the step's end from the last two steps' (MAC2's bodies' forces with it),
+and starts each step from the scheme's own, which leaves the velocity as it was, bit for bit. With
+the forcing varying in time as above, the state's pressure converges at second order with AB2, RK3
+and RK3-CN (2.00, 2.01 and 2.01) and at first order with Euler, as its velocity does (1.05);
+likewise on MAC4, the DGSEM and stretched cells, and with buoyancy and a variable viscosity or
+density (orders 1.96 to 2.06 on the smallest steps, and 1.05 with Euler), and the tests check it
+with a phase field too. RK3's pressure stays second order, an order below its velocity; a pressure
+solve at the step's end, from the velocity there, would give it the velocity's order (Sanderse &
+Koren).
+
 **Fourth order (MAC4).** The manufactured solution above is even or odd about every wall and its
 pressure has zero normal derivative there, so a wall treatment that is exact only for such fields
 (a reflection ghost, say) would pass it unnoticed. `ManufacturedSolution(generic = true)` has no
@@ -897,8 +913,8 @@ bit.
 
 | Sides | velocity orders | pressure orders |
 |---|---|---|
-| an inflow and an outflow, periodic across | 4.55, 4.97 | 3.44, 3.72 |
-| a moving no-slip wall and a free-slip wall, periodic across | 4.40, 4.78 | 4.35, 3.85 |
+| an inflow and an outflow, periodic across | 4.55, 4.97 | 3.44, 3.83 |
+| a moving no-slip wall and a free-slip wall, periodic across | 4.40, 4.78 | 4.36, 3.87 |
 
 Exchanging x and y gives the same errors to rounding. The tests check the DGSEM's operators as
 they check MAC2's, under the same ten combinations of sides: the viscous solve inverts its
@@ -1024,7 +1040,7 @@ through every kind of side (errors at N = 128, orders from N = 64):
 
 Kovasznay's order is that of its constant viscosity (1.90), and the periodic Taylor–Green vortex
 in the Carreau fluid converges faster than second order on these grids. The pressure converges at
-second order too (orders 1.91 to 2.02 from N = 64), except where an inflow meets another side. As
+second order too (orders 1.91 to 2.01 from N = 64), except where an inflow meets another side. As
 with a constant viscosity, it is first order there (0.98 to 1.05), and second order a quarter of
 the shorter side away from every corner (1.88 to 2.00). Couette's and Stokes' flows shear along a
 single direction, so the Carreau fluid's viscosity varies only across them and their pressure
@@ -1095,9 +1111,9 @@ four (k₀ = 3.06 and ε₀ = 84.0 set the fields' scales; [studies/kepsilon_mms
 
 | N | velocity | order | pressure | order | k | order | ε | order |
 |---|---|---|---|---|---|---|---|---|
-| 16 | 1.228e-1 | | 1.506 | | 6.781e-2 | | 1.264 | |
-| 32 | 2.900e-2 | 2.08 | 3.668e-1 | 2.04 | 1.350e-2 | 2.33 | 3.537e-1 | 1.84 |
-| 64 | 7.420e-3 | 1.97 | 9.140e-2 | 2.00 | 3.271e-3 | 2.05 | 9.541e-2 | 1.89 |
+| 16 | 1.228e-1 | | 1.505 | | 6.781e-2 | | 1.264 | |
+| 32 | 2.900e-2 | 2.08 | 3.666e-1 | 2.04 | 1.350e-2 | 2.33 | 3.537e-1 | 1.84 |
+| 64 | 7.420e-3 | 1.97 | 9.137e-2 | 2.00 | 3.271e-3 | 2.05 | 9.541e-2 | 1.89 |
 | 128 | 1.860e-3 | 2.00 | 2.286e-2 | 2.00 | 7.074e-4 | 2.21 | 2.192e-2 | 2.12 |
 
 k and ε lag the flow by a step and are first order in time. The manufactured solution is steady,
@@ -1120,22 +1136,22 @@ MAC2 converges at second order in all four on uniform grids and on grids cluster
 
 | Model, grid | N | velocity | order | pressure | order | k | order | ε̃ | order |
 |---|---|---|---|---|---|---|---|---|---|
-| Launder–Sharma, uniform | 16 | 2.957e-3 | | 7.674e-5 | | 2.055e-3 | | 2.432e-3 | |
-| | 32 | 8.659e-4 | 1.77 | 2.095e-5 | 1.87 | 5.552e-4 | 1.89 | 4.898e-4 | 2.31 |
-| | 64 | 2.305e-4 | 1.91 | 5.164e-6 | 2.02 | 1.466e-4 | 1.92 | 1.262e-4 | 1.96 |
+| Launder–Sharma, uniform | 16 | 2.957e-3 | | 7.675e-5 | | 2.055e-3 | | 2.432e-3 | |
+| | 32 | 8.659e-4 | 1.77 | 2.096e-5 | 1.87 | 5.552e-4 | 1.89 | 4.898e-4 | 2.31 |
+| | 64 | 2.305e-4 | 1.91 | 5.165e-6 | 2.02 | 1.466e-4 | 1.92 | 1.262e-4 | 1.96 |
 | | 128 | 5.934e-5 | 1.96 | 1.270e-6 | 2.02 | 3.726e-5 | 1.98 | 3.386e-5 | 1.90 |
-| Launder–Sharma, clustered | 16 | 1.015e-3 | | 8.074e-5 | | 2.471e-3 | | 3.083e-3 | |
-| | 32 | 2.900e-4 | 1.81 | 2.486e-5 | 1.70 | 6.961e-4 | 1.83 | 7.516e-4 | 2.04 |
-| | 64 | 7.461e-5 | 1.96 | 6.410e-6 | 1.96 | 1.869e-4 | 1.90 | 1.952e-4 | 1.95 |
-| | 128 | 1.874e-5 | 1.99 | 1.602e-6 | 2.00 | 4.756e-5 | 1.97 | 5.144e-5 | 1.92 |
-| Chien, uniform | 16 | 2.942e-3 | | 2.292e-5 | | 2.030e-3 | | 1.960e-3 | |
-| | 32 | 8.637e-4 | 1.77 | 6.000e-6 | 1.93 | 5.391e-4 | 1.91 | 4.698e-4 | 2.06 |
+| Launder–Sharma, clustered | 16 | 1.015e-3 | | 8.071e-5 | | 2.471e-3 | | 3.083e-3 | |
+| | 32 | 2.900e-4 | 1.81 | 2.487e-5 | 1.70 | 6.961e-4 | 1.83 | 7.516e-4 | 2.04 |
+| | 64 | 7.461e-5 | 1.96 | 6.411e-6 | 1.96 | 1.869e-4 | 1.90 | 1.952e-4 | 1.95 |
+| | 128 | 1.874e-5 | 1.99 | 1.603e-6 | 2.00 | 4.756e-5 | 1.97 | 5.144e-5 | 1.92 |
+| Chien, uniform | 16 | 2.942e-3 | | 2.287e-5 | | 2.030e-3 | | 1.960e-3 | |
+| | 32 | 8.637e-4 | 1.77 | 5.998e-6 | 1.93 | 5.391e-4 | 1.91 | 4.698e-4 | 2.06 |
 | | 64 | 2.302e-4 | 1.91 | 1.501e-6 | 2.00 | 1.416e-4 | 1.93 | 1.210e-4 | 1.96 |
-| | 128 | 5.930e-5 | 1.96 | 3.776e-7 | 1.99 | 3.600e-5 | 1.98 | 3.262e-5 | 1.89 |
+| | 128 | 5.930e-5 | 1.96 | 3.775e-7 | 1.99 | 3.600e-5 | 1.98 | 3.262e-5 | 1.89 |
 | Chien, clustered | 16 | 7.409e-4 | | 2.075e-5 | | 2.346e-3 | | 2.512e-3 | |
-| | 32 | 2.064e-4 | 1.84 | 6.071e-6 | 1.77 | 6.570e-4 | 1.84 | 6.813e-4 | 1.88 |
+| | 32 | 2.064e-4 | 1.84 | 6.072e-6 | 1.77 | 6.570e-4 | 1.84 | 6.813e-4 | 1.88 |
 | | 64 | 5.297e-5 | 1.96 | 1.598e-6 | 1.93 | 1.750e-4 | 1.91 | 1.770e-4 | 1.94 |
-| | 128 | 1.332e-5 | 1.99 | 4.068e-7 | 1.97 | 4.451e-5 | 1.98 | 4.686e-5 | 1.92 |
+| | 128 | 1.332e-5 | 1.99 | 4.069e-7 | 1.97 | 4.451e-5 | 1.98 | 4.686e-5 | 1.92 |
 
 That takes ghosts beyond the walls exact for the y² at which k and ε̃ vanish there: the mirror
 image would make the diffusive flux through the wall 2νk/Δy instead of zero, an error of order one
@@ -1156,18 +1172,18 @@ state to t = 0.5 ([studies/komega_sa_mms.jl](studies/komega_sa_mms.jl)):
 
 | Model | N | velocity | order | pressure | order | k or ν̃ | order | ω | order |
 |---|---|---|---|---|---|---|---|---|---|
-| k-ω | 16 | 1.286e-1 | | 1.524 | | 5.641e-2 | | 5.345 | |
-| | 32 | 2.932e-2 | 2.13 | 3.658e-1 | 2.06 | 1.180e-2 | 2.26 | 1.604 | 1.74 |
-| | 64 | 7.481e-3 | 1.97 | 9.081e-2 | 2.01 | 2.875e-3 | 2.04 | 3.874e-1 | 2.05 |
+| k-ω | 16 | 1.286e-1 | | 1.523 | | 5.641e-2 | | 5.345 | |
+| | 32 | 2.932e-2 | 2.13 | 3.655e-1 | 2.06 | 1.180e-2 | 2.26 | 1.604 | 1.74 |
+| | 64 | 7.481e-3 | 1.97 | 9.078e-2 | 2.01 | 2.875e-3 | 2.04 | 3.874e-1 | 2.05 |
 | | 128 | 1.873e-3 | 2.00 | 2.272e-2 | 2.00 | 6.507e-4 | 2.14 | 8.075e-2 | 2.26 |
-| SST | 16 | 1.283e-1 | | 1.529 | | 4.948e-2 | | 4.879 | |
-| | 32 | 2.931e-2 | 2.13 | 3.676e-1 | 2.06 | 1.165e-2 | 2.09 | 1.473 | 1.73 |
-| | 64 | 7.474e-3 | 1.97 | 9.133e-2 | 2.01 | 2.719e-3 | 2.10 | 3.497e-1 | 2.07 |
+| SST | 16 | 1.283e-1 | | 1.527 | | 4.948e-2 | | 4.879 | |
+| | 32 | 2.931e-2 | 2.13 | 3.674e-1 | 2.06 | 1.165e-2 | 2.09 | 1.473 | 1.73 |
+| | 64 | 7.474e-3 | 1.97 | 9.130e-2 | 2.01 | 2.719e-3 | 2.10 | 3.497e-1 | 2.07 |
 | | 128 | 1.870e-3 | 2.00 | 2.285e-2 | 2.00 | 5.894e-4 | 2.21 | 7.367e-2 | 2.25 |
-| Spalart–Allmaras | 16 | 2.757e-1 | | 7.473e-1 | | 4.229e-2 | | | |
-| | 32 | 9.163e-2 | 1.59 | 4.020e-1 | 0.89 | 8.349e-3 | 2.34 | | |
-| | 64 | 2.358e-2 | 1.96 | 1.138e-1 | 1.82 | 1.921e-3 | 2.12 | | |
-| | 128 | 5.883e-3 | 2.00 | 2.862e-2 | 1.99 | 4.638e-4 | 2.05 | | |
+| Spalart–Allmaras | 16 | 2.757e-1 | | 7.454e-1 | | 4.229e-2 | | | |
+| | 32 | 9.163e-2 | 1.59 | 4.060e-1 | 0.88 | 8.349e-3 | 2.34 | | |
+| | 64 | 2.358e-2 | 1.96 | 1.144e-1 | 1.83 | 1.921e-3 | 2.12 | | |
+| | 128 | 5.883e-3 | 2.00 | 2.869e-2 | 2.00 | 4.638e-4 | 2.05 | | |
 
 The tests also check the models' constants, eddy viscosities and blending functions, the fields'
 default conditions, the wall distances to the sides and to solid blocks, ω's sublayer value in the
@@ -1185,12 +1201,12 @@ N = 64; [studies/buoyant_turbulence_mms.jl](studies/buoyant_turbulence_mms.jl)):
 
 | Model | velocity | order | pressure | order | k or ν̃ | order | ε or ω | order | c | order |
 |---|---|---|---|---|---|---|---|---|---|---|
-| k-ε | 8.486e-5 | 2.01 | 4.786e-5 | 1.99 | 4.843e-5 | 2.09 | 4.998e-5 | 2.13 | 4.018e-4 | 2.00 |
-| Launder–Sharma | 1.048e-4 | 2.00 | 6.685e-5 | 1.99 | 3.632e-5 | 2.02 | 4.136e-5 | 1.92 | 4.712e-4 | 2.00 |
-| Chien | 1.045e-4 | 2.00 | 6.661e-5 | 1.99 | 3.732e-5 | 2.01 | 4.051e-5 | 1.92 | 4.713e-4 | 2.00 |
-| k-ω | 8.187e-5 | 2.00 | 4.985e-5 | 1.99 | 4.221e-5 | 2.12 | 3.034e-3 | 2.25 | 3.952e-4 | 2.00 |
-| SST | 8.182e-5 | 2.00 | 4.988e-5 | 1.99 | 4.071e-5 | 2.16 | 3.001e-3 | 2.25 | 3.951e-4 | 2.00 |
-| Spalart–Allmaras | 1.021e-4 | 2.00 | 6.465e-5 | 1.99 | 2.160e-6 | 2.37 | | | 4.532e-4 | 2.00 |
+| k-ε | 8.486e-5 | 2.01 | 4.788e-5 | 1.99 | 4.843e-5 | 2.09 | 4.998e-5 | 2.13 | 4.018e-4 | 2.00 |
+| Launder–Sharma | 1.048e-4 | 2.00 | 6.689e-5 | 1.99 | 3.632e-5 | 2.02 | 4.136e-5 | 1.92 | 4.712e-4 | 2.00 |
+| Chien | 1.045e-4 | 2.00 | 6.666e-5 | 1.99 | 3.732e-5 | 2.01 | 4.051e-5 | 1.92 | 4.713e-4 | 2.00 |
+| k-ω | 8.187e-5 | 2.00 | 4.987e-5 | 1.99 | 4.221e-5 | 2.12 | 3.034e-3 | 2.25 | 3.952e-4 | 2.00 |
+| SST | 8.182e-5 | 2.00 | 4.991e-5 | 1.99 | 4.071e-5 | 2.16 | 3.001e-3 | 2.25 | 3.951e-4 | 2.00 |
+| Spalart–Allmaras | 1.021e-4 | 2.00 | 6.470e-5 | 1.99 | 2.160e-6 | 2.37 | | | 4.532e-4 | 2.00 |
 
 The tests also check the turbulent diffusion of a scalar against the Laplacian and a cell computed
 by hand, the buoyancy's production and C3 along, across and at 45° to gravity, the cavity's
@@ -1210,8 +1226,8 @@ vortex), and MAC2 converges at second order (errors at N = 128, orders from N = 
 
 | Flow | velocity | order | pressure | order | φ | order |
 |---|---|---|---|---|---|---|
-| between walls (the generic transient flow) | 1.786e-3 | 2.00 | 1.993e-2 | 2.00 | 1.028e-4 | 2.02 |
-| across periodic sides (the Taylor–Green vortex) | 1.454e-5 | 2.00 | 3.587e-4 | 2.02 | 1.794e-4 | 2.00 |
+| between walls (the generic transient flow) | 1.786e-3 | 2.00 | 1.991e-2 | 2.00 | 1.028e-4 | 2.02 |
+| across periodic sides (the Taylor–Green vortex) | 1.454e-5 | 2.00 | 3.797e-4 | 2.00 | 1.794e-4 | 2.00 |
 
 The tests also check MAC2's Cahn–Hilliard terms against their limits and its implicit solve against
 them, uniform, stretched and periodic, the order in time, that a drop at rest comes to rest to
@@ -1227,8 +1243,8 @@ t = 0.5 as above, and MAC2 converges at second order (errors at N = 128, orders 
 
 | Flow | velocity | order | pressure | order | φ | order |
 |---|---|---|---|---|---|---|
-| between walls (the generic transient flow) | 2.132e-3 | 2.00 | 1.655e-1 | 2.01 | 1.204e-4 | 2.03 |
-| across periodic sides (the Taylor–Green vortex) | 1.233e-5 | 1.99 | 4.094e-3 | 2.01 | 1.790e-4 | 2.00 |
+| between walls (the generic transient flow) | 2.132e-3 | 2.00 | 1.653e-1 | 2.01 | 1.204e-4 | 2.03 |
+| across periodic sides (the Taylor–Green vortex) | 1.233e-5 | 1.99 | 4.142e-3 | 2.00 | 1.790e-4 | 2.00 |
 
 The tests also check the fluids' density and viscosity against φ, the default step, that the first
 projection settled by conjugate gradients agrees with the one repeated until it settles (within
@@ -1380,13 +1396,13 @@ by RK3-CN at its default step (max-norm errors on n³ cells, n = 8, 16, 32;
 
 | Flow | u | orders | p | orders |
 |---|---|---|---|---|
-| Beltrami, RK3-CN | 4.17e-4, 1.12e-4, 2.86e-5 | 1.89, 1.97 | 1.39e-1, 3.70e-2, 9.20e-3 | 1.91, 2.01 |
-| Beltrami, RK3 | 4.17e-4, 1.12e-4, 2.86e-5 | 1.89, 1.97 | 1.39e-1, 3.72e-2, 9.33e-3 | 1.90, 2.00 |
-| manufactured, uniform cells | 0.868, 0.215, 0.0537 | 2.02, 2.00 | 4.18, 0.945, 0.225 | 2.15, 2.07 |
+| Beltrami, RK3-CN | 4.17e-4, 1.12e-4, 2.86e-5 | 1.89, 1.97 | 1.40e-1, 3.75e-2, 9.47e-3 | 1.90, 1.98 |
+| Beltrami, RK3 | 4.17e-4, 1.12e-4, 2.86e-5 | 1.89, 1.97 | 1.40e-1, 3.75e-2, 9.47e-3 | 1.90, 1.98 |
+| manufactured, uniform cells | 0.868, 0.215, 0.0537 | 2.02, 2.00 | 4.18, 0.945, 0.224 | 2.14, 2.07 |
 | manufactured, clustered cells (β = 1.2) | 1.95, 0.407, 0.102 | 2.26, 1.99 | 12.6, 3.78, 0.915 | 1.73, 2.05 |
-| manufactured, 2:1:1.5 box, 2n × n × 3n/2 cells | 0.741, 0.163, 0.0406 | 2.19, 2.00 | 2.65, 0.671, 0.167 | 1.98, 2.00 |
-| eddy viscosity, uniform cells | 0.771, 0.198, 0.0502 | 1.96, 1.98 | 6.10, 1.33, 0.323 | 2.20, 2.04 |
-| eddy viscosity, clustered cells | 1.29, 0.346, 0.0868 | 1.90, 1.99 | 15.0, 4.49, 1.08 | 1.74, 2.06 |
+| manufactured, 2:1:1.5 box, 2n × n × 3n/2 cells | 0.741, 0.163, 0.0406 | 2.19, 2.00 | 2.65, 0.670, 0.167 | 1.98, 2.00 |
+| eddy viscosity, uniform cells | 0.771, 0.198, 0.0502 | 1.96, 1.98 | 6.10, 1.32, 0.323 | 2.20, 2.04 |
+| eddy viscosity, clustered cells | 1.29, 0.346, 0.0868 | 1.90, 1.99 | 15.0, 4.48, 1.08 | 1.74, 2.06 |
 
 The last two rows add a prescribed eddy viscosity, from 0.1 to 0.3 against ν = 0.1 and varying along
 every direction, through the stress of large-eddy simulation, the force adjusted so that the
@@ -1537,6 +1553,12 @@ projection         apply_bc!, project!, update_pressure!         at the end time
                                                                   with a volume fraction, every projection)
 step's end         advect_interface!(half = 2)                   (a volume fraction, once per step: the second half)
 ```
+
+The pressure a step leaves is its mean over its last (sub)step. After each step `simulate` puts in
+the state the pressure, and MAC2's bodies' forces, extrapolated to the step's end from the last two
+steps', and gives the next step back the scheme's own, which the pattern above takes (`pressure_lag`
+in [src/timestepping.jl](src/timestepping.jl), [src/driver.jl](src/driver.jl); see [the pressure in
+time](#verification)).
 
 MAC2, MAC4 and the DGSEM take their direct solves from one solver layer,
 [src/mac/solvers.jl](src/mac/solvers.jl). Their pressure and viscous operators are separable,
@@ -1697,6 +1719,7 @@ element, and takes only `DenseLine` and `FastDiag` from the solver layer.
    | `supports_phase_field(d, pb)`, `phase_field_terms!(N, B, d, ws, st, pb, t)`, `implicit_phase_field!(d, ws, st, h, a, pb, t)` and `add_capillary_force!(F, d, ws, st, pb, t)` | optional, for phase fields: N = M∇²(λφ³/ε²), returning its largest diffusivity, and B = ∇⁴φ; φ ← (I − h(a − Mλ/ε²)∇² + hMλ∇⁴)⁻¹φ; F += μ∇φ; without them, problems with a phase field are refused | the five-point Laplacian twice, the implicit part one solve by fast transforms; the force on the faces, μ the mean of the two cells either side | refused |
    | `supports_volume_of_fluid(d, pb)` and `advect_interface!(d, ws, st, pb, dt, half)` | optional, for a volume fraction: c advected over dt/2 with the state's velocity, at the step's start (`half = 1`) and end (`half = 2`); its surface tension through `add_capillary_force!`; without them, problems with a volume fraction are refused | PLIC segments with the mixed Youngs-centred normal, Weymouth & Yue's split sweeps, x then y and y then x; height-function curvature and balanced-force tension at the faces; a level set in flux form by SSP Runge–Kutta, reinitialized, its curvature from the inverted profile | refused |
    | `supports_bodies(d, pb)` | optional: true if it immerses `bodies(pb)`; without it, problems with bodies are refused | forcing points next to the surfaces, tied to them by interpolation along the normals, their forces found with the pressure in the projection (`project!`, `add_pressure_gradient!` and `update_pressure!` carry them) | refused |
+   | `multipliers(st)` | optional: the state's arrays that a step finds as it finds the pressure, as multipliers of its constraints, which `simulate` extrapolates to the step's end; without it, the pressure alone | the pressure and the immersed bodies' forces | the pressure |
    | `supports_variable_viscosity(d, pb)`, `stress_divergence!(S, d, ws, st, pb, t)` and `update_pressure_variable!(d, ws, st, pb)` | optional, for a `viscosity_model(pb)`: S = ∇·[2ν S(u)] with ν from the model, returning the largest ν; RK3CN's p += ρ0(φ − (θ/2)∇·u*), θ = 2ν/ρ where p lives (ρ = ρ0 = 1 without a density); without them, problems with a model are refused | normal stresses at the cell centres, shear stresses at the nodes, each with the model's viscosity there; θ at the cell centres | the default, constant viscosity |
    | `supports_turbulence(d, pb)`, `advance_turbulence!(d, ws, st, pb, t, dt)` and `turbulence_error(d, st, pb, t)` | optional, for a `TurbulenceModel`, which is also a viscosity model and so needs the variable viscosity's methods: the model's fields advanced from t − dt to t after the flow's step, returning their residual U max\|Δf\|/(dt max\|f\|); their max errors against exact fields; without them, problems with a turbulence model are refused | k and ε at the cell centres with a ghost layer, explicit in substeps but for their point-implicit destruction, wall functions on no-slip walls; the low-Reynolds-number models' diffusion across y implicit | refused |
    | `supports_variable_density(d, pb)`, `update_density!(d, ws, st, pb, t)`, `divide_by_density!(F, d, ws, st)`, `add_pressure_acceleration!(d, ws, st, c)`, `settle_pressure!(d, ws, st, dt, pb, t; rtol)` and `update_pressure_variable!(d, ws, st, pb)` | optional, for a `density_model(pb)`: the density at t, keeping the one before, returning the least; F ./= ρ; u += c(1/ρ)∇p with the pressure term's density; the run's first projection, and with a volume fraction every one, repeated until it is the one with the coefficient 1/ρ, to the relative tolerance `rtol`; RK3CN's p += ρ0(φ − (θ/2)∇·u*), θ = ν/ρ where p lives (2ν/ρ with a viscosity model); without them, problems with a model are refused | ρ at the cell centres, a face taking the mean of the two cells either side, and the pressure term the mean of the (sub)step's start and end | the default, constant density |
@@ -1707,7 +1730,7 @@ element, and takes only `DenseLine` and `FastDiag` from the solver layer.
 
    ```julia
    mms_convergence(K -> DGSEM(K, 3), (4, 8, 16))             # observed orders against the exact solution
-   mms_temporal_order(DGSEM(8, 3), RK3())                    # each scheme's temporal order
+   mms_temporal_order(DGSEM(8, 3), RK3())                    # the orders in time, velocity and pressure
    simulate(LidDrivenCavity(Re = 1000.0), DGSEM(16, 4), RK3CN(); tol = 1e-6)
    ```
 

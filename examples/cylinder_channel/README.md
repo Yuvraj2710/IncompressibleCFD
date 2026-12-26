@@ -64,8 +64,8 @@ exact flow around a cylinder, [studies/turning_cylinder.jl](../../studies/turnin
 
 | D/h | C_D min | C_D max | C_L min | C_L max | St |
 |---|---|---|---|---|---|
-| 20 | 3.1254 | 3.1554 | −0.6769 | 0.6456 | 0.30311 |
-| 40 | 3.1688 | 3.2252 | −0.9342 | 0.9003 | 0.30210 |
+| 20 | 3.1254 | 3.1554 | −0.6770 | 0.6458 | 0.30311 |
+| 40 | 3.1688 | 3.2253 | −0.9342 | 0.9004 | 0.30210 |
 | 80 | 3.1662 | 3.2270 | −0.9975 | 0.9629 | 0.30185 |
 | level 6 | 3.1569 | 3.2200 | −1.0206 | 0.9859 | 0.30188 |
 
@@ -77,17 +77,17 @@ at about second order, its maximum 34.5%, 8.7% and 2.3% below FEATFLOW's on the 
 
 | D/h | C_D,max | t | C_L,max | t | Δp(8) |
 |---|---|---|---|---|---|
-| 20 | 2.9727 | 3.9275 | 0.2629 | 6.2350 | −0.1088 |
-| 40 | 2.9695 | 3.9339 | 0.4244 | 5.7109 | −0.1128 |
-| 80 | 2.9569 | 3.9357 | 0.4624 | 5.6982 | −0.1122 |
+| 20 | 2.9727 | 3.9271 | 0.2630 | 6.2345 | −0.1089 |
+| 40 | 2.9695 | 3.9337 | 0.4244 | 5.7107 | −0.1128 |
+| 80 | 2.9569 | 3.9356 | 0.4624 | 5.6981 | −0.1122 |
 | level 6 | 2.9438 | 3.9366 | 0.4775 | 5.6928 | −0.1115 |
 
-On D/h = 80 the drag's maximum is within 0.44% of FEATFLOW's and comes 0.0008 earlier, the lift's
-maximum is 3.2% below theirs and 0.0054 later, and Δp(8) is within 0.6%. The lift's maximum comes
+On D/h = 80 the drag's maximum is within 0.44% of FEATFLOW's and comes 0.0010 earlier, the lift's
+maximum is 3.2% below theirs and 0.0053 later, and Δp(8) is within 0.6%. The lift's maximum comes
 after the inflow's, as the vortices shed from the cylinder grow while the inflow slows; on D/h = 20
 they grow more slowly, and the lift's largest swing, 45% low, is the next one, at t = 6.23. The
-times of the maxima converge at an order of about 1.7: the drag's 0.0090, 0.0027 and 0.0008 early,
-the lift's 0.0181 and 0.0054 late on D/h = 40 and 80.
+times of the maxima converge at an order of about 1.7: the drag's 0.0095, 0.0029 and 0.0010 early,
+the lift's 0.0179 and 0.0053 late on D/h = 40 and 80.
 
 ## Running
 
