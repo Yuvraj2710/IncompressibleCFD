@@ -62,10 +62,9 @@ ICFD.viscosity_model(::BadModel) = (x, y, t, γ̇) -> 0.01
 
 @testset "a discretization refuses a variable viscosity it does not support" begin
     pb = WithViscosity(LidDrivenCavity(), Bingham(viscosity = 0.01, yield_stress = 0.1, regularization = 300))
-    for d in (MAC4(8), DGSEM(2, 2))
-        @test occursin("does not support a variable viscosity", errmsg(() -> simulate(pb, d, RK3CN(); maxit = 1)))
-    end
-    @test simulate(pb, MAC2(8), RK3CN(); maxit = 1).iters == 1
+    @test occursin("does not support a variable viscosity", errmsg(() -> simulate(pb, MAC4(8), RK3CN(); maxit = 1)))
+    @test occursin("(MAC2 and the DGSEM do)", errmsg(() -> simulate(pb, MAC4(8), RK3CN(); maxit = 1)))
+    @test all(d -> simulate(pb, d, RK3CN(); maxit = 1).iters == 1, (MAC2(8), DGSEM(2, 2)))
     @test occursin("must return a ViscosityModel", errmsg(() -> simulate(BadModel(), MAC2(8), RK3CN(); maxit = 1)))
     # an explicit scheme's default step needs the model's bounds
     shear = WithViscosity(LidDrivenCavity(), PowerLaw(consistency = 0.01, index = 1.5))
@@ -121,7 +120,7 @@ end
     end
 end
 
-@testset "a MAC2 step with a variable viscosity allocates nothing" begin
+@testset "a MAC2 or DGSEM step with a variable viscosity allocates nothing" begin
     function step_allocs(pb, d, ts)
         st, ws = ICFD.initial_state(d, pb), ICFD.workspace(d, pb, ts)
         tw = ICFD.TimeWorkspace(ICFD.velocity(st), ICFD.scalar_fields(st))
@@ -133,6 +132,7 @@ end
     heated = WithViscosity(DifferentiallyHeatedCavity(Ra = 1e4), Carreau(zero_shear = 0.02, time = 1.0, index = 0.5))
     for pb in (bingham, outflow, heated), ts in (Euler(), AB2(), RK3(), RK3CN())
         @test step_allocs(pb, MAC2(8), ts) == 0
+        @test step_allocs(pb, DGSEM(3, 2, 3), ts) == 0
     end
 end
 
@@ -211,5 +211,96 @@ end
         r = mms_temporal_order(MAC2(ts isa RK3CN ? 32 : 8), ts; pb)
         @test abs(r.order[end] - p) < 0.15
         @test abs(r.order_p[end] - 2) < 0.15            # the pressure: 2.00 and 2.00 observed
+    end
+end
+
+# The DGSEM's stress (src/dgsem/properties.jl). With a constant ν it is ν Lv u, the DGSEM's viscous
+# term, on a shear u = (f(y), 0) with data uniform along the walls, whose ∇(∇·u) then vanishes, f
+# being no polynomial; with ν varying by ±50% it is symmetric in the nodes' weights but next to a :neumann end, negative on every side, and
+# its eigenvalues against those of RK3CN's implicit part, 1.2 νmax Lv, lie between 0 and 2, where
+# RK3CN's split is stable (timestepping.jl): 0.30 to 1.63 observed.
+@testset "the DGSEM's stress is its Laplacian where ν is constant, and RK3CN's split is stable" begin
+    d, p, LA = DGSEM(3, 2, 3), 0.03, ICFD.LinearAlgebra
+    function setup(bcs, model)
+        pb = WithViscosity(WithBCs(LidDrivenCavity(), bcs), model)
+        return pb, ICFD.initial_state(d, pb), ICFD.workspace(d, pb, RK3CN())
+    end
+    for bcs in (sides(NoSlip(), Periodic(), NoSlip((s, t) -> 2.0), Periodic()), sides(FreeSlip(), Periodic(), NoSlip(), Periodic()))
+        pb, st, ws = setup(bcs, PrescribedViscosity((x, y, t) -> p; bounds = (p, p)))
+        for I in CartesianIndices(st.U)
+            st.U[I] = sin(3 * ICFD.nodexy(st.mesh, Tuple(I)...)[2]) + 1
+        end
+        S, L = (zero(st.U), zero(st.V)), (zero(st.U), zero(st.V))
+        ICFD.stress_divergence!(S, d, ws, st, pb, 0.3)
+        ICFD.laplacian!(L, d, ws, st, pb, 0.3)
+        @test maximum(abs, S[1] .- p .* L[1]) < 1e-13 * maximum(abs, S[1]) && maximum(abs, S[2]) < 1e-13   # 1e-15 and 2e-15
+    end
+    field = PrescribedViscosity((x, y, t) -> 0.02 * (1 + 0.5 * sin(2π * x + 0.3) * cos(2π * y + 0.7)); bounds = (0.01, 0.03))
+    still = Inflow((s, t) -> (0.0, 0.0))
+    for (bcs, symmetric) in ((sides(NoSlip(), NoSlip(), NoSlip(), NoSlip()), true), (PERIODIC, true),
+                             (sides(FreeSlip(), Outflow(), NoSlip(), still), false), (FREE, false))
+        pb, st, ws = setup(bcs, field)
+        n = length(st.U)
+        A, B = zeros(2n, 2n), zeros(2n, 2n)
+        S, L = (zero(st.U), zero(st.V)), (zero(st.U), zero(st.V))
+        for k in 1:2n
+            fill!(st.U, 0.0); fill!(st.V, 0.0)
+            k <= n ? (st.U[k] = 1.0) : (st.V[k - n] = 1.0)
+            ICFD.stress_divergence!(S, d, ws, st, pb, 0.0)
+            ICFD.laplacian!(L, d, ws, st, pb, 0.0)
+            A[:, k] .= vcat(vec(S[1]), vec(S[2]))
+            B[:, k] .= vcat(vec(L[1]), vec(L[2]))
+        end
+        w = vec(st.mesh.x.ω * st.mesh.y.ω')
+        WA, WB = vcat(w, w) .* A, -1.2 * 0.03 .* (vcat(w, w) .* B)
+        symmetric && @test maximum(abs, WA - WA') < 1e-13 * maximum(abs, WA)
+        @test maximum(LA.eigvals(LA.Symmetric((WA + WA') / 2))) < 1e-12 * maximum(abs, WA)
+        shift = 1e-6 * maximum(abs, WB) * LA.Diagonal(vcat(w, w))         # Lv is singular between periodic sides
+        μ = LA.eigvals(LA.Symmetric(-(WA + WA') / 2), LA.Symmetric((WB + WB') / 2 + shift))
+        @test minimum(μ) > -1e-6 && maximum(μ) < 1.7
+    end
+end
+
+# Order p + 1 in the velocity and about p + 1 in the pressure with a variable viscosity, as for MAC2
+# above, at p = 3. Couette's flow, which changes in time, shows its order only with a step below the
+# default (3.60 there from 8 to 16 elements). On the manufactured flows through each kind of side,
+# the Carreau fluid, whose viscosity depends on the rate of strain alone, gives the transposed runs
+# the errors of the others to rounding; the prescribed ν(x, y) does not, but reaches its order on
+# the walls' flow from 4 elements on.
+@testset "the DGSEM converges at p + 1 with a variable viscosity through each kind of side" begin
+    carreau(pb) = (ν = ICFD.viscosity(pb); Carreau(zero_shear = 2ν, infinite_shear = 0.2ν,
+                                                  time = minimum(ICFD.domain(pb)) / ICFD.velocity_scale(pb), index = 0.5))
+    wide, poiseuille = ManufacturedSolution(generic = true, Lx = 2.0), PoiseuilleFlow(periodic = false)
+    for (pb, cells, dt, p) in ((manufactured_viscosity(ManufacturedSolution(generic = true)), n -> (n, n), nothing, true),
+                               (manufactured_viscosity(wide; viscosity = carreau(wide)), n -> (2n, n), nothing, true),
+                               (manufactured_viscosity(poiseuille; viscosity = carreau(poiseuille)), n -> (2n, n), nothing, false),
+                               (manufactured_viscosity(CouetteFlow()), n -> (n, n), 2.5e-3, false))
+        r = mms_convergence(n -> DGSEM(cells(n)..., 3), (4, 8, 16); pb, tend = 0.25, dt)
+        @test r.order_u[end] > 3.9                                    # 4.44, 4.41, 5.07 and 4.47 observed
+        p && @test r.order_p[end] > 4                                 # 5.65 and 4.68
+    end
+    in_out = StreamFlow(0.05, 1.0, 0.1, 0.5, 1.0, 1.0, outflow_end, periodic_mode, p_outflow, p_periodic)
+    walls = StreamFlow(0.05, 0.5, 0.3, 0.5, 1.0, 1.0, periodic_mode, wall_mode, p_periodic, p_generic)
+    wall_bcs = sides(NoSlip((x, t) -> ICFD.exact_solution(walls, x, 0.0, t)[1]), Periodic(), FreeSlip(), Periodic())
+    run(pb, bcs, ns, model) = mms_convergence(K -> DGSEM(K, 3), ns; tend = 0.5, dt = 1e-3,
+                                              pb = manufactured_viscosity(WithBCs(pb, bcs); viscosity = model))
+    for (pb, bcs, ns) in ((in_out, sides(Periodic(), Outflow(), Periodic(), exact(in_out, :west)), (4, 8)), (walls, wall_bcs, (4,)))
+        r, rt = run(pb, bcs, ns, carreau(pb)), run(Transposed(pb), transposed(bcs), ns, carreau(pb))
+        @test all(isapprox.(rt.eu, r.eu; rtol = 1e-8)) && all(isapprox.(rt.ep, r.ep; rtol = 1e-8))
+        pb === in_out && @test r.order_u[1] > 3.7 && r.order_p[1] > 3.2   # 3.88 and 3.34
+    end
+    r = run(walls, wall_bcs, (4, 8), nothing)
+    @test r.order_u[1] > 4.1 && r.order_p[1] > 4.2                   # 4.32 and 4.53
+end
+
+# The DGSEM's time schemes keep their orders with a variable viscosity, the pressure second order.
+@testset "the DGSEM's time schemes keep their order with a variable viscosity" begin
+    field = PrescribedViscosity((x, y, t) -> 0.01 * (1 + 0.5 * sin(2π * x + 0.3) * cos(2π * y + 0.7) * cos(2t));
+                                bounds = (0.005, 0.015))
+    pb = manufactured_viscosity(ManufacturedSolution(transient = true); viscosity = field)
+    for (ts, p) in ((Euler(), 1), (AB2(), 2), (RK3(), 3), (RK3CN(), 2))
+        r = mms_temporal_order(DGSEM(ts isa RK3CN ? 8 : 4, 3), ts; pb)
+        @test abs(r.order[end] - p) < 0.15                            # 1.05, 2.00, 3.01 and 2.01 observed
+        @test abs(r.order_p[end] - min(p, 2)) < 0.15                  # 1.05, 2.01, 2.00 and 2.00
     end
 end

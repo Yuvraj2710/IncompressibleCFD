@@ -62,6 +62,7 @@ include("dgsem/line.jl")
 include("dgsem/dgsem.jl")
 include("dgsem/operators.jl")
 include("dgsem/scalars.jl")
+include("dgsem/properties.jl")
 
 include("driver.jl")             # simulate, solve_cavity
 include("verification.jl")       # manufactured-solution checks for any discretization
