@@ -154,10 +154,13 @@ end
 end
 
 # RK3CN shows its second order on 32 cells (2.02): on 16, at steps twice as large, the third-order
-# part of its error still outweighs the second-order one (2.55).
+# part of its error still outweighs the second-order one (2.55). simulate's pressure, extrapolated
+# to the step's end (driver.jl), is second order with every scheme but Euler, whose velocity is
+# first order; the step's own, the mean over its last (sub)step, was first order with all of them.
 @testset "time schemes keep their order with time-dependent forcing" begin
     for (ts, p) in ((Euler(), 1), (AB2(), 2), (RK3(), 3), (RK3CN(), 2))
         r = mms_temporal_order(MAC2(ts isa RK3CN ? 32 : 16), ts)
         @test abs(r.order[end] - p) < 0.15
+        @test abs(r.order_p[end] - min(p, 2)) < 0.15     # 1.05, 2.00, 2.01 and 2.01 observed
     end
 end

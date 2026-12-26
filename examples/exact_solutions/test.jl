@@ -42,7 +42,7 @@ end
 # The smallest orders accepted from n = 16 to 64 in the velocity, the pressure and, where an inflow
 # meets another side, the pressure away from the corners (README: at the corners it is first
 # order). Without p the pressure must come out exactly zero, as it is.
-const BOUNDS = Dict("Taylor–Green, free-slip walls" => (u = 1.95, p = 1.9),     # observed 1.99, 2.00; 1.98, 2.00
+const BOUNDS = Dict("Taylor–Green, free-slip walls" => (u = 1.95, p = 1.9),     # observed 1.99, 2.00; 1.98, 1.99
                     "Taylor–Green, periodic" => (u = 1.95, p = 1.85),            # 1.97, 1.99; 1.90, 1.98
                     "Couette" => (u = 1.95,),                                    # 1.99, 2.00
                     "Poiseuille, periodic" => (u = 1.99,),                       # 2.00, 2.00

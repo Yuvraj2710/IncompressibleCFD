@@ -64,6 +64,20 @@ const RK3_α = (4/15, 1/15, 1/6)
 # viscosity at the substep's start, and the rest explicitly (see advance!).
 const IMPLICIT_FRACTION = 1.2
 
+# How far before its end, as a fraction of the step, the pressure a step leaves is centred. The
+# pressure a (sub)step finds, as the multiplier that makes its velocity solenoidal, balances its
+# explicit terms, which stand for their mean over it, so it stands for the pressure's mean over it:
+# a second-order approximation of the pressure at the time the explicit terms are taken at, and only
+# a first-order one at the step's end (Sanderse & Koren 2012). Euler takes them at the step's start,
+# AB2 halfway through it (3/2 F^n - 1/2 F^{n-1}; its first step is Euler's), RK3's last substep at
+# 5/6 of the step (9/4 F₂ - 5/4 F₁, F₂ at 2/3 of it and F₁ at 8/15), where RK3CN's Crank–Nicolson
+# half is centred too. simulate extrapolates the pressure to the step's end from the last two steps'
+# (driver.jl); for a scheme without a method here it takes the step's own.
+pressure_lag(::TimeScheme, it) = 0.0
+pressure_lag(::Euler, it) = 1.0
+pressure_lag(::AB2, it) = it == 1 ? 1.0 : 0.5
+pressure_lag(::Union{RK3, RK3CN}, it) = 1 / 6
+
 # Buffers of the time schemes, one array per velocity component shaped like the state's, and the
 # same for each transported scalar (empty without scalars); with a variable density, given the
 # state's pressure p, some shaped like it.

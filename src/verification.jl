@@ -34,7 +34,8 @@ end
 # Temporal order of a time scheme with the transient manufactured solution, whose forcing varies in
 # time: steps dt = T/n against a reference with T/nref on the same discretization, so the spatial
 # error cancels. By default the largest step is the scheme's stable_dt on that discretization. The
-# errors are those of the first velocity component, and of each transported scalar in ec.
+# errors are those of the first velocity component, of the pressure in ep (simulate's, at T; the
+# runs' pressures have the same mean, whatever the step) and of each transported scalar in ec.
 function mms_temporal_order(d::Discretization, ts::TimeScheme; pb = ManufacturedSolution(transient = true),
                             T = 0.5, ns = nothing, nref = nothing)
     if ns === nothing
@@ -44,11 +45,12 @@ function mms_temporal_order(d::Discretization, ts::TimeScheme; pb = Manufactured
     nref = something(nref, 16 * last(ns))
     function run(n)
         st = simulate(pb, d, ts; dt = T / n, tend = T).state
-        return first(velocity(st)), scalar_fields(st)
+        return first(velocity(st)), pressure(st), scalar_fields(st)
     end
-    uref, cref = run(nref)
+    uref, pref, cref = run(nref)
     sols = map(run, ns)
-    e = [maximum(abs, u .- uref) for (u, _) in sols]
-    ec = per_scalar(name -> [maximum(abs, c[name] .- cref[name]) for (_, c) in sols], pb)
-    return (; ns, e, order = order_of(e, ns), ec, order_c = map(x -> order_of(x, ns), ec))
+    e = [maximum(abs, u .- uref) for (u, _, _) in sols]
+    ep = [maximum(abs, p .- pref) for (_, p, _) in sols]
+    ec = per_scalar(name -> [maximum(abs, c[name] .- cref[name]) for (_, _, c) in sols], pb)
+    return (; ns, e, order = order_of(e, ns), ep, order_p = order_of(ep, ns), ec, order_c = map(x -> order_of(x, ns), ec))
 end

@@ -703,7 +703,7 @@ end
                       (walls, sides(NoSlip((x, t) -> IncompressibleCFD.exact_solution(walls, x, 0.0, t)[1]), Periodic(),
                                     FreeSlip(), Periodic())))
         r = run(pb, bcs)
-        @test r.order_u[1] > 4.2 && r.order_p[1] > 3.2                   # 4.55, 4.40 and 3.42, 4.35 observed
+        @test r.order_u[1] > 4.2 && r.order_p[1] > 3.2                   # 4.55, 4.40 and 3.45, 4.35 observed
         rt = run(Transposed(pb), transposed(bcs))
         @test all(isapprox.(rt.eu, r.eu; rtol = 1e-8)) && all(isapprox.(rt.ep, r.ep; rtol = 1e-8))
     end
