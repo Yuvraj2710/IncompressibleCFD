@@ -2,7 +2,7 @@
 # flow at Re = 1000, and one step of each kind of run (the time schemes, a scalar with buoyancy, a
 # turbulence model, a volume of fluid, an immersed body, MAC2 in 3D alone and with the dynamic
 # model of large eddies, MAC4 and the DGSEM), each from a state a few steps into its run. A step
-# changes the state it times, as a run does. run.jl runs the suite and compares it with a baseline.
+# changes the state it times, as a run does. run.jl runs the suite and compares it with an earlier run.
 using BenchmarkTools, IncompressibleCFD
 const ICFD = IncompressibleCFD
 
